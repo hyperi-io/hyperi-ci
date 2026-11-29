@@ -54,6 +54,46 @@ _ACTIVE: dict[str, str] = {}
 _RUNNER_VALUE: dict[str, str | None] = {}
 # One baseline sysroot per package set, removed at exit.
 _SYSROOTS: dict[tuple[str, ...], Path] = {}
+# glibc's start files, linked into every x86_64 -gnu binary.
+_START_FILES = (
+    Path("/usr/lib/x86_64-linux-gnu/Scrt1.o"),
+    Path("/usr/lib/x86_64-linux-gnu/crt1.o"),
+)
+_BASELINE_LEVEL = "x86-64-baseline"
+_WARNED: set[str] = set()
+
+
+def userland_isa_level() -> str | None:
+    """Return the highest x86-64 level the host's glibc start files are marked with.
+
+    Every -gnu binary linked here inherits that mark, so on Ubuntu's amd64v3
+    userland a build with the floor off is v3 anyway.
+    """
+    if shutil.which("readelf") is None:
+        return None
+    for path in _START_FILES:
+        if not path.is_file():
+            continue
+        result = run_cmd(["readelf", "-n", str(path)], check=False, capture=True)
+        for line in (result.stdout or "").splitlines():
+            _, marker, levels = line.partition("x86 ISA needed:")
+            if marker:
+                return levels.split(",")[-1].strip() or None
+        return None
+    return None
+
+
+def _warn_floor_off_on_raised_userland() -> None:
+    """Warn once that a floor-off -gnu build on this host still needs a newer CPU."""
+    level = userland_isa_level()
+    if not level or level == _BASELINE_LEVEL or level in _WARNED:
+        return
+    _WARNED.add(level)
+    warn(
+        f"cpu floor: off, but this host's glibc start files are marked {level}, so an "
+        f"x86_64 -gnu binary built here needs {level} anyway. Build on a baseline "
+        "userland for a baseline -gnu binary. docs/languages/rust.md#cpu-floor-check"
+    )
 
 
 def target_rustflags_key(target: str) -> str:
@@ -150,6 +190,7 @@ def floor_for(
     """
     if config.setting(f"{_KEY}.enabled") is not True:
         info(f"cpu floor: off, {_KEY}.enabled is not true")
+        _warn_floor_off_on_raised_userland()
         return {}
     for name in ("CARGO_ENCODED_RUSTFLAGS", "RUSTFLAGS"):
         if name in environ:
