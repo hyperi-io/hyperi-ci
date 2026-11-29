@@ -3,6 +3,12 @@
 Rendered by CI and committed back at the end of a release -- do not edit by
 hand. Release notes also appear on the GitHub Releases page, one per tag.
 
+## [2.17.7](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.6...v2.17.7) (2026-11-29)
+
+### Bug Fixes
+
+* **rust:** check the CPU floor on a copy without the ISA note ([b94f72a](https://github.com/hyperi-io/hyperi-ci/commit/b94f72a83a4c9c2b2c801fbd03e49b1bf0531dcf))
+
 ## [2.17.6](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.5...v2.17.6) (2026-11-29)
 
 ### Bug Fixes
