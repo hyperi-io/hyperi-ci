@@ -3,6 +3,12 @@
 Rendered by CI and committed back at the end of a release -- do not edit by
 hand. Release notes also appear on the GitHub Releases page, one per tag.
 
+## [2.17.6](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.5...v2.17.6) (2026-11-29)
+
+### Bug Fixes
+
+* **rust:** budget 6 GiB a job for free-runner coverage builds ([93e339d](https://github.com/hyperi-io/hyperi-ci/commit/93e339dbcd222abc88a9e19c4744f32790f44a30))
+
 ## [2.17.5](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.4...v2.17.5) (2026-11-29)
 
 ### Bug Fixes
