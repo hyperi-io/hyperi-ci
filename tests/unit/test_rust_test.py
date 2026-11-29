@@ -437,6 +437,16 @@ class TestLlvmCovRunsIncremental:
         assert any("no HTML report" in line for line in said)
         assert not any("Coverage report:" in line for line in told)
 
+    @pytest.mark.parametrize("tool", ["cargo-llvm-cov", "cargo-tarpaulin"])
+    def test_lowered_jobs_reach_the_coverage_command(
+        self, monkeypatch: pytest.MonkeyPatch, recorder: _Recorder, tool: str
+    ) -> None:
+        _coverage_tool(monkeypatch, tool)
+        _run_coverage("default", runner="cargo", jobs={"CARGO_BUILD_JOBS": "2"})
+        env = recorder.streamed[0][1]
+        assert env is not None
+        assert env["CARGO_BUILD_JOBS"] == "2"
+
     def test_tarpaulin_keeps_the_inherited_env(
         self, monkeypatch: pytest.MonkeyPatch, recorder: _Recorder
     ) -> None:

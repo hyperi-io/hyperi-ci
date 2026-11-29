@@ -24,6 +24,7 @@ from hyperi_ci.languages.rust._jobs import (
     capped_cargo_jobs,
     cargo_jobs_env,
     config_file_setting_jobs,
+    coverage_jobs_env,
     jobs_for,
     log_free_disk,
     log_peak_memory,
@@ -273,6 +274,77 @@ class TestCappedCargoJobs:
         ):
             assert env[JOBS_ENV] == "8"
         assert JOBS_ENV not in env
+
+
+FREE_RUNNER = MemoryLimit(int(15.6 * GIB), "MemTotal in /proc/meminfo")
+
+
+class TestCoverageJobs:
+    """Instrumented rustc needs more memory, so free-mode coverage plans 6 GiB a job."""
+
+    @pytest.mark.parametrize(
+        ("rust", "extra", "stage", "coverage"),
+        [
+            pytest.param(
+                {},
+                {"HYPERCI_RUNNER_MODE": "free"},
+                "3",
+                {JOBS_ENV: "2"},
+                id="free-runner-drops-to-2",
+            ),
+            pytest.param({}, {}, "4", {}, id="not-free-mode"),
+            pytest.param(
+                {"memory_per_job_gib": 8},
+                {"HYPERCI_RUNNER_MODE": "free"},
+                "1",
+                {},
+                id="stage-already-lower",
+            ),
+            pytest.param(
+                {"free_coverage_memory_per_job_gib": "big"},
+                {"HYPERCI_RUNNER_MODE": "free"},
+                "3",
+                {},
+                id="unusable-floor",
+            ),
+            pytest.param(
+                {"jobs": 3},
+                {"HYPERCI_RUNNER_MODE": "free"},
+                "3",
+                {},
+                id="numeric-jobs-kept",
+            ),
+            pytest.param(
+                {},
+                {"HYPERCI_RUNNER_MODE": "free", JOBS_ENV: "3"},
+                "3",
+                {},
+                id="env-jobs-kept",
+            ),
+        ],
+    )
+    def test_coverage_jobs(
+        self,
+        clean_dir: Path,
+        rust: dict[str, Any],
+        extra: dict[str, str],
+        stage: str,
+        coverage: dict[str, str],
+    ) -> None:
+        defaults = {"memory_per_job_gib": 2, "free_memory_per_job_gib": 4}
+        defaults["free_coverage_memory_per_job_gib"] = 6
+        config = _config(**(defaults | rust))
+        env = _environ(clean_dir, **extra)
+        with capped_cargo_jobs(
+            config, env, cwd=clean_dir / "repo", limit=FREE_RUNNER, cpus=4
+        ):
+            assert env[JOBS_ENV] == stage
+            got = coverage_jobs_env(config, env, limit=FREE_RUNNER, cpus=4)
+        assert got == coverage
+
+    def test_nothing_outside_a_stage(self, clean_dir: Path) -> None:
+        env = _environ(clean_dir, HYPERCI_RUNNER_MODE="free")
+        assert coverage_jobs_env(_config(), env, limit=FREE_RUNNER, cpus=4) == {}
 
 
 class _Recorder:

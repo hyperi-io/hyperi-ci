@@ -424,6 +424,9 @@ build:
     # The floor on that plan in free mode, where a 4-CPU runner has 15.6 GiB and
     # 2 GiB per job left 5-9% headroom. A higher `memory_per_job_gib` wins.
     free_memory_per_job_gib: 4
+    # The free-mode floor for the coverage run alone, where instrumented rustc
+    # peaked at 4.4-5 GiB a job and 3 jobs swapped on the 15.6 GiB runner.
+    free_coverage_memory_per_job_gib: 6
     # x86_64 Linux CPU floor for every Rust stage, added to
     # CARGO_TARGET_<TRIPLE>_RUSTFLAGS after the runner's own flags. maturin
     # wheels stay baseline. A cargo config setting another target-cpu for the

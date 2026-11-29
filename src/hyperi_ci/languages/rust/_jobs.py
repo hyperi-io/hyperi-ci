@@ -45,6 +45,8 @@ from hyperi_ci.memory import (
 from hyperi_ci.swap import ensure_free_runner_swap
 
 _CONFIG_NAMES = ("config.toml", "config")
+# The CARGO_BUILD_JOBS value the running stage chose under `jobs: auto`.
+_AUTO: dict[str, str] = {}
 
 
 def jobs_for(cpus: int, limit: MemoryLimit | None, gib_per_job: float) -> int:
@@ -113,7 +115,9 @@ def _override(config: CIConfig) -> int | None:
     return None
 
 
-def _gib_per_job(config: CIConfig, environ: Mapping[str, str]) -> float:
+def _gib_per_job(
+    config: CIConfig, environ: Mapping[str, str], *, coverage: bool = False
+) -> float:
     """Return the per-job memory plan, the shipped value when the setting is unusable."""
     value = config.setting("build.rust.memory_per_job_gib")
     if isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0:
@@ -124,7 +128,21 @@ def _gib_per_job(config: CIConfig, environ: Mapping[str, str]) -> float:
             f"  build.rust.memory_per_job_gib: {value!r} is not a positive number, "
             f"using {configured}"
         )
-    return planned_gib_per_job(configured, config, environ) or configured
+    planned = planned_gib_per_job(configured, config, environ, coverage=coverage)
+    return planned or configured
+
+
+def _budget(
+    environ: Mapping[str, str], limit: MemoryLimit | None, cpus: int | None
+) -> tuple[int, MemoryLimit | None]:
+    """Return the CPU budget and memory limit cargo jobs are sized from."""
+    grant = admitted_budget(environ)
+    if cpus is None:
+        cpus = grant.cpus if grant is not None else cpu_budget()
+    limit = limit if limit is not None else memory_limit()
+    if grant is not None:
+        limit = grant.cap(limit)
+    return cpus, limit
 
 
 def cargo_jobs_env(
@@ -151,6 +169,7 @@ def cargo_jobs_env(
         already chosen elsewhere.
 
     """
+    _AUTO.clear()
     if existing := environ.get(JOBS_ENV):
         info(f"cargo jobs: {existing}, from {JOBS_ENV} in the environment")
         return {}
@@ -165,12 +184,7 @@ def cargo_jobs_env(
         return {}
 
     gib_per_job = _gib_per_job(config, environ)
-    grant = admitted_budget(environ)
-    if cpus is None:
-        cpus = grant.cpus if grant is not None else cpu_budget()
-    limit = limit if limit is not None else memory_limit()
-    if grant is not None:
-        limit = grant.cap(limit)
+    cpus, limit = _budget(environ, limit, cpus)
     jobs = jobs_for(cpus, limit, gib_per_job)
     memory = (
         f"{limit.gib:.1f} GiB memory limit from {limit.source}"
@@ -183,6 +197,44 @@ def cargo_jobs_env(
         f"cargo jobs: {jobs} ({memory}, {gib_per_job:g} GiB per job, CPU budget {cpus},"
         f" CPU {cpu_model() or 'unknown'})"
     )
+    _AUTO[JOBS_ENV] = str(jobs)
+    return {JOBS_ENV: str(jobs)}
+
+
+def coverage_jobs_env(
+    config: CIConfig,
+    environ: Mapping[str, str] | None = None,
+    *,
+    limit: MemoryLimit | None = None,
+    cpus: int | None = None,
+) -> dict[str, str]:
+    """Return a lower ``CARGO_BUILD_JOBS`` for a coverage run, or empty.
+
+    Instrumented rustc takes more memory than a plain one, so on a free runner
+    the coverage run plans at least ``free_coverage_memory_per_job_gib`` a job.
+    Only a count the stage chose under ``jobs: auto`` is lowered.
+
+    Args:
+        config: Merged CI configuration.
+        environ: The stage's environment, ``os.environ`` if None.
+        limit: The memory limit, read from the host if None.
+        cpus: The CPU budget, read from the host if None.
+
+    Returns:
+        ``{"CARGO_BUILD_JOBS": "<n>"}`` when the coverage plan allows fewer
+        jobs than the stage runs, else empty.
+
+    """
+    source = os.environ if environ is None else environ
+    current = source.get(JOBS_ENV)
+    if current is None or current != _AUTO.get(JOBS_ENV):
+        return {}
+    gib_per_job = _gib_per_job(config, source, coverage=True)
+    cpus, limit = _budget(source, limit, cpus)
+    jobs = jobs_for(cpus, limit, gib_per_job)
+    if jobs >= int(current):
+        return {}
+    info(f"cargo jobs for coverage: {jobs}, at {gib_per_job:g} GiB per job")
     return {JOBS_ENV: str(jobs)}
 
 
@@ -223,6 +275,7 @@ def capped_cargo_jobs(
     finally:
         for key in updates:
             target.pop(key, None)
+        _AUTO.clear()
 
 
 def log_free_disk(phase: str, mounts: tuple[Path, ...] | None = None) -> None:

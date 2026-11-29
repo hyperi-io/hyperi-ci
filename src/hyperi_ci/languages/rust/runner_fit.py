@@ -168,7 +168,11 @@ def _positive(value: object) -> float | None:
 
 
 def planned_gib_per_job(
-    configured: float | None, config: CIConfig, environ: Mapping[str, str]
+    configured: float | None,
+    config: CIConfig,
+    environ: Mapping[str, str],
+    *,
+    coverage: bool = False,
 ) -> float | None:
     """Return the per-job memory plan, raised to the free-mode floor on a free runner.
 
@@ -176,17 +180,21 @@ def planned_gib_per_job(
         configured: ``build.rust.memory_per_job_gib``, or None when unusable.
         config: Merged CI configuration.
         environ: The environment, read for the runner mode.
+        coverage: Also apply ``free_coverage_memory_per_job_gib``.
 
     Returns:
-        The larger of the two in free mode, else ``configured``.
+        The largest of them in free mode, else ``configured``.
 
     """
     if environ.get(MODE_ENV) != "free":
         return configured
-    floor = _positive(config.setting("build.rust.free_memory_per_job_gib"))
-    if floor is None:
+    keys = ["build.rust.free_memory_per_job_gib"]
+    if coverage:
+        keys.append("build.rust.free_coverage_memory_per_job_gib")
+    floors = [f for f in (_positive(config.setting(k)) for k in keys) if f]
+    if not floors:
         return configured
-    return max(configured or 0.0, floor)
+    return max(configured or 0.0, *floors)
 
 
 def _profile(raw: object) -> RunnerProfile | None:

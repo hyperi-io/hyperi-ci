@@ -15,6 +15,7 @@ command takes ``--workspace``, or cargo would test the root package alone.
 import os
 import re
 import shutil
+from collections.abc import Mapping
 from contextlib import nullcontext
 from dataclasses import dataclass
 from pathlib import Path
@@ -34,7 +35,7 @@ from hyperi_ci.common import (
 )
 from hyperi_ci.config import CIConfig
 from hyperi_ci.languages.rust import bindings
-from hyperi_ci.languages.rust._jobs import log_peak_memory
+from hyperi_ci.languages.rust._jobs import coverage_jobs_env, log_peak_memory
 from hyperi_ci.languages.rust._manifest import (
     is_root_package_workspace,
     split_feature_sets,
@@ -443,13 +444,17 @@ def _run_coverage(
     what: str = "",
     workspace: bool = False,
     watch: WatchSettings | None = None,
+    jobs: Mapping[str, str] | None = None,
 ) -> int | None:
     """Run tests with coverage using tarpaulin or llvm-cov.
+
+    ``jobs`` is layered over the environment of the coverage command.
 
     Returns exit code (0 = success), or None when neither tool is installed.
     """
     _RESULTS_DIR.mkdir(exist_ok=True)
     full = test_tier is SuiteTier.FULL
+    jobs_env = dict(jobs or {})
 
     if shutil.which("cargo-tarpaulin"):
         if full and selection.filterset:
@@ -471,7 +476,7 @@ def _run_coverage(
 
         info("  Running tests with cargo-tarpaulin for coverage...")
         _note_coverage_runner(runner, "cargo-tarpaulin")
-        rc = _run_tests(cmd, test_tier, what, watch=watch)
+        rc = _run_tests(cmd, test_tier, what, env=jobs_env or None, watch=watch)
         if rc != 0:
             error("Rust coverage tests failed")
             return rc
@@ -496,7 +501,9 @@ def _run_coverage(
 
         info("  Running tests with cargo-llvm-cov for coverage...")
         _note_coverage_runner(runner, "cargo-llvm-cov")
-        rc = _run_tests(cmd, test_tier, what, env=_LLVM_COV_ENV, watch=watch)
+        rc = _run_tests(
+            cmd, test_tier, what, env={**_LLVM_COV_ENV, **jobs_env}, watch=watch
+        )
         if rc != 0:
             error("Rust coverage tests failed")
             return rc
@@ -581,6 +588,7 @@ def run(config: CIConfig, extra_env: dict[str, str] | None = None) -> int:
     rust_tier = config.setting("test.rust.tier")
     feature_sets = split_feature_sets(features)
     coverage = config.setting("test.coverage") and rust_tier == "all"
+    coverage_jobs = coverage_jobs_env(config) if coverage else {}
 
     threads = capped_nextest_threads(config) if runner == "nextest" else nullcontext()
     with threads:
@@ -593,6 +601,7 @@ def run(config: CIConfig, extra_env: dict[str, str] | None = None) -> int:
             selection=selection,
             workspace=workspace,
             watch=watch,
+            coverage_jobs=coverage_jobs,
         )
     if rc != 0:
         return rc
@@ -609,6 +618,7 @@ def _run_feature_sets(
     selection: FullSelection,
     workspace: bool,
     watch: WatchSettings | None = None,
+    coverage_jobs: Mapping[str, str] | None = None,
 ) -> int:
     """Run the tests once per feature set, stopping at the first failure.
 
@@ -621,6 +631,7 @@ def _run_feature_sets(
         selection: What full leaves out.
         workspace: Pass ``--workspace``.
         watch: Memory watch settings, or None to run unwatched.
+        coverage_jobs: ``CARGO_BUILD_JOBS`` for the coverage run, if lowered.
 
     Returns:
         Exit code (0 = success).
@@ -640,6 +651,7 @@ def _run_feature_sets(
                 what=what,
                 workspace=workspace,
                 watch=watch,
+                jobs=coverage_jobs,
             )
             if rc == 0:
                 success(f"Rust tests passed{label} (with coverage)")
