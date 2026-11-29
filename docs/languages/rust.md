@@ -165,23 +165,29 @@ Leaving it out, or passing 0, keeps 135. A GitHub-hosted runner stops a job at 3
 
 ## CPU floor
 
-`build.rust.cpu_floor`, off by default, builds x86_64 Linux at `-C target-cpu=x86-64-v3 -C target-feature=+pclmulqdq` in every Rust stage. That's AVX2, BMI2, FMA and carry-less multiply, the SIMD paths sonic-rs picks at compile time. The binary then needs Intel Haswell (2013) or AMD Excavator (2015) and later, EPYC 7001 (2017) on servers. A VM needs a CPU type that passes AVX2 through: `host`, `x86-64-v3`, or VMware EVC at Haswell or later, never the default `kvm64` or `qemu64`.
+`build.rust.cpu_floor`, on by default, builds x86_64 Linux at `-C target-cpu=x86-64-v3 -C target-feature=+pclmulqdq` in every Rust stage. That's AVX2, BMI2, FMA and carry-less multiply, the SIMD paths sonic-rs picks at compile time. The binary then needs Intel Haswell (2013) or AMD Excavator (2015) and later, EPYC 7001 (2017) on servers. A VM needs a CPU type that passes AVX2 through: `host`, `x86-64-v3`, or VMware EVC at Haswell or later, never the default `kvm64` or `qemu64`.
+
+A binary that must run on any x86_64 host opts out:
 
 ```yaml
 build:
   rust:
     cpu_floor:
-      enabled: true
+      enabled: false
 ```
 
 - The flags go on `CARGO_TARGET_<TRIPLE>_RUSTFLAGS`, after the runner's own (mold on ARC) and kept through the PGO and BOLT link steps.
 - Cargo puts that env value after `.cargo/config.toml`, so it would beat the repo's own `target-cpu`. A cargo config setting a different `target-cpu` for the triple, or in a `cfg(...)` table, keeps it, and the log says so.
 - `RUSTFLAGS` or `CARGO_ENCODED_RUSTFLAGS` in the environment turns off every target rustflag, the floor included, with a warning.
 - maturin wheels stay baseline. No manylinux tag can say x86-64-v3, so pip would install a floor wheel on an older CPU.
-- An app that turns it on puts `scalo::require_cpu_floor!();` at item level in each binary's `main.rs` (scalo 2.14.48 or later). Without it an older CPU dies on SIGILL with no message. With it the binary prints the floor and exits 1.
+- Each floored binary puts `scalo::require_cpu_floor!();` at item level in its `main.rs` (scalo 2.14.48 or later). Without it an older CPU dies on SIGILL with no message. With it the binary prints the floor and exits 1.
+
+## CPU floor check
+
 - The build checks each packaged floor binary under `qemu-x86_64`. On `-cpu Westmere` it must exit 1 with scalo's `This build needs an x86-64-v3 CPU with PCLMULQDQ:` line, and on `-cpu Haswell` it must run without SIGILL. CI installs `qemu-user` from apt when it is missing, and a local build without it skips the check with a warning.
 - qemu-user runs the host's own loader and libc, and on an amd64v3 userland (GitHub's `ubuntu-26.04` runner) those die under `-cpu Westmere` before the binary starts. So the check first runs the host's libc there. When that fails, the check fetches the baseline build of each package that owns one of the binary's libraries with `apt-get -o APT::Architecture-Variants=`, and runs under `qemu-x86_64 -L` against it. If the baseline libc fails too, the build fails as "harness invalid", not as the binary's fault.
 - That runner's `crt1.o` marks every glibc binary linked there "x86 ISA needed: x86-64-v3", and glibc 2.33 or later refuses a marked binary on an older CPU before scalo's check runs. Older glibc ignores the mark, so the check runs a copy without `.note.gnu.property`, the case where only scalo's message stands between the user and a SIGILL. `check: warn` reports a failure without failing the build, and `check: disabled` skips it.
+- Opting out on that runner still gives a v3 `-gnu` binary: the `crt1.o` mark, and its gcc compiles C dependencies with `-march=x86-64-v3`. The build warns. A baseline `-gnu` binary needs a baseline userland, and a musl target is unaffected.
 
 ---
 

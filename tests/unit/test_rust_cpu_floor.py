@@ -104,7 +104,7 @@ def test_config_target_cpu_reads_cargo_home(repo: Path) -> None:
 @pytest.mark.parametrize(
     ("config", "extra_env", "repo_cpu", "expected"),
     [
-        (CIConfig(_raw={}), {}, None, {}),
+        (CIConfig(_raw={}), {}, None, {GNU: FLOOR, MUSL: FLOOR}),
         (_config(enabled=False), {}, None, {}),
         (_config(), {}, None, {GNU: FLOOR, MUSL: FLOOR}),
         (_config(), {"RUSTFLAGS": "-C opt-level=3"}, None, {}),
@@ -126,7 +126,7 @@ def test_config_target_cpu_reads_cargo_home(repo: Path) -> None:
         (_config(targets="gnu"), {}, None, {GNU: FLOOR, MUSL: FLOOR}),
     ],
     ids=[
-        "shipped-off",
+        "shipped-on",
         "off",
         "on",
         "rustflags-env",
@@ -187,7 +187,7 @@ def test_stage_restores_on_error(repo: Path) -> None:
 
 def test_floor_off_changes_nothing(repo: Path) -> None:
     environ = _environ(repo, **{GNU_KEY: MOLD})
-    with cpu_floor.cpu_floor(CIConfig(_raw={}), environ, cwd=repo):
+    with cpu_floor.cpu_floor(_config(enabled=False), environ, cwd=repo):
         assert environ[GNU_KEY] == MOLD
         with suspended(environ):
             assert environ[GNU_KEY] == MOLD
@@ -603,6 +603,82 @@ def test_shared_libs_of_a_non_elf_file(tmp_path: Path) -> None:
     assert cpu_floor._shared_libs(script) == []
 
 
+@pytest.fixture
+def start_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
+    """Point the start files at one temp file and readelf at a fake that prints ``notes``."""
+    bin_dir = tmp_path / "readelf-bin"
+    bin_dir.mkdir()
+    crt = tmp_path / "Scrt1.o"
+    crt.write_bytes(b"")
+    monkeypatch.setattr(cpu_floor, "_START_FILES", (crt,))
+    monkeypatch.setattr(cpu_floor, "_WARNED", set())
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+
+    def notes(text: str) -> None:
+        readelf = bin_dir / "readelf"
+        readelf.write_text(f"#!{sys.executable}\nprint({text!r})\n", encoding="utf-8")
+        readelf.chmod(0o755)
+
+    return notes
+
+
+V3_NOTE = "      Properties: x86 ISA needed: x86-64-baseline, x86-64-v2, x86-64-v3"
+
+
+@pytest.mark.parametrize(
+    ("notes", "level"),
+    [
+        (V3_NOTE, "x86-64-v3"),
+        ("      Properties: x86 ISA needed: x86-64-baseline", "x86-64-baseline"),
+        ("      Properties: x86 feature: IBT, SHSTK", None),
+    ],
+    ids=["amd64v3", "baseline", "no-isa-note"],
+)
+def test_userland_isa_level(start_file: Any, notes: str, level: str | None) -> None:
+    start_file(notes)
+    assert cpu_floor.userland_isa_level() == level
+
+
+def test_userland_isa_level_without_start_files(
+    start_file: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    start_file(V3_NOTE)
+    monkeypatch.setattr(cpu_floor, "_START_FILES", (tmp_path / "missing.o",))
+    assert cpu_floor.userland_isa_level() is None
+
+
+@pytest.mark.parametrize(
+    ("notes", "warned"),
+    [(V3_NOTE, 1), ("      Properties: x86 ISA needed: x86-64-baseline", 0)],
+    ids=["v3-userland-warns-once", "baseline-userland-silent"],
+)
+def test_floor_off_warns_on_a_raised_userland(
+    start_file: Any,
+    repo: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    notes: str,
+    warned: int,
+) -> None:
+    start_file(notes)
+    warnings: list[str] = []
+    monkeypatch.setattr(cpu_floor, "warn", warnings.append)
+    for _ in range(2):
+        assert floor_for(_config(enabled=False), _environ(repo), repo) == {}
+    assert len(warnings) == warned
+    if warned:
+        assert "x86-64-v3" in warnings[0]
+
+
+def test_floor_on_never_warns_about_the_userland(
+    start_file: Any, repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    start_file(V3_NOTE)
+    warnings: list[str] = []
+    monkeypatch.setattr(cpu_floor, "warn", warnings.append)
+    assert floor_for(_config(), _environ(repo), repo)
+    assert warnings == []
+
+
 @pytest.mark.parametrize(
     ("value", "mode"),
     [
@@ -637,6 +713,6 @@ def test_packaging_checks_floor_binaries(
     _write(built, "binary")
     monkeypatch.setattr(build, "_strip_binary", lambda *_a: True)
     monkeypatch.setattr(build, "_verify_binary", lambda *_a: True)
-    config = _config(targets=[GNU]) if floored else CIConfig(_raw={})
+    config = _config(targets=[GNU]) if floored else _config(enabled=False)
     with cpu_floor.cpu_floor(config, _environ(repo), cwd=repo):
         assert build._package_binaries([GNU], ["app"], floor_check=mode) == rc

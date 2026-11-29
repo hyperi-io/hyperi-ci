@@ -433,9 +433,10 @@ build:
     # triple keeps it. An app needs scalo::require_cpu_floor!() in main, or an
     # older CPU dies on SIGILL instead of a clear exit. `check` runs each
     # packaged floor binary under qemu-x86_64: blocking, warn or disabled.
+    # A binary for any x86_64 host sets enabled: false.
     # docs/languages/rust.md#cpu-floor
     cpu_floor:
-      enabled: false
+      enabled: true
       rustflags: ["-C", "target-cpu=x86-64-v3", "-C", "target-feature=+pclmulqdq"]
       targets: [x86_64-unknown-linux-gnu, x86_64-unknown-linux-musl]
       check: blocking
