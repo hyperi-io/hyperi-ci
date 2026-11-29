@@ -179,7 +179,8 @@ build:
 - `RUSTFLAGS` or `CARGO_ENCODED_RUSTFLAGS` in the environment turns off every target rustflag, the floor included, with a warning.
 - maturin wheels stay baseline. No manylinux tag can say x86-64-v3, so pip would install a floor wheel on an older CPU.
 - An app that turns it on puts `scalo::require_cpu_floor!();` at item level in each binary's `main.rs` (scalo 2.14.48 or later). Without it an older CPU dies on SIGILL with no message. With it the binary prints the floor and exits 1.
-- The build checks each packaged floor binary under `qemu-x86_64`. On `-cpu Westmere` it must exit 1 with scalo's `This build needs an x86-64-v3 CPU with PCLMULQDQ:` line, and on `-cpu Haswell` it must run without SIGILL. CI installs `qemu-user` from apt when it is missing, and a local build without it skips the check with a warning. `check: warn` reports a failure without failing the build, and `check: disabled` skips it.
+- The build checks each packaged floor binary under `qemu-x86_64`. On `-cpu Westmere` it must exit 1 with scalo's `This build needs an x86-64-v3 CPU with PCLMULQDQ:` line, and on `-cpu Haswell` it must run without SIGILL. CI installs `qemu-user` from apt when it is missing, and a local build without it skips the check with a warning.
+- qemu-user runs the host's own loader and libc, and on an amd64v3 userland (GitHub's `ubuntu-26.04` runner) those die under `-cpu Westmere` before the binary starts. So the check first runs the host's libc there. When that fails, the check fetches the baseline build of each package that owns one of the binary's libraries with `apt-get -o APT::Architecture-Variants=`, and runs under `qemu-x86_64 -L` against it. If the baseline libc fails too, the build fails as "harness invalid", not as the binary's fault. `check: warn` reports a failure without failing the build, and `check: disabled` skips it.
 
 ---
 

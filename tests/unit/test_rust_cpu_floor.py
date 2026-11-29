@@ -8,6 +8,7 @@
 
 import json
 import os
+import shutil
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -214,7 +215,7 @@ def test_bolt_link_steps_keep_the_floor(
 def test_mold_relink_keeps_the_floor(repo: Path) -> None:
     pipeline = SimpleNamespace(target=GNU, build_env=None, mold=False)
     with cpu_floor.cpu_floor(_config(), _environ(repo), cwd=repo):
-        pgo._Pipeline.use_mold(pipeline)  # type: ignore[arg-type]
+        pgo._Pipeline.use_mold(pipeline)  # ty: ignore[invalid-argument-type]
     assert pipeline.build_env == {GNU_KEY: f"{MOLD} {FLOOR}"}
 
 
@@ -264,11 +265,21 @@ def test_wheel_builds_run_without_the_floor(
     assert seen == [MOLD]
 
 
-# Stands in for qemu-x86_64: plan.json beside it says how each -cpu run ends.
+# Stands in for qemu-x86_64: plan.json beside it says how each run ends, keyed
+# by CPU, or "libc" / "sysroot libc" for the harness control. calls.log
+# records each run's argv.
 _FAKE_QEMU = """#!{python}
 import json, os, signal, sys, time
 from pathlib import Path
-plan = json.loads((Path(sys.argv[0]).parent / "plan.json").read_text())[sys.argv[2]]
+here = Path(sys.argv[0]).parent
+args = sys.argv[1:]
+with (here / "calls.log").open("a") as log:
+    log.write(json.dumps(args) + "\\n")
+program = args[args.index("-cpu") + 2]
+key = args[args.index("-cpu") + 1]
+if Path(program).name.startswith("libc.so"):
+    key = "sysroot libc" if "-L" in args else "libc"
+plan = json.loads((here / "plan.json").read_text()).get(key, [0, ""])
 if plan == "sigill":
     os.kill(os.getpid(), signal.SIGILL)
 if plan == "hang":
@@ -296,10 +307,10 @@ def fake_qemu(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
     monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
     monkeypatch.setattr(cpu_floor, "_QEMU_TIMEOUT", 2)
 
-    def plan(below: object, at: object) -> Path:
-        (bin_dir / "plan.json").write_text(
-            json.dumps({"Westmere": below, "Haswell": at}), encoding="utf-8"
-        )
+    def plan(below: object, at: object, **control: object) -> Path:
+        runs = {"Westmere": below, "Haswell": at}
+        runs |= {key.replace("_", " "): value for key, value in control.items()}
+        (bin_dir / "plan.json").write_text(json.dumps(runs), encoding="utf-8")
         return qemu
 
     return plan
@@ -374,6 +385,165 @@ def test_check_binary_without_qemu(
     monkeypatch.setattr(cpu_floor, "is_ci", lambda: ci)
     monkeypatch.setattr(cpu_floor, "apt_install", lambda _p: 0 if installs else 100)
     assert cpu_floor.check_binary(tmp_path / "app", "blocking") is passes
+
+
+LIBC = Path("/usr/lib/x86_64-linux-gnu/libc.so.6")
+LOADER = Path("/usr/lib64/ld-linux-x86-64.so.2")
+
+
+@pytest.fixture
+def userland(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
+    """Stand in for ldd, dpkg and apt. Call the result with what each returns."""
+    sysroot = tmp_path / "sysroot"
+
+    def set_up(
+        libs: list[Path], owner: str | None = "libc6", built: str | None = None
+    ) -> Path:
+        which = shutil.which
+        apt_tools = ("dpkg-query", "apt-get")
+        monkeypatch.setattr(
+            cpu_floor.shutil,
+            "which",
+            lambda n: f"/usr/bin/{n}" if n in apt_tools else which(n),
+        )
+        monkeypatch.setattr(cpu_floor, "_shared_libs", lambda _b: libs)
+        monkeypatch.setattr(cpu_floor, "_owner", lambda _p: owner)
+        monkeypatch.setattr(
+            cpu_floor, "_baseline_sysroot", lambda _pkgs: built or sysroot
+        )
+        return sysroot
+
+    return set_up
+
+
+@pytest.mark.parametrize(
+    ("libs", "control", "owner", "built", "uses_sysroot", "problem"),
+    [
+        ([], {"libc": "sigill"}, "libc6", None, False, None),
+        ([LIBC, LOADER], {}, "libc6", None, False, None),
+        ([LIBC, LOADER], {"libc": "sigill"}, "libc6", None, True, None),
+        (
+            [LIBC, LOADER],
+            {"libc": "sigill", "sysroot_libc": "sigill"},
+            "libc6",
+            None,
+            False,
+            "the baseline libc from libc6 fails on -cpu Westmere",
+        ),
+        ([LIBC], {"libc": "sigill"}, None, None, False, "no dpkg package owns"),
+        (
+            [LIBC],
+            {"libc": [132, ""]},
+            "libc6",
+            "apt-get update exit 100 (E: no network)",
+            False,
+            "apt-get update exit 100",
+        ),
+    ],
+    ids=[
+        "static-binary",
+        "host-libc-runs",
+        "host-libc-sigill-baseline-runs",
+        "baseline-libc-sigill",
+        "library-without-a-package",
+        "apt-fails",
+    ],
+)
+def test_userland(
+    fake_qemu: Any,
+    userland: Any,
+    tmp_path: Path,
+    libs: list[Path],
+    control: dict[str, object],
+    owner: str | None,
+    built: str | None,
+    uses_sysroot: bool,
+    problem: str | None,
+) -> None:
+    qemu = fake_qemu(REFUSES, RUNS, **control)
+    sysroot = userland(libs, owner, built)
+    got, harness = cpu_floor._userland(str(qemu), tmp_path / "app")
+    assert got == (sysroot if uses_sysroot else None)
+    assert (harness is None) is (problem is None)
+    if problem:
+        assert harness is not None
+        assert problem in harness
+    log = qemu.parent / "calls.log"
+    calls = log.read_text(encoding="utf-8").splitlines() if log.exists() else []
+    assert any(LIBC.name in c for c in calls) is bool(libs)
+
+
+def test_userland_without_apt(
+    fake_qemu: Any, userland: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    qemu = fake_qemu(REFUSES, RUNS, libc="sigill")
+    userland([LIBC])
+    which = shutil.which
+    monkeypatch.setattr(
+        cpu_floor.shutil, "which", lambda n: None if n == "apt-get" else which(n)
+    )
+    _, harness = cpu_floor._userland(str(qemu), tmp_path / "app")
+    assert harness == "apt-get not on PATH to fetch baseline packages"
+
+
+@pytest.mark.parametrize(
+    ("control", "mode", "passes", "message"),
+    [
+        ({"libc": "sigill"}, "blocking", True, None),
+        (
+            {"libc": "sigill", "sysroot_libc": "sigill"},
+            "blocking",
+            False,
+            "harness invalid, not app",
+        ),
+        ({"libc": "sigill", "sysroot_libc": "sigill"}, "warn", True, None),
+    ],
+    ids=["baseline-sysroot-passes", "harness-blocks", "harness-warns"],
+)
+def test_check_binary_on_an_above_floor_host(
+    fake_qemu: Any,
+    userland: Any,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    control: dict[str, object],
+    mode: str,
+    passes: bool,
+    message: str | None,
+) -> None:
+    qemu = fake_qemu(REFUSES, RUNS, **control)
+    sysroot = userland([LIBC, LOADER])
+    errors: list[str] = []
+    monkeypatch.setattr(cpu_floor, "error", errors.append)
+    assert cpu_floor.check_binary(tmp_path / "app", mode) is passes
+    calls = [
+        json.loads(c)
+        for c in (qemu.parent / "calls.log").read_text(encoding="utf-8").splitlines()
+    ]
+    app_runs = [c for c in calls if c[-2:] == [str(tmp_path / "app"), "--version"]]
+    if passes and mode == "blocking":
+        assert [c[:2] for c in app_runs] == [["-L", str(sysroot)]] * 2
+    if message:
+        assert any(message in e for e in errors)
+        assert not app_runs
+
+
+@pytest.mark.skipif(
+    shutil.which("ldd") is None or shutil.which("dpkg-query") is None,
+    reason="needs ldd and dpkg",
+)
+def test_shared_libs_and_owner_on_this_host() -> None:
+    libs = cpu_floor._shared_libs(Path("/bin/ls"))
+    libc = cpu_floor._libc(libs)
+    assert libc is not None
+    assert all(lib.is_absolute() for lib in libs)
+    assert cpu_floor._owner(libc) == "libc6"
+    assert cpu_floor._owner(Path("/no/such/file.so")) is None
+
+
+def test_shared_libs_of_a_non_elf_file(tmp_path: Path) -> None:
+    script = tmp_path / "app"
+    script.write_text("#!/bin/sh\n", encoding="utf-8")
+    assert cpu_floor._shared_libs(script) == []
 
 
 @pytest.mark.parametrize(
