@@ -9,6 +9,7 @@
 import json
 import os
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -525,6 +526,62 @@ def test_check_binary_on_an_above_floor_host(
     if message:
         assert any(message in e for e in errors)
         assert not app_runs
+
+
+_ELF = Path("/bin/true")
+_NEEDS_BINUTILS = pytest.mark.skipif(
+    not _ELF.is_file() or not shutil.which("objcopy") or not shutil.which("readelf"),
+    reason="needs /bin/true, objcopy and readelf",
+)
+
+
+def _notes(path: Path) -> str:
+    return subprocess.run(
+        ["readelf", "-n", str(path)],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=True,
+    ).stdout
+
+
+@_NEEDS_BINUTILS
+def test_the_copy_has_no_isa_note(tmp_path: Path) -> None:
+    assert "ISA needed" in _notes(_ELF)
+    copy = cpu_floor._without_isa_note(_ELF, tmp_path)
+    assert copy == tmp_path / _ELF.name
+    assert "ISA needed" not in _notes(copy)
+    assert "NT_GNU_BUILD_ID" in _notes(copy)
+
+
+@pytest.mark.parametrize("missing", [True, False], ids=["no-objcopy", "objcopy-fails"])
+def test_the_binary_as_built_when_no_copy_is_made(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, missing: bool
+) -> None:
+    binary = tmp_path / "app"
+    binary.write_text("not an ELF", encoding="utf-8")
+    if missing:
+        monkeypatch.setattr(cpu_floor.shutil, "which", lambda _n: None)
+    work = tmp_path / "work"
+    work.mkdir()
+    assert cpu_floor._without_isa_note(binary, work) == binary
+
+
+@_NEEDS_BINUTILS
+def test_check_binary_runs_the_copy(fake_qemu: Any, tmp_path: Path) -> None:
+    app = tmp_path / "app"
+    shutil.copy(_ELF, app)
+    qemu = fake_qemu(REFUSES, RUNS)
+    assert cpu_floor.check_binary(app, "blocking") is True
+    runs = [
+        json.loads(c)
+        for c in (qemu.parent / "calls.log").read_text(encoding="utf-8").splitlines()
+    ]
+    programs = [Path(c[c.index("-cpu") + 2]) for c in runs]
+    app_runs = [p for p in programs if p.name == "app"]
+    assert len(app_runs) == 2
+    assert app not in app_runs
 
 
 @pytest.mark.skipif(
