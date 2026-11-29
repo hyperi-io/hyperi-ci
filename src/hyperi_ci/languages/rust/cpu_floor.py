@@ -435,6 +435,29 @@ def _refused(result: subprocess.CompletedProcess[str] | None) -> bool:
     return result is not None and _REFUSAL in (result.stderr or "")
 
 
+def _without_isa_note(binary: Path, work: Path) -> Path:
+    """Return a copy of ``binary`` without ``.note.gnu.property``, else ``binary``.
+
+    glibc 2.33 and later refuse a binary whose ISA-needed note is above the CPU
+    before ``.init_array`` runs. Older glibc ignores the note, and there only
+    scalo's check stops the binary, so the copy is what the check runs.
+    """
+    if shutil.which("objcopy") is None:
+        return binary
+    copy = work / binary.name
+    result = run_cmd(
+        ["objcopy", "--remove-section", ".note.gnu.property", str(binary), str(copy)],
+        check=False,
+        capture=True,
+    )
+    if result.returncode != 0:
+        warn(
+            f"    cpu floor: objcopy exit {result.returncode}, checking the binary as built"
+        )
+        return binary
+    return copy
+
+
 def floor_problems(qemu: str, binary: Path, sysroot: Path | None = None) -> list[str]:
     """Return what is wrong with a floor binary run either side of the floor."""
     problems = []
@@ -481,7 +504,9 @@ def check_binary(binary: Path, mode: str) -> bool:
         if harness:
             problems = [f"harness invalid, not {binary.name}: {harness}"]
         else:
-            problems = floor_problems(qemu, binary, sysroot)
+            with tempfile.TemporaryDirectory(prefix="hyperi-ci-cpu-floor-") as work:
+                checked = _without_isa_note(binary, Path(work))
+                problems = floor_problems(qemu, checked, sysroot)
     if not problems:
         info(
             f"    OK: CPU floor: refuses -cpu {_BELOW_FLOOR} with a message, "
