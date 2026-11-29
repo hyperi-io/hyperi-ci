@@ -3,6 +3,12 @@
 Rendered by CI and committed back at the end of a release -- do not edit by
 hand. Release notes also appear on the GitHub Releases page, one per tag.
 
+## [2.17.8](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.7...v2.17.8) (2026-11-29)
+
+### Bug Fixes
+
+* **rust:** build x86_64 Linux at the CPU floor by default ([fe3f382](https://github.com/hyperi-io/hyperi-ci/commit/fe3f382d46773af41a4ca5e02a7d80ab2f73de49))
+
 ## [2.17.7](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.6...v2.17.7) (2026-11-29)
 
 ### Bug Fixes
