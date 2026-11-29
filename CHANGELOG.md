@@ -3,6 +3,13 @@
 Rendered by CI and committed back at the end of a release -- do not edit by
 hand. Release notes also appear on the GitHub Releases page, one per tag.
 
+## [2.17.5](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.4...v2.17.5) (2026-11-29)
+
+### Bug Fixes
+
+* **rust:** run the CPU floor check on a baseline libc ([f3930e7](https://github.com/hyperi-io/hyperi-ci/commit/f3930e74dce1331a78830a698b9da2286a1ff977))
+* **rust:** use a notice for skipped prerelease optimisation ([8993f7f](https://github.com/hyperi-io/hyperi-ci/commit/8993f7f93e6dec43670365396c2498e040209728))
+
 ## [2.17.4](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.3...v2.17.4) (2026-11-28)
 
 ### Bug Fixes
