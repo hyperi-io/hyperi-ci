@@ -720,6 +720,26 @@ def _host_targets(targets: list[str], native: str) -> list[str] | None:
     return [t for t in targets if t == native]
 
 
+def _announce_optimize_skip(*, prerelease: bool) -> None:
+    """Report a build without PGO and BOLT, a notice when the build is a prerelease."""
+    if prerelease:
+        # rust-ci.yml skips the stage for every prerelease, so nothing is unset.
+        msg = (
+            "Optimisation stage skipped: a prerelease build gets no PGO or BOLT. "
+            "Tier 1 (allocator + LTO) still applies, and its GA release runs both."
+        )
+        announce(msg, "hyperi-ci optimisation skipped", level="notice")
+        return
+    # An unoptimised binary looks identical until someone benchmarks it.
+    msg = (
+        "Optimisation stage skipped for this build -- no PGO, no BOLT. "
+        "Tier 1 (allocator + LTO) still applies. Unset "
+        "HYPERCI_SKIP_OPTIMIZE / build.skip_optimize for a fully "
+        "optimised binary."
+    )
+    announce(msg, "hyperi-ci optimisation skipped")
+
+
 def run(config: CIConfig, extra_env: dict[str, str] | None = None) -> int:
     """Run Rust build and record what it used, pass or fail.
 
@@ -825,14 +845,7 @@ def _run_build(config: CIConfig, extra_env: dict[str, str] | None) -> int:
             )
             announce(msg, "hyperi-ci unoptimised release")
         if skip:
-            # An unoptimised binary looks identical until someone benchmarks it.
-            msg = (
-                "Optimisation stage skipped for this build -- no PGO, no BOLT. "
-                "Tier 1 (allocator + LTO) still applies. Unset "
-                "HYPERCI_SKIP_OPTIMIZE / build.skip_optimize for a fully "
-                "optimised binary."
-            )
-            announce(msg, "hyperi-ci optimisation skipped")
+            _announce_optimize_skip(prerelease=prerelease)
         base_profile = resolve_optimization_profile(
             channel, user_optimize, skip_optimize=skip, project_root=project_root
         )
