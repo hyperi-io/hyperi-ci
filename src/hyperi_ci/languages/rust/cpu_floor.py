@@ -12,14 +12,19 @@ rustflags, so the floor's ``target-cpu`` would beat the repo's: a cargo config
 naming a different ``target-cpu`` keeps it and that triple gets no floor.
 maturin wheels build without it, because no manylinux tag can say x86-64-v3.
 Each packaged floor binary is then run under qemu on a CPU either side of it.
+qemu-user runs the host's own loader and libc, so on a runner whose userland is
+itself built above the floor (Ubuntu's amd64v3 variant) the check runs against
+a baseline sysroot fetched from apt instead.
 """
 
+import atexit
 import os
 import shlex
 import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import tomllib
 from collections.abc import Generator, MutableMapping, Sequence
 from contextlib import contextmanager
@@ -40,10 +45,15 @@ _QEMU = "qemu-x86_64"
 _BELOW_FLOOR = "Westmere"
 _AT_FLOOR = "Haswell"
 _QEMU_TIMEOUT = 60
+_APT_TIMEOUT = 600
+# An empty variant list makes apt fetch baseline amd64 packages on an amd64v3 host.
+_BASELINE_APT = ["-o", "APT::Architecture-Variants="]
 
 # Process-wide while a stage runs: the PGO, BOLT and wheel steps read them.
 _ACTIVE: dict[str, str] = {}
 _RUNNER_VALUE: dict[str, str | None] = {}
+# One baseline sysroot per package set, removed at exit.
+_SYSROOTS: dict[tuple[str, ...], Path] = {}
 
 
 def target_rustflags_key(target: str) -> str:
@@ -258,12 +268,17 @@ def _qemu() -> str | None:
 
 
 def _emulate(
-    qemu: str, cpu: str, binary: Path
+    qemu: str,
+    cpu: str,
+    binary: Path,
+    sysroot: Path | None = None,
+    args: Sequence[str] = ("--version",),
 ) -> subprocess.CompletedProcess[str] | None:
-    """Run ``binary --version`` on an emulated ``cpu``, None past the timeout."""
+    """Run ``binary`` on an emulated ``cpu``, None past the timeout."""
+    root = ["-L", str(sysroot)] if sysroot else []
     try:
         return run_cmd(
-            [qemu, "-cpu", cpu, str(binary), "--version"],
+            [qemu, *root, "-cpu", cpu, str(binary), *args],
             check=False,
             capture=True,
             timeout=_QEMU_TIMEOUT,
@@ -271,6 +286,138 @@ def _emulate(
         )
     except subprocess.TimeoutExpired:
         return None
+
+
+def _shared_libs(binary: Path) -> list[Path]:
+    """Return the loader and libraries ``ldd`` resolves, empty for a static binary."""
+    if shutil.which("ldd") is None:
+        return []
+    result = run_cmd(["ldd", str(binary)], check=False, capture=True)
+    if result.returncode != 0:
+        return []
+    found = []
+    for line in (result.stdout or "").splitlines():
+        words = line.split()
+        if "=>" in words:
+            words = words[words.index("=>") + 1 :]
+        if words and words[0].startswith("/"):
+            found.append(Path(words[0]).resolve())
+    return found
+
+
+def _libc(libs: Sequence[Path]) -> Path | None:
+    """Return the libc among ``libs``."""
+    return next((lib for lib in libs if lib.name.startswith("libc.so")), None)
+
+
+def _runs_below_floor(qemu: str, libc: Path, sysroot: Path | None = None) -> bool:
+    """Return True when ``libc`` runs on the below-floor CPU, the harness control."""
+    result = _emulate(qemu, _BELOW_FLOOR, libc, sysroot, args=())
+    return result is not None and result.returncode == 0
+
+
+def _owner(path: Path) -> str | None:
+    """Return the dpkg package that installed ``path``."""
+    # dpkg records some files under /usr and some not, so try both spellings.
+    usr = Path("/usr")
+    if path.is_relative_to(usr):
+        alias = Path("/") / path.relative_to(usr)
+    else:
+        alias = usr / path.relative_to("/")
+    for candidate in (path, alias):
+        result = run_cmd(
+            ["dpkg-query", "-S", str(candidate)], check=False, capture=True
+        )
+        if result.returncode == 0 and result.stdout:
+            owner = result.stdout.split(": ", 1)[0].split(",")[0]
+            return owner.split(":")[0].strip()
+    return None
+
+
+def _baseline_sysroot(packages: Sequence[str]) -> Path | str:
+    """Unpack the baseline build of ``packages`` into a sysroot.
+
+    Returns:
+        The sysroot, or what went wrong.
+
+    """
+    key = tuple(sorted(packages))
+    if key in _SYSROOTS:
+        return _SYSROOTS[key]
+    work = Path(tempfile.mkdtemp(prefix="hyperi-ci-cpu-floor-"))
+    atexit.register(shutil.rmtree, work, ignore_errors=True)
+    lists, cache, debs, root = (work / n for n in ("lists", "cache", "debs", "root"))
+    for path in (lists / "partial", cache / "archives" / "partial", debs, root):
+        path.mkdir(parents=True)
+    apt = ["apt-get", "-q", "-o", f"Dir::State::Lists={lists}"]
+    apt += ["-o", f"Dir::Cache={cache}", *_BASELINE_APT]
+    for verb, extra in (("update", []), ("download", list(key))):
+        try:
+            result = run_cmd(
+                [*apt, verb, *extra],
+                check=False,
+                capture=True,
+                cwd=debs,
+                timeout=_APT_TIMEOUT,
+            )
+        except subprocess.TimeoutExpired:
+            return f"apt-get {verb} still running after {_APT_TIMEOUT}s"
+        if result.returncode != 0:
+            last = (result.stderr or result.stdout or "").strip().splitlines()
+            return f"apt-get {verb} exit {result.returncode}" + (
+                f" ({last[-1]})" if last else ""
+            )
+    for deb in sorted(debs.glob("*.deb")):
+        unpack = run_cmd(["dpkg-deb", "-x", str(deb), str(root)], check=False)
+        if unpack.returncode != 0:
+            return f"dpkg-deb -x {deb.name} exit {unpack.returncode}"
+    # usrmerge debs ship only usr/, and a binary names /lib64/ld-linux-x86-64.so.2.
+    for link in ("lib", "lib64", "bin"):
+        if not (root / link).exists():
+            (root / link).symlink_to(f"usr/{link}")
+    _SYSROOTS[key] = root
+    return root
+
+
+def _userland(qemu: str, binary: Path) -> tuple[Path | None, str | None]:
+    """Return the sysroot to run ``binary`` in, or why no valid one exists.
+
+    The host's libc is the control: when it runs on the below-floor CPU the
+    host userland is used. Otherwise a baseline sysroot of the packages that
+    own the binary's libraries is built and must pass the same control.
+
+    Returns:
+        ``(sysroot, None)``, with a None sysroot meaning the host, or
+        ``(None, problem)`` when the harness itself can't run below the floor.
+
+    """
+    libs = _shared_libs(binary)
+    libc = _libc(libs)
+    if libc is None or _runs_below_floor(qemu, libc):
+        return None, None
+    info(
+        f"    cpu floor: this host's libc fails on -cpu {_BELOW_FLOOR}, so the "
+        "check runs against baseline packages"
+    )
+    missing_tools = [t for t in ("dpkg-query", "apt-get") if shutil.which(t) is None]
+    if missing_tools:
+        return (
+            None,
+            f"{' and '.join(missing_tools)} not on PATH to fetch baseline packages",
+        )
+    owners = [_owner(lib) for lib in libs]
+    if None in owners:
+        missing = [str(lib) for lib, pkg in zip(libs, owners, strict=True) if not pkg]
+        return None, f"no dpkg package owns {', '.join(missing)}"
+    packages = sorted({pkg for pkg in owners if pkg})
+    sysroot = _baseline_sysroot(packages)
+    if isinstance(sysroot, str):
+        return None, sysroot
+    if not _runs_below_floor(qemu, sysroot / libc.relative_to("/"), sysroot):
+        return None, (
+            f"the baseline libc from {', '.join(packages)} fails on -cpu {_BELOW_FLOOR}"
+        )
+    return sysroot, None
 
 
 def _outcome(result: subprocess.CompletedProcess[str] | None) -> str:
@@ -288,17 +435,17 @@ def _refused(result: subprocess.CompletedProcess[str] | None) -> bool:
     return result is not None and _REFUSAL in (result.stderr or "")
 
 
-def floor_problems(qemu: str, binary: Path) -> list[str]:
+def floor_problems(qemu: str, binary: Path, sysroot: Path | None = None) -> list[str]:
     """Return what is wrong with a floor binary run either side of the floor."""
     problems = []
-    below = _emulate(qemu, _BELOW_FLOOR, binary)
+    below = _emulate(qemu, _BELOW_FLOOR, binary, sysroot)
     if below is None or below.returncode != 1 or not _refused(below):
         problems.append(
             f"{binary.name} on -cpu {_BELOW_FLOOR}: {_outcome(below)}, expected "
             f'exit 1 with "{_REFUSAL} ...". Add scalo::require_cpu_floor!(); '
             "to its main.rs (scalo 2.14.48 or later)"
         )
-    at = _emulate(qemu, _AT_FLOOR, binary)
+    at = _emulate(qemu, _AT_FLOOR, binary, sysroot)
     if at is not None and (at.returncode == -signal.SIGILL or _refused(at)):
         problems.append(
             f"{binary.name} on -cpu {_AT_FLOOR}: {_outcome(at)}, but a floor CPU "
@@ -316,7 +463,8 @@ def check_binary(binary: Path, mode: str) -> bool:
 
     Returns:
         False only when the check is blocking and fails. A missing qemu fails
-        in CI and is skipped elsewhere.
+        in CI and is skipped elsewhere. A harness that can't run below the
+        floor fails as that, never as the binary's fault.
 
     """
     if mode == "disabled":
@@ -329,7 +477,11 @@ def check_binary(binary: Path, mode: str) -> bool:
             return True
         problems = [f"{_QEMU} is not on PATH and qemu-user did not install"]
     else:
-        problems = floor_problems(qemu, binary)
+        sysroot, harness = _userland(qemu, binary)
+        if harness:
+            problems = [f"harness invalid, not {binary.name}: {harness}"]
+        else:
+            problems = floor_problems(qemu, binary, sysroot)
     if not problems:
         info(
             f"    OK: CPU floor: refuses -cpu {_BELOW_FLOOR} with a message, "
