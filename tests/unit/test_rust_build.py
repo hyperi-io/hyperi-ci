@@ -848,3 +848,23 @@ class TestStaticLibsLeakGate:
             binary, "x86_64-unknown-linux-gnu", None, static_only
         )
         assert verified is passes
+
+
+@pytest.mark.parametrize(
+    ("prerelease", "level", "advice"),
+    [(True, "notice", False), (False, "warning", True)],
+    ids=["prerelease-notice", "stable-warning"],
+)
+def test_optimize_skip_annotation(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    prerelease: bool,
+    level: str,
+    advice: bool,
+) -> None:
+    monkeypatch.setattr(common, "is_github_actions", lambda: True)
+    build._announce_optimize_skip(prerelease=prerelease)
+    out = capsys.readouterr().out
+    assert out.startswith(f"::{level} title=hyperi-ci optimisation skipped::")
+    assert out.count("::") == 2
+    assert ("Unset HYPERCI_SKIP_OPTIMIZE" in out) is advice
