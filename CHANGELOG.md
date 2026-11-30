@@ -3,6 +3,12 @@
 Rendered by CI and committed back at the end of a release -- do not edit by
 hand. Release notes also appear on the GitHub Releases page, one per tag.
 
+## [2.17.9](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.8...v2.17.9) (2026-11-30)
+
+### Bug Fixes
+
+* **rust:** stop the floor-off warning claiming the binary needs v3 ([2c3ef02](https://github.com/hyperi-io/hyperi-ci/commit/2c3ef0208873f7fe9fb8fc90849ad716a68fc638))
+
 ## [2.17.8](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.7...v2.17.8) (2026-11-29)
 
 ### Bug Fixes
