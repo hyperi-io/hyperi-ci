@@ -152,7 +152,7 @@ The arm64-only row is the parity check (`run-arm64-check`). A merge that WILL sh
 
 ### Windows and macOS
 
-A Rust project ships Windows or macOS binaries by listing the target in `build.rust.targets`. Nothing builds them otherwise, and a Linux leg still builds beside them. Each runs on a GitHub-hosted runner whatever the runner mode. The Windows leg alone moves to the label in the `GH_RUNNER_WINDOWS` variable, such as the self-hosted `windows-devex`. The table lives in `src/hyperi_ci/build_targets.py`.
+A Rust project ships Windows or macOS binaries by listing the target in `build.rust.targets`. Nothing builds them otherwise, and a Linux leg still builds beside them. Each runs on a GitHub-hosted runner whatever the runner mode. The Windows leg alone moves to the label in the `GH_RUNNER_WINDOWS` variable, such as `windows-latest` or a self-hosted Windows label. The table lives in `src/hyperi_ci/build_targets.py`.
 
 | Target | Runner | Shipped as |
 |---|---|---|
