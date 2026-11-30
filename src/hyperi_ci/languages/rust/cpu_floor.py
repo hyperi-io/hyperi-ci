@@ -66,8 +66,7 @@ _WARNED: set[str] = set()
 def userland_isa_level() -> str | None:
     """Return the highest x86-64 level the host's glibc start files are marked with.
 
-    Every -gnu binary linked here inherits that mark, so on Ubuntu's amd64v3
-    userland a build with the floor off is v3 anyway.
+    A -gnu binary linked here inherits that mark unless stripping removes it.
     """
     if shutil.which("readelf") is None:
         return None
@@ -84,15 +83,16 @@ def userland_isa_level() -> str | None:
 
 
 def _warn_floor_off_on_raised_userland() -> None:
-    """Warn once that a floor-off -gnu build on this host still needs a newer CPU."""
+    """Warn once that a floor-off -gnu build on this host may still need a newer CPU."""
     level = userland_isa_level()
     if not level or level == _BASELINE_LEVEL or level in _WARNED:
         return
     _WARNED.add(level)
     warn(
-        f"cpu floor: off, but this host's glibc start files are marked {level}, so an "
-        f"x86_64 -gnu binary built here needs {level} anyway. Build on a baseline "
-        "userland for a baseline -gnu binary. docs/languages/rust.md#cpu-floor-check"
+        f"cpu floor: off, but this host's glibc start files are marked {level}, and "
+        f"its gcc builds C dependencies for {level}. An x86_64 -gnu binary built "
+        "here can need that CPU: check it with readelf -n and on qemu -cpu Westmere, "
+        "or build on a baseline userland. docs/languages/rust.md#cpu-floor-check"
     )
 
 
