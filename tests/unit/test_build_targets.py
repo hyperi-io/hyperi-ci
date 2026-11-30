@@ -106,7 +106,11 @@ def test_os_legs_cover_windows_and_macos_only(
 
 @pytest.mark.parametrize(
     ("override", "runner"),
-    [("", "windows-2025"), ("windows-devex", "windows-devex"), (" ", "windows-2025")],
+    [
+        ("", "windows-2025"),
+        ("self-hosted-windows", "self-hosted-windows"),
+        (" ", "windows-2025"),
+    ],
 )
 def test_windows_runner_override_moves_only_the_windows_leg(
     override: str, runner: str
@@ -115,43 +119,43 @@ def test_windows_runner_override_moves_only_the_windows_leg(
     assert [leg["runner"] for leg in legs] == [runner, "macos-26"]
 
 
-_LEGS = os_legs([_WINDOWS, _MAC_ARM, _MAC_INTEL], "windows-devex")
+_LEGS = os_legs([_WINDOWS, _MAC_ARM, _MAC_INTEL], "self-hosted-windows")
 
 
 @pytest.mark.parametrize(
     ("private", "event", "ref", "runners"),
     [
-        (True, "pull_request", "refs/pull/7/merge", ["windows-devex"]),
-        (True, "push", "refs/heads/feature", ["windows-devex"]),
+        (True, "pull_request", "refs/pull/7/merge", ["self-hosted-windows"]),
+        (True, "push", "refs/heads/feature", ["self-hosted-windows"]),
         (
             True,
             "push",
             "refs/heads/main",
-            ["windows-devex", "macos-26", "macos-26-intel"],
+            ["self-hosted-windows", "macos-26", "macos-26-intel"],
         ),
         (
             True,
             "merge_group",
             "refs/heads/gh-readonly-queue/main/x",
-            ["windows-devex", "macos-26", "macos-26-intel"],
+            ["self-hosted-windows", "macos-26", "macos-26-intel"],
         ),
         (
             True,
             "schedule",
             "refs/heads/main",
-            ["windows-devex", "macos-26", "macos-26-intel"],
+            ["self-hosted-windows", "macos-26", "macos-26-intel"],
         ),
         (
             True,
             "workflow_dispatch",
             "refs/heads/feature",
-            ["windows-devex", "macos-26", "macos-26-intel"],
+            ["self-hosted-windows", "macos-26", "macos-26-intel"],
         ),
         (
             False,
             "pull_request",
             "refs/pull/7/merge",
-            ["windows-devex", "macos-26", "macos-26-intel"],
+            ["self-hosted-windows", "macos-26", "macos-26-intel"],
         ),
     ],
 )
