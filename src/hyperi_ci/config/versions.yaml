@@ -523,6 +523,10 @@ static_libs:
 # each archive's sha256, matched against the release's .sha256 files and
 # GitHub's asset digests. Moves when the pins above publish a new release.
 static_libs_release:
+  # Archives download from <base_url>/<tag>/<asset> and are checked against the
+  # digests below. Delete this line to fetch from hyperi-ci's GitHub releases,
+  # which the static-libs workflow always publishes to as well.
+  base_url: https://downloads.hyperi.io/hyperi-ci/static-libs
   tag: static-libs-rdkafka2.16.0-openssl3.5.9-f87f317c3a39
   sha256:
     x86_64-unknown-linux-gnu: e00ca47ad334607e4ce4231506bc5ec3c16cd33293c60946ebb5b31d65a6236d

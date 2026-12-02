@@ -1766,6 +1766,29 @@ def static_libs_publish_cmd(
     raise typer.Exit(publish(out.resolve(), target=target))
 
 
+@static_libs_app.command(name="mirror")
+def static_libs_mirror_cmd(
+    tags: Annotated[
+        list[str] | None,
+        typer.Argument(
+            help="Release tags, the pinned one and the current recipe's by default"
+        ),
+    ] = None,
+) -> None:
+    """Copy static-libs release assets from GitHub to R2, unchanged."""
+    import tempfile
+
+    from hyperi_ci.gh import require_gh
+    from hyperi_ci.static_libs import mirror, release_tag
+    from hyperi_ci.versions import static_libs_release
+
+    if not require_gh():
+        raise typer.Exit(1)
+    wanted = tags or [static_libs_release()[0], release_tag()]
+    with tempfile.TemporaryDirectory(prefix="hyperi-ci-static-libs-") as scratch:
+        raise typer.Exit(mirror(wanted, Path(scratch)))
+
+
 vendor_app = typer.Typer(help="Mirror files one way from another repo at a pinned ref")
 app.add_typer(vendor_app, name="vendor")
 
