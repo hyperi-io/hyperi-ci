@@ -178,6 +178,21 @@ def static_libs_release() -> tuple[str, dict[str, str]]:
     return tag, {str(k): str(v) for k, v in digests.items()}
 
 
+#: Where the static-libs archives live when ``static_libs_release.base_url`` is unset.
+GITHUB_RELEASES_BASE = "https://github.com/hyperi-io/hyperi-ci/releases/download"
+
+
+def static_libs_base_url() -> str:
+    """Return the base the static-libs archives download from, no trailing slash.
+
+    An archive is ``<base>/<tag>/<asset>``. Unset, it is hyperi-ci's GitHub
+    releases.
+    """
+    spec = _data().get("static_libs_release")
+    base = spec.get("base_url") if isinstance(spec, dict) else None
+    return str(base or GITHUB_RELEASES_BASE).rstrip("/")
+
+
 def runtime_version(name: str) -> str:
     """Return a language runtime pin (``python``, ``node``, ``rust``, ``go``).
 
