@@ -3,6 +3,12 @@
 Rendered by CI and committed back at the end of a release -- do not edit by
 hand. Release notes also appear on the GitHub Releases page, one per tag.
 
+## [2.17.11](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.10...v2.17.11) (2026-12-02)
+
+### Bug Fixes
+
+* **quality:** fail on customer names in files, commits and PR text ([1a6e4bb](https://github.com/hyperi-io/hyperi-ci/commit/1a6e4bb17ffcff8aed099b85451ffb9681894c6a))
+
 ## [2.17.10](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.9...v2.17.10) (2026-12-02)
 
 ### Bug Fixes
