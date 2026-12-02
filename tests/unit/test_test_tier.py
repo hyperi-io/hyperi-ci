@@ -306,7 +306,8 @@ class TestTheTierReachesTheHandler:
                 "all|default",
                 "all|default",
             ),
-            ("quality:\n  rust:\n    features: x\n", "x", "x"),
+            # A quality-only matrix leaves the test stage on "all".
+            ("quality:\n  rust:\n    features: x\n", "x", "all"),
             (
                 "quality:\n  rust:\n    features: x\ntest:\n  rust:\n    features: y\n",
                 "x",
@@ -314,7 +315,7 @@ class TestTheTierReachesTheHandler:
             ),
         ],
     )
-    def test_quality_and_test_fall_back_to_each_other(
+    def test_quality_falls_back_to_test_features(
         self,
         tmp_path: Path,
         monkeypatch: pytest.MonkeyPatch,

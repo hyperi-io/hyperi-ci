@@ -367,8 +367,9 @@ test:
 
   rust:
     tier: all
-    # `features` is unset on purpose: unset, test takes quality.rust.features,
-    # else "all".
+    # "all", not quality's feature matrix: a full suite needs every feature,
+    # testcontainers included. Unset quality.rust.features falls back here.
+    features: all
     # Test runner. `auto` takes cargo-nextest when installed and cargo test
     # when not; `true` REQUIRES nextest and fails the stage without it;
     # `false` pins cargo test.
