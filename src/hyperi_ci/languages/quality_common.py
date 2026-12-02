@@ -86,6 +86,7 @@ type Unreachable = Callable[[subprocess.CompletedProcess[str]], bool]
 # one below its shipped mode without a reason fails the stage (note_gate_downgrade).
 SECURITY_TOOLS = frozenset(
     {
+        "blocked_words",
         "gitleaks",
         "semgrep",
         "ruff_security",

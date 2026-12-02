@@ -91,9 +91,9 @@ quality:
   local_gates: []
 
   # Every tool below takes a bare mode (`blocking` / `warn` / `disabled`) or a
-  # mapping carrying `mode` plus options. A SECURITY tool (gitleaks, semgrep,
-  # ruff_security, pip_audit, audit, deny, osv_scanner, gosec, govulncheck) set
-  # BELOW the default shipped here needs a `reason` in that mapping, or the
+  # mapping carrying `mode` plus options. A SECURITY tool (blocked_words,
+  # gitleaks, semgrep, ruff_security, pip_audit, audit, deny, osv_scanner, gosec,
+  # govulncheck) set BELOW the default shipped here needs a `reason` in that mapping, or the
   # stage fails:
   #
   #   pip_audit:
@@ -102,6 +102,9 @@ quality:
   #
   # Matching the shipped default is not a downgrade and needs nothing.
   # See docs/quality-gate.md#relaxing-a-security-gate.
+  # Customer names (the HYPERCI_BLOCKED_WORDS org secret) in tracked files,
+  # commit messages and PR text. Runs in the commit-check job.
+  blocked_words: blocking
   gitleaks: blocking
   semgrep: warn              # Semgrep SAST (cross-language) - runs once at dispatch, like gitleaks
   # Each shipped dependency's licence against config/licensing.yaml. A

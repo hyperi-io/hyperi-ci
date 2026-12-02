@@ -47,6 +47,7 @@ from hyperi_ci.languages.tiering import (
     resolve_test_tier,
 )
 from hyperi_ci.quality import (
+    blocked_words,
     charset,
     commit_validation,
     deprecated_files,
@@ -344,11 +345,15 @@ def stage_quality(language: str, config: CIConfig, *, local: bool = False) -> in
     if docs_rc != 0:
         return docs_rc
 
-    # In CI the `commit-check` job validates messages. A LOCAL `hyperi-ci check`
-    # has no such job, so it validates origin/main..HEAD here before the push.
+    # In CI the `commit-check` job validates messages and blocked words. A LOCAL
+    # `hyperi-ci check` has no such job, so it checks origin/main..HEAD here.
     if local:
         with group("Commit message validation"):
             rc = commit_validation.run(config, local=True)
+            if rc != 0:
+                return rc
+        with group("Blocked words"):
+            rc = blocked_words.run(config)
             if rc != 0:
                 return rc
 

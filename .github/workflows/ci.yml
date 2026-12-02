@@ -142,6 +142,8 @@ jobs:
       - name: Validate commit messages
         env:
           GH_TOKEN: ${{ github.token }}
+          # Org secret: the customer names the blocked-words gate rejects.
+          HYPERCI_BLOCKED_WORDS: ${{ secrets.HYPERCI_BLOCKED_WORDS }}
         run: uv run --no-sources hyperi-ci check-commits
 
   quality:

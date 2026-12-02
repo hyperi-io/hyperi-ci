@@ -134,6 +134,9 @@ on:
         required: false
       GH_APP_PRIVATE_KEY:
         required: false
+      HYPERCI_BLOCKED_WORDS:
+        required: false
+        description: "Org secret listing the customer names the blocked-words gate rejects."
       CI_TOOLS_APP_PRIVATE_KEY:
         required: false
         description: "The hyperi-ci-tools App key, for the image mirror token."
@@ -385,6 +388,8 @@ jobs:
       - name: Validate commit messages
         env:
           GH_TOKEN: ${{ github.token }}
+          # Org secret: the customer names the blocked-words gate rejects.
+          HYPERCI_BLOCKED_WORDS: ${{ secrets.HYPERCI_BLOCKED_WORDS }}
         run: ${{ env.HYPERCI_INSTALL }} check-commits
 
   quality:
