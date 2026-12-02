@@ -1,0 +1,143 @@
+# Project:   HyperI CI
+# File:      src/hyperi_ci/quality/blocked_words.py
+# Purpose:   Fail on text naming a blocked word, such as a customer name
+#
+# License:   BUSL-1.1 - HYPERI PTY LIMITED
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+"""Fail when tracked files, commit messages or PR text contain a blocked word.
+
+The list names customers, so it never sits in a repo. CI reads it from the
+``HYPERCI_BLOCKED_WORDS`` org secret, a local run from
+``~/.config/hyperi-ci/blocked-words``. One entry per line or comma, matched
+case-insensitively anywhere in the text. A finding names where, never the word.
+"""
+
+import os
+from collections.abc import Iterable, Sequence
+from pathlib import Path
+
+from hyperi_ci.channel import CONFIG_DIR
+from hyperi_ci.ci_env import is_ci
+from hyperi_ci.commit_range import commits_in_range, event_payload
+from hyperi_ci.common import error, info, run_cmd, success, warn
+from hyperi_ci.config import CIConfig
+from hyperi_ci.fork_version import check_fork
+from hyperi_ci.languages.quality_common import resolve_tool_mode
+
+ENV_VAR = "HYPERCI_BLOCKED_WORDS"
+LOCAL_FILE = CONFIG_DIR / "blocked-words"
+
+
+def parse_words(text: str) -> list[str]:
+    """Return the lower-cased entries in ``text``, skipping blanks and ``#`` lines."""
+    words: list[str] = []
+    for line in text.splitlines():
+        if line.strip().startswith("#"):
+            continue
+        words.extend(w.strip().lower() for w in line.split(",") if w.strip())
+    return words
+
+
+def load_words(local_file: Path | None = None) -> list[str]:
+    """Return the blocked words from the env var, else the local file, else none."""
+    if value := os.environ.get(ENV_VAR, ""):
+        return parse_words(value)
+    try:
+        return parse_words((local_file or LOCAL_FILE).read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return []
+
+
+def contains_blocked(text: str, words: Sequence[str]) -> bool:
+    """Return True when ``text`` contains any of ``words``, ignoring case."""
+    lowered = text.lower()
+    return any(w in lowered for w in words)
+
+
+def scan_files(words: Sequence[str], root: Path) -> list[str]:
+    """Return ``path:line`` for each tracked text line holding a blocked word.
+
+    ``git grep`` reads the patterns from stdin, so the words reach no argv.
+
+    Raises:
+        RuntimeError: ``git grep`` could not scan ``root``.
+
+    """
+    result = run_cmd(
+        ["git", "grep", "-I", "-n", "-i", "-F", "--null", "-f", "-"],
+        check=False,
+        capture=True,
+        cwd=root,
+        stdin_text="\n".join(words) + "\n",
+    )
+    # 1 is "no match". Anything higher means no file was scanned.
+    if result.returncode > 1:
+        raise RuntimeError(f"git grep failed in {root}: {result.stderr.strip()}")
+    # `--null` ends both the path and the line number with NUL, so the matched
+    # text, which holds the word, is the third field and is never shown.
+    hits: list[str] = []
+    for row in result.stdout.splitlines():
+        path, lineno, _text = row.split("\0", 2)
+        hits.append(f"{path}:{lineno}")
+    return hits
+
+
+def scan_messages(
+    commits: Iterable[tuple[str, str]], words: Sequence[str]
+) -> list[str]:
+    """Return the short hash of each commit whose message holds a blocked word."""
+    return [sha[:8] for sha, msg in commits if contains_blocked(msg, words)]
+
+
+def scan_pr_text(payload: dict, words: Sequence[str]) -> list[str]:
+    """Return which of the PR's title and body hold a blocked word."""
+    pr = payload.get("pull_request") or {}
+    return [
+        f"PR {part}"
+        for part in ("title", "body")
+        if contains_blocked(str(pr.get(part) or ""), words)
+    ]
+
+
+def run(config: CIConfig, *, root: Path | None = None) -> int:
+    """Scan files, commit messages and PR text, and return the exit code.
+
+    Raises:
+        GateReasonRequiredError: The gate is turned below the shipped
+            ``blocking`` with no reason beside it.
+
+    """
+    mode = resolve_tool_mode("blocked_words", config, default="blocking")
+    if mode == "disabled":
+        info("  blocked-words: disabled")
+        return 0
+
+    words = load_words()
+    if not words:
+        # A fork PR gets no secrets, and a caller may not pass this one yet.
+        (warn if is_ci() else info)(
+            f"  blocked-words: no list ({ENV_VAR} is unset), so no scan ran. "
+            f"Locally, put one entry per line in {LOCAL_FILE}."
+        )
+        return 0
+
+    root = root or Path.cwd()
+    # A fork's upstream-sync merge brings history it does not own.
+    commits, _resolved = commits_in_range(first_parent=check_fork(root).fork)
+    hits = [
+        *scan_files(words, root),
+        *(f"commit {sha}" for sha in scan_messages(commits, words)),
+        *scan_pr_text(event_payload(), words),
+    ]
+    if not hits:
+        success(f"  blocked-words: none of {len(words)} words found")
+        return 0
+
+    emit = warn if mode == "warn" else error
+    for hit in hits:
+        emit(f"  blocked-words: {hit} names a blocked word")
+    emit(
+        f"  blocked-words: {len(hits)} place(s) name a blocked word. Remove it, "
+        "and for a commit message reword the commit before it lands."
+    )
+    return 0 if mode == "warn" else 1

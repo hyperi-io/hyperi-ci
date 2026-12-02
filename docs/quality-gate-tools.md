@@ -15,6 +15,7 @@ What each quality tool covers and where it runs, then the tools that take their 
 
 | Tool | Scope | Where |
 |---|---|---|
+| blocked-words | customer names in files, commit messages and PR text | `check-commits` + local `check` (`quality/blocked_words.py`) |
 | gitleaks | cross-language secret scan | dispatch (`quality/gitleaks.py`) |
 | semgrep | cross-language SAST (`--config auto`) | dispatch (`quality/semgrep.py`) |
 | charset | typography a keyboard cannot type, ASCII-art | dispatch (`quality/charset.py`) |
@@ -187,6 +188,17 @@ paths = ['''testdata/''']
 hyperi-ci refuses to report success from a rule-less scan: `blocking` fails the stage, `warn` warns.
 
 `GITLEAKS_CONFIG` / `GITLEAKS_CONFIG_TOML` are honoured by gitleaks itself. A repo config passed via `--config` beats them. With no repo config they take over silently, so hyperi-ci warns when one is set and nothing overrides it. Prefer a committed `.gitleaks.toml`, which gets reviewed.
+
+## Blocked words
+
+`quality.blocked_words` (default `blocking`) fails a PR, a push to main or a merge-queue run when a tracked text file, a commit message in the range, or the PR title or body contains a listed word. Matching ignores case and hits anywhere in the text, so `name-prod` counts.
+
+- The list names customers, so it is never in a repo. CI reads the `HYPERCI_BLOCKED_WORDS` org secret, one entry per line or comma, `#` for a comment.
+- A caller that names its secrets passes `HYPERCI_BLOCKED_WORDS: ${{ secrets.HYPERCI_BLOCKED_WORDS }}`. `secrets: inherit` passes it already.
+- A local `hyperi-ci check` reads `~/.config/hyperi-ci/blocked-words`.
+- With no list (a fork PR, or a caller not passing the secret) no scan runs, and CI warns.
+- A finding prints the file and line, the commit or the PR field, never the word.
+- PR text is read from the event that started the run, so a title edit after that is checked on the next push.
 
 ## The gitleaks canary
 

@@ -74,6 +74,7 @@ keys:
 
   # resolve_tool_mode() with no language builds `quality.<tool>` for the tools
   # that run once at dispatch level rather than per language.
+  quality.blocked_words: src/hyperi_ci/quality/blocked_words.py
   quality.gitleaks: src/hyperi_ci/quality/gitleaks.py
   quality.kubeconform: src/hyperi_ci/quality/kubeconform.py
   quality.checkov: src/hyperi_ci/quality/checkov.py

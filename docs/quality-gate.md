@@ -89,7 +89,7 @@ quality:
       reason: "diskcache CVE-2025-69872 has no upstream fix; mitigated by pod isolation"
 ```
 
-The security set is `gitleaks`, `semgrep`, `ruff_security`, `pip_audit`,
+The security set is `blocked_words`, `gitleaks`, `semgrep`, `ruff_security`, `pip_audit`,
 `audit`, `deny`, `osv_scanner`, `gosec`, `govulncheck`
 (`SECURITY_TOOLS` in `quality_common.py`). Every
 other tool - `vulture`, `ty`, `eslint`, `fmt`, `clippy`, `ruff` - keeps the bare
