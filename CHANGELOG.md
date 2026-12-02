@@ -3,6 +3,12 @@
 Rendered by CI and committed back at the end of a release -- do not edit by
 hand. Release notes also appear on the GitHub Releases page, one per tag.
 
+## [2.17.12](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.11...v2.17.12) (2026-12-02)
+
+### Bug Fixes
+
+* **rust:** keep the test stage on all features by default ([fd318d9](https://github.com/hyperi-io/hyperi-ci/commit/fd318d996e6b8e37522c8d699e70de7e327a7089))
+
 ## [2.17.11](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.10...v2.17.11) (2026-12-02)
 
 ### Bug Fixes
