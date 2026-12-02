@@ -48,3 +48,5 @@ Each release carries three assets per Rust target triple (`x86_64-unknown-linux-
 - `hyperi-static-libs-<triple>.tar.gz`, one top directory `hyperi-static-libs`
 - `hyperi-static-libs-<triple>.tar.gz.sha256`
 - `hyperi-static-libs-<triple>.json`, the manifest of pins it was built from, also inside the archive
+
+After publishing, the workflow runs `hyperi-ci static-libs mirror`, which copies the pinned release's assets, byte for byte, to R2 under `hyperi-ci/static-libs/<tag>/`. A Build downloads from `static_libs_release.base_url` in versions.yaml, `https://downloads.hyperi.io/hyperi-ci/static-libs`, so it needs no GitHub access while this repo is private. Delete that line and Builds fetch from this repo's GitHub releases again. The sha256 check is the same on either host.

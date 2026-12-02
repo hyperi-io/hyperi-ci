@@ -26,6 +26,7 @@ import os
 import platform
 import shutil
 import tarfile
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -33,7 +34,7 @@ from hyperi_ci.common import curl_fetch, error, info, run_cmd
 from hyperi_ci.gh import gh_run
 from hyperi_ci.native_tools import sha256_file
 from hyperi_ci.upgrade import CACHE_DIR
-from hyperi_ci.versions import static_libs, static_libs_release
+from hyperi_ci.versions import static_libs, static_libs_base_url, static_libs_release
 
 _TRIPLES = {
     "x86_64": "x86_64-unknown-linux-gnu",
@@ -47,7 +48,8 @@ STATIC_ONLY = ("librdkafka", "libssl", "libcrypto", "libsasl2", "libcurl")
 MANIFEST = "hyperi-static-libs.json"
 # Where scripts/update-versions.py looks for each pin's next release.
 _UPDATER_FIELDS = frozenset({"repo", "tag_prefix"})
-RELEASE_URL = "https://github.com/hyperi-io/hyperi-ci/releases/download/{tag}/{asset}"
+# The R2 key prefix the archives mirror to, under the org bucket.
+R2_PREFIX = "hyperi-ci/static-libs"
 
 
 @dataclass(frozen=True, slots=True)
@@ -267,7 +269,7 @@ def fetch(triple: str, cache_dir: Path = CACHE_DIR) -> Path | None:
     asset = f"hyperi-static-libs-{triple}.tar.gz"
     pin = {
         "version": tag,
-        "url": RELEASE_URL.format(tag=tag, asset=asset),
+        "url": f"{static_libs_base_url()}/{tag}/{asset}",
         "sha256": digests[triple],
     }
     work = cache_dir / "static-libs" / tag / triple
@@ -389,4 +391,58 @@ def publish(out_dir: Path, *, target: str) -> int:
         error(f"static-libs: gh release create {tag} exited {result.returncode}")
         return 1
     info(f"static-libs: published {tag}")
+    return 0
+
+
+def mirror(tags: Iterable[str], work: Path) -> int:
+    """Copy each tag's GitHub release assets, as published, to R2.
+
+    The copy is byte-for-byte, so the digests versions.yaml pins match on
+    either host. R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY must be set.
+
+    Returns:
+        0 when every tag's assets are on R2, else 1.
+
+    """
+    from hyperi_ci.config import load_org_config
+    from hyperi_ci.native_deps import ensure_aws_cli
+    from hyperi_ci.release.binaries import classic_s3_config
+
+    access_key = os.environ.get("R2_ACCESS_KEY_ID")
+    secret_key = os.environ.get("R2_SECRET_ACCESS_KEY")
+    if not access_key or not secret_key:
+        error("static-libs: R2_ACCESS_KEY_ID/R2_SECRET_ACCESS_KEY not set")
+        return 1
+    if not ensure_aws_cli():
+        error("static-libs: no aws CLI to upload with")
+        return 1
+    org = load_org_config()
+    with classic_s3_config() as aws_config:
+        aws_env = {
+            "AWS_ACCESS_KEY_ID": access_key,
+            "AWS_SECRET_ACCESS_KEY": secret_key,
+            "AWS_DEFAULT_REGION": "auto",
+            "AWS_CONFIG_FILE": aws_config,
+        }
+        for tag in dict.fromkeys(tags):
+            dest = work / tag
+            dest.mkdir(parents=True, exist_ok=True)
+            got = gh_run(
+                ["release", "download", tag, "--pattern", "hyperi-static-libs-*",
+                 "--dir", str(dest), "--clobber"],
+                check=False,
+                capture=False,
+            )  # fmt: skip
+            assets = sorted(dest.glob("hyperi-static-libs-*"))
+            if got.returncode != 0 or not assets:
+                error(f"static-libs: could not download release {tag}")
+                return 1
+            for asset in assets:
+                key = f"s3://{org.r2_bucket}/{R2_PREFIX}/{tag}/{asset.name}"
+                cmd = ["aws", "s3", "cp", str(asset), key,
+                       "--endpoint-url", org.r2_endpoint]  # fmt: skip
+                if run_cmd(cmd, check=False, env=aws_env).returncode != 0:
+                    error(f"static-libs: R2 upload failed for {asset.name}")
+                    return 1
+            info(f"static-libs: {tag} mirrored to {org.r2_public_url}/{R2_PREFIX}")
     return 0

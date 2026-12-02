@@ -358,9 +358,26 @@ class TestFetchRelease:
         assert prefix.name == "hyperi-static-libs"
         assert (prefix / "lib" / "librdkafka.a").is_file()
         assert urls == [
-            "https://github.com/hyperi-io/hyperi-ci/releases/download/static-libs-x/"
+            "https://downloads.hyperi.io/hyperi-ci/static-libs/static-libs-x/"
             f"hyperi-static-libs-{self._TRIPLE}.tar.gz"
         ]
+
+    @pytest.mark.parametrize(
+        ("spec", "base"),
+        [
+            pytest.param(
+                {"base_url": "https://downloads.example/x/"},
+                "https://downloads.example/x",
+                id="configured",
+            ),
+            pytest.param({}, versions.GITHUB_RELEASES_BASE, id="unset-is-github"),
+        ],
+    )
+    def test_the_base_url_comes_from_one_versions_key(
+        self, monkeypatch: pytest.MonkeyPatch, spec: dict[str, str], base: str
+    ) -> None:
+        monkeypatch.setattr(versions, "_data", lambda: {"static_libs_release": spec})
+        assert versions.static_libs_base_url() == base
 
     @pytest.mark.parametrize(
         ("triple", "wrong_digest", "with_rdkafka"),
@@ -429,3 +446,11 @@ class TestBuild:
         assert digest == hashlib.sha256(archive.read_bytes()).hexdigest()
         with tarfile.open(archive) as tar:
             assert "hyperi-static-libs/lib/libz.a" in tar.getnames()
+
+
+def test_mirror_without_r2_credentials_fails(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.delenv("R2_ACCESS_KEY_ID", raising=False)
+    monkeypatch.delenv("R2_SECRET_ACCESS_KEY", raising=False)
+    assert sl.mirror(["static-libs-x"], tmp_path) == 1

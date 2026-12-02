@@ -85,3 +85,11 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
         run: uv run --no-sources hyperi-ci static-libs publish --dir "${{ runner.temp }}/static-libs-out" --target "${{ github.sha }}"
+      - name: Mirror the releases to R2
+        # Builds download from R2 while versions.yaml static_libs_release.base_url points there.
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+        run: uv run --no-sources hyperi-ci static-libs mirror
