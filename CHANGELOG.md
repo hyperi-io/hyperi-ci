@@ -3,6 +3,12 @@
 Rendered by CI and committed back at the end of a release -- do not edit by
 hand. Release notes also appear on the GitHub Releases page, one per tag.
 
+## [2.17.10](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.9...v2.17.10) (2026-12-02)
+
+### Bug Fixes
+
+* **rust:** let quality and test share one features key ([49913f5](https://github.com/hyperi-io/hyperi-ci/commit/49913f525ea0652e30a6f2134be7c5846dcb7d30))
+
 ## [2.17.9](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.8...v2.17.9) (2026-11-30)
 
 ### Bug Fixes
