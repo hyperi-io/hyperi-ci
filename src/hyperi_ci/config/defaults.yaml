@@ -235,7 +235,8 @@ quality:
     audit: blocking
     osv_scanner: warn          # malicious-package (MAL-*) scan; OSV feed not in RustSec
     deny: blocking
-    features: all
+    # `features` is unset on purpose: unset, quality takes test.rust.features,
+    # else "all" (dispatch._normalize_rust_features).
     # Feature-matrix check: clippy on each feature alone. Catches a module
     # behind feature X using a crate only feature Y declares, and a lint that
     # fires only on a single-feature build. Always-on. Opt-out with a reason.
@@ -363,7 +364,8 @@ test:
 
   rust:
     tier: all
-    features: all
+    # `features` is unset on purpose: unset, test takes quality.rust.features,
+    # else "all".
     # Test runner. `auto` takes cargo-nextest when installed and cargo test
     # when not; `true` REQUIRES nextest and fails the stage without it;
     # `false` pins cargo test.
