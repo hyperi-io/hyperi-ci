@@ -59,6 +59,7 @@ _SHARED_SECRETS = (
     "CONTAINER_MGT_APP_PRIVATE_KEY",
     "GH_APP_PRIVATE_KEY",
     "CI_TOOLS_APP_PRIVATE_KEY",
+    "HYPERCI_BLOCKED_WORDS",
 )
 _LANGUAGE_SECRETS: dict[str, tuple[str, ...]] = {
     "python-ci.yml": ("PYPI_TOKEN",),
