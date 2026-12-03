@@ -64,7 +64,7 @@ inputs:
     description: "Fallback Python version. The project's own declaration wins over it -- a pegged .python-version, else the requires-python floor."
     required: false
     # hyperi-ci:pin runtimes.python
-    default: "3.14"
+    default: "3.15"
   pyyaml-version:
     description: "PyYAML the config-reading helpers run with. Set by config/versions.yaml; not a caller setting."
     required: false

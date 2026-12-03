@@ -218,7 +218,7 @@ def override_value(branch: str) -> str:
     `--python` pins the CLI's interpreter (issue #157).
     """
     return (
-        "uvx --python 3.14 --no-cache --refresh --from "
+        "uvx --python 3.15 --no-cache --refresh --from "
         f"git+https://github.com/{_HYPERI_CI_REPO}@{branch} hyperi-ci"
     )
 
