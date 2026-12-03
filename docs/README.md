@@ -146,6 +146,7 @@ Solid arrows are run-order / data flow. Dashed arrows are "calls / uses".
 - [runtime/RUNNERS.md](runtime/runners.md) - ARC vs free mode, scale-set names,
   runner tiers, the NFS sccache/ccache cache, split-runner multi-arch, no
   cross-compilation
+- [runtime/lockdown.md](runtime/lockdown.md) - `hyperi-ci lockdown`: every public caller private together while hyperi-ci is private, and back
 - [runtime/RUNNER-IMAGE.md](runtime/runner-image.md) - the dep-install SSOT (`install-toolchains` / `install-native-deps`), the YAML schema, `bake: false`
 - [runtime/ARC-OPERATIONS.md](runtime/arc-operations.md) - rebuild the image, redeploy the scale sets, roll a change to the fleet
 - [runtime/BUILD-TIMES.md](runtime/build-times.md) - CI times and memory peaks per DFE repo, free vs paid runners
