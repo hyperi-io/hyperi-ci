@@ -91,7 +91,7 @@ def test_signature_segment_is_one_member_with_no_end_of_archive() -> None:
     assert len(segment) == 1024
     with tarfile.open(fileobj=io.BytesIO(segment + b"\0" * 1024)) as tar:
         (member,) = tar.getmembers()
-        assert member.name == ".SIGN.RSA256.app.rsa.pub"
+        assert member.name == ".SIGN.RSA512.app.rsa.pub"
         extracted = tar.extractfile(member)
         assert extracted is not None
         assert extracted.read() == signature

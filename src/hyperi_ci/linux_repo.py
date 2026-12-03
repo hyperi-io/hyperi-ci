@@ -43,6 +43,9 @@ from hyperi_ci.versions import tool_field, tool_sha256, tool_version
 _REPO_TOOLS = ["apt-utils", "createrepo-c", "rpm", "gnupg"]
 _ALPINE_CDN = "https://dl-cdn.alpinelinux.org/alpine"
 
+# Every signature this module makes hashes with SHA-512, the strongest apk verifies.
+SIGNING_DIGEST = "sha512"
+
 # Index files per format, uploaded only after the packages they name.
 _METADATA = {
     "apt": ["dists/*"],
@@ -168,11 +171,11 @@ def check_sums(sums: Path) -> int:
 def apk_signature_segment(signature: bytes, key_name: str) -> bytes:
     """Return the gzip'd tar segment apk reads an index signature from.
 
-    It is one ustar member, ``.SIGN.RSA256.<key_name>`` (RSA over SHA-256), with
-    no end-of-archive blocks, so apk reads it and the index after it as one
-    archive.
+    It is one ustar member, ``.SIGN.RSA512.<key_name>`` (RSA over SHA-512, the
+    strongest type apk verifies), with no end-of-archive blocks, so apk reads it
+    and the index after it as one archive.
     """
-    member = tarfile.TarInfo(f".SIGN.RSA256.{key_name}")
+    member = tarfile.TarInfo(f".SIGN.RSA512.{key_name}")
     member.size = len(signature)
     member.mode = 0o644
     header = member.tobuf(format=tarfile.USTAR_FORMAT)
@@ -196,7 +199,7 @@ class Signer:
     def _gpg(self, *args: str) -> None:
         _out(
             ["gpg", "--batch", "--yes", "--homedir", str(self.home)]
-            + ["-u", self.fingerprint, *args]
+            + ["--digest-algo", SIGNING_DIGEST.upper(), "-u", self.fingerprint, *args]
         )
 
     def clearsign(self, source: Path, dest: Path) -> None:
@@ -212,6 +215,7 @@ class Signer:
         gpg = shutil.which("gpg") or "gpg"
         _out(
             ["rpmsign", "--addsign", "--define", f"_gpg_name {self.fingerprint}"]
+            + ["--define", f"_gpg_digest_algo {SIGNING_DIGEST}"]
             + ["--define", f"__gpg {gpg}", str(path)],
             env={"GNUPGHOME": str(self.home)},
         )
@@ -429,7 +433,7 @@ def build_apk(
         _out([*index, *files], cwd=arch_dir)
         signature = scratch / "APKINDEX.sig"
         _out(
-            ["openssl", "dgst", "-sha256", "-sign", str(signing.key)]
+            ["openssl", "dgst", f"-{SIGNING_DIGEST}", "-sign", str(signing.key)]
             + ["-out", str(signature), str(unsigned)]
         )
         segment = apk_signature_segment(signature.read_bytes(), signing.key_name)
