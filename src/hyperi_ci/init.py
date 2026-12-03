@@ -69,12 +69,13 @@ _LANGUAGE_SECRETS: dict[str, tuple[str, ...]] = {
 }
 
 # A called workflow is capped by its caller's grant, and the release tail
-# needs all four.
+# needs all five. id-token signs the release keyless (sign.py).
 _CALLER_PERMISSIONS = (
     "contents: write",
     "packages: write",
     "issues: write",
     "pull-requests: write",
+    "id-token: write",
 )
 
 

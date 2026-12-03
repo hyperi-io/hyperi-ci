@@ -117,6 +117,13 @@ _TOOLS: dict[str, NativeTool] = {
         links=("clickhouse-local",),
         probe=("local", "--version"),
     ),
+    "cosign": NativeTool(
+        url=(
+            "https://github.com/sigstore/cosign/releases/download/"
+            "{version}/cosign-linux-{arch}"
+        ),
+        archive=False,
+    ),
     "gitleaks": NativeTool(
         url=(
             "https://github.com/gitleaks/gitleaks/releases/download/"
