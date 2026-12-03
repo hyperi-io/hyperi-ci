@@ -204,12 +204,14 @@ Naming is the same in every language: `{name}-{os}-{arch}`, with the **version i
 ```text
 dfe-receiver/vX/dfe-receiver-linux-amd64
 dfe-receiver/vX/dfe-receiver-linux-amd64.sha256
+dfe-receiver/vX/dfe-receiver-linux-amd64.sha512
 dfe-receiver/vX/dfe-receiver-linux-arm64
 dfe-receiver/vX/dfe-receiver-linux-arm64.sha256
+dfe-receiver/vX/dfe-receiver-linux-arm64.sha512
 dfe-receiver/latest/dfe-receiver-linux-amd64
 ```
 
-- Checksums are per binary (`{binary}.sha256`, issue #22). One `checksums.sha256` would be last-write-wins when the multi-arch matrix jobs upload to the same path. Concatenate the per-arch files for a combined one.
+- Checksums are per binary (`{binary}.sha256` and `{binary}.sha512`, issue #22). One `checksums.sha256` would be last-write-wins when the multi-arch matrix jobs upload to the same path. Concatenate the per-arch files for a combined one.
 - `os-arch` (`linux-amd64`) matches Docker, Kubernetes and HashiCorp rather than Rust target triples, because the consumers are ops deploying server binaries.
 - A version in the path gives stable download URLs and keeps branch names out of filenames.
 
