@@ -168,10 +168,11 @@ def check_sums(sums: Path) -> int:
 def apk_signature_segment(signature: bytes, key_name: str) -> bytes:
     """Return the gzip'd tar segment apk reads an index signature from.
 
-    It is one ustar member, ``.SIGN.RSA.<key_name>``, with no end-of-archive
-    blocks, so apk reads it and the index after it as one archive.
+    It is one ustar member, ``.SIGN.RSA256.<key_name>`` (RSA over SHA-256), with
+    no end-of-archive blocks, so apk reads it and the index after it as one
+    archive.
     """
-    member = tarfile.TarInfo(f".SIGN.RSA.{key_name}")
+    member = tarfile.TarInfo(f".SIGN.RSA256.{key_name}")
     member.size = len(signature)
     member.mode = 0o644
     header = member.tobuf(format=tarfile.USTAR_FORMAT)
@@ -428,7 +429,7 @@ def build_apk(
         _out([*index, *files], cwd=arch_dir)
         signature = scratch / "APKINDEX.sig"
         _out(
-            ["openssl", "dgst", "-sha1", "-sign", str(signing.key)]
+            ["openssl", "dgst", "-sha256", "-sign", str(signing.key)]
             + ["-out", str(signature), str(unsigned)]
         )
         segment = apk_signature_segment(signature.read_bytes(), signing.key_name)
