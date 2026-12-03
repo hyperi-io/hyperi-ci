@@ -326,6 +326,14 @@ tools:
     alpine: v3.24
     sha256:
       x86_64: 0a1a0682375f66a83b7b903f6e4638ccfe312547d50d336b5f2be9fc391281be
+  # sign.py signs GHCR images and SHA256SUMS keyless with it. Digests from
+  # upstream's cosign_checksums.txt.
+  cosign:
+    version: v3.1.6
+    repo: sigstore/cosign
+    sha256:
+      amd64: 318a99ade4156a0c4113aa983b46c0a0830fa7896a096c63121ee47b610a94c6
+      arm64: bbb2ebc765f483cf9fac42da8763dddc2b55b350ee12ea0c44a520a6d6d52334
   # native_tools.py fetches Helm from get.helm.sh for a project's tests
   # (`test.native_tools`) and for lint-iac, and checks these digests. They were cross-checked
   # against upstream's `.sha256sum` files and the release notes at pin time.

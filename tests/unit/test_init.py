@@ -138,6 +138,7 @@ class TestRenderTemplates:
             "packages": "write",
             "issues": "write",
             "pull-requests": "write",
+            "id-token": "write",
         }
         assert "inherit" not in _render_workflow("my-project", "rust-ci.yml")
 
