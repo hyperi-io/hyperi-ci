@@ -708,6 +708,18 @@ _CURL_HTTP_ERROR = 22
 _CURL_TIMED_OUT = 28
 # The protocols a fetch and its redirects may use.
 _CURL_PROTOCOLS = "=https"
+# scalo's strong profile is TLS 1.3 only. These hosts serve TLS 1.2 at most.
+TLS12_ONLY_HOSTS = frozenset({"apt.llvm.org"})
+
+
+def tls_floor(url: str) -> str:
+    """Return curl's minimum-TLS flag for ``url``: 1.3, or 1.2 for a named host."""
+    try:
+        host = urllib.parse.urlsplit(url).hostname or ""
+    except ValueError:
+        # curl rejects a URL this malformed, and says so itself.
+        host = ""
+    return "--tlsv1.2" if host in TLS12_ONLY_HOSTS else "--tlsv1.3"
 
 
 def _redact_url(url: str) -> str:
@@ -804,6 +816,7 @@ def curl_fetch(
         _CURL_PROTOCOLS,
         "--proto-redir",
         _CURL_PROTOCOLS,
+        tls_floor(url),
         *(["-L"] if follow_redirects else []),
         "--connect-timeout",
         str(_CURL_CONNECT_TIMEOUT),
