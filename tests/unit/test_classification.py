@@ -203,3 +203,32 @@ class TestLoadConfigIntegration:
     ) -> None:
         monkeypatch.setenv("HYPERCI_CLASSIFICATION", "fork")
         assert _fresh_load(tmp_path).classification == "fork"
+
+
+class TestPublishRefusal:
+    """Which declared categories may publish, by visibility and release history."""
+
+    @pytest.mark.parametrize(
+        ("value", "private", "released", "refused"),
+        [
+            ("internal", False, True, True),
+            ("internal", True, True, True),
+            ("product", True, False, True),
+            ("product", True, True, False),
+            ("product", False, False, False),
+            ("general-oss", True, False, False),
+            ("fork", True, False, False),
+            ("", True, False, False),
+        ],
+    )
+    def test_refusal(
+        self, value: str, private: bool, released: bool, refused: bool
+    ) -> None:
+        resolution = classification.Resolution(value, "test", value or "internal")
+        reason = classification.publish_refusal(resolution, private, released)
+        assert bool(reason) is refused
+
+    def test_unreleased_private_product_says_first_release(self) -> None:
+        resolution = classification.Resolution("product", "test", "product")
+        reason = classification.publish_refusal(resolution, repo_private=True)
+        assert "first release" in reason

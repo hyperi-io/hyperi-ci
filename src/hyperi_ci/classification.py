@@ -245,15 +245,20 @@ def resolve_checkout(root: Path) -> tuple[Resolution, str]:
     return resolve(dict(project.data or {}), root), project.unreadable
 
 
-def publish_refusal(resolution: Resolution, repo_private: bool) -> str:
+def publish_refusal(
+    resolution: Resolution, repo_private: bool, released: bool = False
+) -> str:
     """Say why a repo's DECLARED category may not publish, else "".
 
     An undeclared repo is not refused, though its effective category is
-    ``internal``, because most of the fleet declares nothing.
+    ``internal``, because most of the fleet declares nothing. A product's
+    first release waits for the repo to go public. Once a release exists, a
+    product made private again keeps publishing.
 
     Args:
         resolution: The repo's classification.
         repo_private: Whether the GitHub repo is private.
+        released: Whether the repo already carries a release tag.
 
     Returns:
         The reason, or "" when the repo may publish.
@@ -261,10 +266,10 @@ def publish_refusal(resolution: Resolution, repo_private: bool) -> str:
     """
     if resolution.value == "internal":
         return f"classification internal ({resolution.source}) is never published"
-    if resolution.value == "product" and repo_private:
+    if resolution.value == "product" and repo_private and not released:
         return (
-            f"classification product ({resolution.source}) publishes only once "
-            "the repo is public"
+            f"classification product ({resolution.source}) makes its first "
+            "release only once the repo is public"
         )
     return ""
 

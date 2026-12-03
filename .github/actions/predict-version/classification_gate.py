@@ -11,7 +11,8 @@ The gate step runs this before it writes ``will-publish=true``, so a refusal
 fails Plan and nothing is tagged, pushed or uploaded. The decision lives in
 ``src/hyperi_ci/classification.py``, loaded by path like ``fork_version.py``.
 
-``REPO_PRIVATE`` carries ``github.event.repository.private``. A misspelt
+``REPO_PRIVATE`` carries ``github.event.repository.private``. Any ``v*`` tag
+in the checkout counts as a prior release. A misspelt
 classification refuses, because the publish would otherwise go ahead on a
 marker nobody can read. Any other failure warns and lets the publish run.
 """
@@ -20,6 +21,7 @@ marker nobody can read. Any other failure warns and lets the publish run.
 from __future__ import annotations
 
 import os
+import subprocess
 import sys
 import types
 from pathlib import Path
@@ -35,6 +37,19 @@ def _load_package() -> None:
         package = types.ModuleType("hyperi_ci")
         package.__path__ = [str(_PACKAGE)]
         sys.modules["hyperi_ci"] = package
+
+
+def _released(workspace: Path) -> bool:
+    # Plan checks out with fetch-depth 0, so every tag is present.
+    listing = subprocess.run(
+        ["git", "-C", str(workspace), "tag", "--list", "v*"],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=False,
+    )
+    return bool(listing.stdout.strip())
 
 
 def run() -> int:
@@ -61,7 +76,7 @@ def run() -> int:
         print(
             f"::warning title={_TITLE}::{unreadable}, so a classification declared there is not seen"
         )
-    refusal = publish_refusal(resolution, private)
+    refusal = publish_refusal(resolution, private, _released(workspace))
     if refusal:
         print(
             f"::error title={_TITLE}::{refusal}. Nothing is tagged or published. "
