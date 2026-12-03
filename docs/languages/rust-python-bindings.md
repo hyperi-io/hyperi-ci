@@ -36,6 +36,9 @@ build:
     enabled: true   # false skips the tests and the wheels
     paths: []       # e.g. [grippo-py]. Empty finds them one level down
     publish: false  # true uploads the wheels on a release
+    test_pythons: []  # e.g. ["3.14", "3.15", "3.14t"]. Empty tests once, on requires-python
 ```
+
+Each `test_pythons` entry installs that Python through uv, builds the debug wheel for it with `maturin --interpreter`, and runs the tests on it. A free-threaded entry such as `3.14t` gets its own non-abi3 wheel.
 
 `publish` is off by default. A PyPI project name is taken by its first upload and can't be given back, and an `oss` repo publishes while it's still private.

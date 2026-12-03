@@ -486,6 +486,9 @@ build:
     enabled: true
     paths: []
     publish: false
+    # Each listed Python builds and tests the wheel once, e.g. ["3.14", "3.15",
+    # "3.14t"]. Empty tests once, on what requires-python selects.
+    test_pythons: []
 
   golang:
     targets:

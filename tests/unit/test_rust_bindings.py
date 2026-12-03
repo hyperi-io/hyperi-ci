@@ -91,6 +91,35 @@ class TestFindBindings:
             bindings.find_bindings(_config({"paths": paths}), tmp_path)
 
 
+class TestTestPythons:
+    @pytest.mark.parametrize(
+        ("setting", "expected"),
+        [
+            (None, []),
+            ([], []),
+            (["3.14", "3.15"], ["3.14", "3.15"]),
+            ([" 3.14t "], ["3.14t"]),
+        ],
+    )
+    def test_the_list_is_read_in_order(
+        self, setting: object, expected: list[str]
+    ) -> None:
+        config = _config({"test_pythons": setting} if setting is not None else None)
+
+        assert bindings.binding_pythons(config) == expected
+
+    @pytest.mark.parametrize("setting", ["3.15", [3.15], [""], ["3.14", None]])
+    def test_anything_but_a_list_of_versions_is_refused(self, setting: object) -> None:
+        with pytest.raises(ValueError, match="test_pythons must be a list"):
+            bindings.binding_pythons(_config({"test_pythons": setting}))
+
+    def test_a_bad_list_fails_the_test_stage(self, tmp_path: Path) -> None:
+        _binding(tmp_path, "a-py")
+        config = _config({"test_pythons": "3.15"})
+
+        assert bindings.test_bindings(config, tmp_path, "x86_64-unknown-linux-gnu") == 1
+
+
 class TestWheels:
     @pytest.mark.parametrize(
         ("target", "expected"),
@@ -151,6 +180,20 @@ class TestWheels:
 
         assert "--zig" not in argv
         assert "--release" not in argv
+
+    def test_an_interpreter_goes_to_maturin_only_when_named(
+        self, tmp_path: Path
+    ) -> None:
+        binding = bindings.Binding(tmp_path, "")
+        spec = bindings.WheelSpec("x86_64-unknown-linux-gnu")
+
+        named = bindings.build_argv(
+            binding, spec, tmp_path, release=False, interpreter="/py/3.15/bin/python"
+        )
+        unnamed = bindings.build_argv(binding, spec, tmp_path, release=False)
+
+        assert named[named.index("--interpreter") + 1] == "/py/3.15/bin/python"
+        assert "--interpreter" not in unnamed
 
     def test_no_bindings_builds_nothing(self, tmp_path: Path) -> None:
         rc = bindings.build_wheels(_config(), ["x86_64-unknown-linux-gnu"], tmp_path)
