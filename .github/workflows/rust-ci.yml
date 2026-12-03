@@ -402,7 +402,7 @@ jobs:
     env:
       HYPERCI_RUNNER_MODE: ${{ needs.plan.outputs.runner-mode }}
     if: needs.plan.outputs.run-checks == 'true'
-    runs-on: ${{ needs.plan.outputs.runner-mode == 'free' && 'ubuntu-latest' || inputs.runner-quality || vars.GH_RUNNER_RUST || inputs.runner-default || vars.GH_RUNNER_DEFAULT || 'ubuntu-latest' }}
+    runs-on: ${{ needs.plan.outputs.runner-mode == 'free' && 'ubuntu-latest' || inputs.runner-quality || vars.GH_RUNNER_RUST_QUALITY || vars.GH_RUNNER_RUST || inputs.runner-default || vars.GH_RUNNER_DEFAULT || 'ubuntu-latest' }}
     defaults:
       run:
         working-directory: ${{ inputs.project-dir || '.' }}
