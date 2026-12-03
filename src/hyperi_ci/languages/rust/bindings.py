@@ -35,6 +35,7 @@ from hyperi_ci.versions import tool_version
 ENABLED_KEY = "build.python_bindings.enabled"
 PATHS_KEY = "build.python_bindings.paths"
 PUBLISH_KEY = "build.python_bindings.publish"
+TEST_PYTHONS_KEY = "build.python_bindings.test_pythons"
 
 WHEEL_DIR = Path("dist") / "wheels"
 
@@ -131,9 +132,18 @@ def wheel_specs(target: str) -> list[WheelSpec]:
 
 
 def build_argv(
-    binding: Binding, spec: WheelSpec, out: Path, *, release: bool
+    binding: Binding,
+    spec: WheelSpec,
+    out: Path,
+    *,
+    release: bool,
+    interpreter: str = "",
 ) -> list[str]:
-    """Return the ``maturin build`` argv for one wheel, run through the pinned maturin."""
+    """Return the ``maturin build`` argv for one wheel, run through the pinned maturin.
+
+    ``interpreter`` is a Python executable to build for, empty for maturin's own
+    choice.
+    """
     argv = [
         "uvx",
         "--from",
@@ -149,6 +159,8 @@ def build_argv(
     ]
     if release:
         argv.append("--release")
+    if interpreter:
+        argv += ["--interpreter", interpreter]
     if spec.compatibility:
         argv += ["--zig", "--compatibility", spec.compatibility]
     return argv
@@ -204,8 +216,30 @@ def _build_one(
         return run_cmd(argv, check=False, cwd=root).returncode
 
 
+def binding_pythons(config: CIConfig) -> list[str]:
+    """Return the Pythons ``build.python_bindings.test_pythons`` lists, in order.
+
+    Raises:
+        ValueError: The key is not a list of non-empty strings.
+
+    """
+    raw = config.get(TEST_PYTHONS_KEY) or []
+    if not isinstance(raw, list) or not all(
+        isinstance(v, str) and v.strip() for v in raw
+    ):
+        raise ValueError(
+            f"{TEST_PYTHONS_KEY} must be a list of Python versions, such as "
+            f'["3.14", "3.15"]; got {raw!r}'
+        )
+    return [v.strip() for v in raw]
+
+
 def test_bindings(config: CIConfig, root: Path, target: str) -> int:
     """Build each binding's debug wheel and run its ``tests/`` against that wheel.
+
+    With ``build.python_bindings.test_pythons`` set, the wheel is built and
+    tested once per listed Python. Otherwise once, on what ``requires-python``
+    selects.
 
     Args:
         config: Merged CI configuration.
@@ -218,26 +252,58 @@ def test_bindings(config: CIConfig, root: Path, target: str) -> int:
     """
     try:
         bindings = find_bindings(config, root)
+        pythons = binding_pythons(config)
     except ValueError as exc:
         error(str(exc))
         return 1
     for binding in bindings:
-        with group(f"Python binding tests: {binding.path.name}"):
-            rc = _test_one(binding, root, target)
-            if rc != 0:
-                error(f"Python binding tests failed: {binding.path.name}")
-                return rc
+        for python in pythons or [""]:
+            label = f"{binding.path.name} on {python}" if python else binding.path.name
+            with group(f"Python binding tests: {label}"):
+                rc = _test_one(binding, root, target, python)
+                if rc != 0:
+                    error(f"Python binding tests failed: {label}")
+                    return rc
     return 0
 
 
-def _test_one(binding: Binding, root: Path, target: str) -> int:
-    """Build one binding's debug wheel into a temp dir and pytest its tests/."""
+def _interpreter(python: str) -> str | None:
+    """Install ``python`` through uv and return its executable, None on failure."""
+    if run_cmd(["uv", "python", "install", python], check=False).returncode != 0:
+        error(f"uv could not install Python {python}")
+        return None
+    found = run_cmd(["uv", "python", "find", python], capture=True, check=False)
+    path = (found.stdout or "").strip()
+    if found.returncode != 0 or not path:
+        error(f"uv installed Python {python} but cannot find it")
+        return None
+    return path
+
+
+def _test_one(binding: Binding, root: Path, target: str, python: str = "") -> int:
+    """Build one binding's debug wheel into a temp dir and pytest its tests/.
+
+    ``python`` names the interpreter to build and test on. Empty leaves the
+    build to maturin and the test to ``requires-python``.
+    """
     tests = binding.path / "tests"
     if not tests.is_dir():
         warn(f"{binding.path.name}: no tests/ directory, nothing to run")
         return 0
+    interpreter = ""
+    if python:
+        found = _interpreter(python)
+        if found is None:
+            return 1
+        interpreter = found
     with tempfile.TemporaryDirectory(prefix="hyperi-ci-wheel-") as out:
-        argv = build_argv(binding, WheelSpec(target), Path(out), release=False)
+        argv = build_argv(
+            binding,
+            WheelSpec(target),
+            Path(out),
+            release=False,
+            interpreter=interpreter,
+        )
         with cpu_floor.suspended():
             rc = run_cmd(argv, check=False, cwd=root).returncode
         if rc != 0:
@@ -246,15 +312,18 @@ def _test_one(binding: Binding, root: Path, target: str) -> int:
         if len(wheels) != 1:
             error(f"expected one wheel from maturin, found {len(wheels)}")
             return 1
-        python = (
-            ["--python", binding.requires_python] if binding.requires_python else []
-        )
+        if interpreter:
+            selector = ["--python", interpreter]
+        elif binding.requires_python:
+            selector = ["--python", binding.requires_python]
+        else:
+            selector = []
         argv = [
             "uv",
             "run",
             "--isolated",
             "--no-project",
-            *python,
+            *selector,
             "--with",
             "pytest",
             "--with",
