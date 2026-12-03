@@ -26,34 +26,43 @@ def test_human_size_units() -> None:
     assert human_size(5 * 1024 * 1024) == "5M"
 
 
-def test_generate_checksums_writes_per_binary_files(tmp_path: Path) -> None:
-    bin1 = tmp_path / "macbash-linux-amd64"
-    bin1.write_bytes(b"binary one content")
-    bin2 = tmp_path / "macbash-linux-arm64"
-    bin2.write_bytes(b"binary two content")
+@pytest.mark.parametrize("algorithm", ["sha256", "sha512"])
+def test_generate_checksums_writes_per_binary_files(
+    tmp_path: Path, algorithm: str
+) -> None:
+    for name, content in (
+        ("macbash-linux-amd64", b"one"),
+        ("macbash-linux-arm64", b"two"),
+    ):
+        (tmp_path / name).write_bytes(content)
 
     generate_checksums(tmp_path)
 
-    sha1 = tmp_path / "macbash-linux-amd64.sha256"
-    sha2 = tmp_path / "macbash-linux-arm64.sha256"
-    assert sha1.is_file()
-    assert sha2.is_file()
-
-    expected_one = hashlib.sha256(b"binary one content").hexdigest()
-    expected_two = hashlib.sha256(b"binary two content").hexdigest()
-    assert sha1.read_text() == f"{expected_one}  macbash-linux-amd64\n"
-    assert sha2.read_text() == f"{expected_two}  macbash-linux-arm64\n"
+    for name, content in (
+        ("macbash-linux-amd64", b"one"),
+        ("macbash-linux-arm64", b"two"),
+    ):
+        digest = hashlib.new(algorithm, content).hexdigest()
+        assert (tmp_path / f"{name}.{algorithm}").read_text() == f"{digest}  {name}\n"
 
 
-def test_generate_checksums_skips_existing_sha_files(tmp_path: Path) -> None:
+@pytest.mark.parametrize("stray", ["stray.sha256", "stray.sha512"])
+def test_generate_checksums_never_sums_a_checksum_file(
+    tmp_path: Path, stray: str
+) -> None:
     (tmp_path / "macbash-linux-amd64").write_bytes(b"a")
-    (tmp_path / "stray.sha256").write_bytes(b"deadbeef  stray\n")
+    (tmp_path / stray).write_bytes(b"deadbeef  stray\n")
 
     generate_checksums(tmp_path)
 
-    # We don't try to checksum a .sha256 file.
-    assert not (tmp_path / "stray.sha256.sha256").exists()
-    assert (tmp_path / "macbash-linux-amd64.sha256").is_file()
+    assert sorted(p.name for p in tmp_path.iterdir()) == sorted(
+        [
+            "macbash-linux-amd64",
+            "macbash-linux-amd64.sha256",
+            "macbash-linux-amd64.sha512",
+            stray,
+        ]
+    )
 
 
 def test_generate_checksums_no_op_on_empty_dir(tmp_path: Path) -> None:

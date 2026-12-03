@@ -30,24 +30,32 @@ def human_size(size: int) -> str:
     return f"{size}T"
 
 
-def generate_checksums(output_dir: Path) -> None:
-    """Write a per-binary ``{binary}.sha256`` file next to each artefact.
+# Each artefact gets one sibling per algorithm. SHA-256 stays for every reader
+# that already checks it, and SHA-512 is the strong one.
+CHECKSUM_ALGORITHMS = ("sha256", "sha512")
+CHECKSUM_SUFFIXES = tuple(f".{name}" for name in CHECKSUM_ALGORITHMS)
 
-    Each sibling holds ``<sha256>  <filename>``, the format ``sha256sum -c``
-    expects. One file per binary, not an aggregate ``checksums.sha256``, lets
+
+def generate_checksums(output_dir: Path) -> None:
+    """Write per-binary ``{binary}.sha256`` and ``{binary}.sha512`` files.
+
+    Each sibling holds ``<digest>  <filename>``, the format ``sha256sum -c`` and
+    ``sha512sum -c`` expect. One file per binary, not an aggregate, lets
     multi-arch matrix builds upload to the same R2 path without overwriting
     each other.
 
-    Existing ``.sha256`` files are skipped, so the call is idempotent.
+    Checksum files are never summed themselves, so the call is idempotent.
     """
     count = 0
     for f in sorted(output_dir.iterdir()):
-        if not f.is_file() or f.suffix == ".sha256":
+        if not f.is_file() or f.suffix in CHECKSUM_SUFFIXES:
             continue
-        sha = hashlib.sha256(f.read_bytes()).hexdigest()
-        sha_path = f.with_name(f.name + ".sha256")
-        sha_path.write_text(f"{sha}  {f.name}\n", encoding="utf-8", newline="\n")
-        info(f"Wrote {sha_path.name}")
+        data = f.read_bytes()
+        for algorithm in CHECKSUM_ALGORITHMS:
+            digest = hashlib.new(algorithm, data).hexdigest()
+            sum_path = f.with_name(f"{f.name}.{algorithm}")
+            sum_path.write_text(f"{digest}  {f.name}\n", encoding="utf-8", newline="\n")
+            info(f"Wrote {sum_path.name}")
         count += 1
     if count:
         info(f"Per-binary checksums written ({count} file(s)) to {output_dir}/")
