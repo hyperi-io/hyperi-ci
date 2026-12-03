@@ -190,13 +190,13 @@ def install_rustup(default_channel: str) -> int:
     logger.info(f"Installing rustup {version}")
     with tempfile.TemporaryDirectory(prefix="hyperi-ci-rustup-") as scratch:
         init = Path(scratch) / "rustup-init"
-        # rustup's own transport rules: https only, TLS 1.2 or later, no redirects.
+        # https only, no redirects, and TLS 1.3 as scalo's strong profile requires.
         rc = _download_verified(
             "rustup-init",
             _RUSTUP_INIT_URL.format(version=version, key=key),
             init,
             tool_sha256("rustup", key),
-            extra=("--proto", "=https", "--tlsv1.2"),
+            extra=("--proto", "=https", "--tlsv1.3"),
             follow_redirects=False,
         )
         if rc != 0:
