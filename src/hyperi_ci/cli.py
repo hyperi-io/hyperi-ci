@@ -1746,6 +1746,75 @@ def sign_blob_cmd(
     raise typer.Exit(0 if signed or not oidc_available() else 1)
 
 
+lockdown_app = typer.Typer(
+    help="Take the repos that call hyperi-ci private together, and back"
+)
+app.add_typer(lockdown_app, name="lockdown")
+
+LockdownOrgOpt = Annotated[
+    str | None, typer.Option("--org", help="GitHub org, org.yaml's by default")
+]
+LockdownRepoOpt = Annotated[
+    list[str] | None,
+    typer.Option("--repo", help="Only this repo (name or owner/name), repeatable"),
+]
+LockdownDryRunOpt = Annotated[
+    bool, typer.Option("--dry-run", help="Print what would change, change nothing")
+]
+
+
+def _lockdown(action: str, org: str | None, repos: list[str], dry_run: bool) -> None:
+    from hyperi_ci import lockdown
+    from hyperi_ci.common import error
+    from hyperi_ci.config import load_org_config
+    from hyperi_ci.gh import require_gh
+
+    if not require_gh():
+        raise typer.Exit(1)
+    org = org or load_org_config().github_org
+    try:
+        if action == "status":
+            rc = lockdown.status(org)
+        elif action == "on":
+            rc = lockdown.lock(org, repos, dry_run=dry_run)
+        else:
+            rc = lockdown.unlock(org, repos, dry_run=dry_run)
+    except lockdown.LockdownError as exc:
+        error(str(exc))
+        rc = 1
+    raise typer.Exit(rc)
+
+
+@lockdown_app.command(name="status")
+def lockdown_status_cmd(org: LockdownOrgOpt = None) -> None:
+    """List the locked-down repos, the public callers and any non-public package."""
+    _lockdown("status", org, [], False)
+
+
+@lockdown_app.command(name="on")
+def lockdown_on_cmd(
+    org: LockdownOrgOpt = None,
+    repo: LockdownRepoOpt = None,
+    dry_run: LockdownDryRunOpt = False,
+) -> None:
+    """Take every public repo that calls hyperi-ci, or --repo, private.
+
+    Each one gets the hyperi-lockdown topic, which is how `off` finds it. While
+    private its x64 jobs run on ARC and arm64 on GitHub-hosted runners.
+    """
+    _lockdown("on", org, repo or [], dry_run)
+
+
+@lockdown_app.command(name="off")
+def lockdown_off_cmd(
+    org: LockdownOrgOpt = None,
+    repo: LockdownRepoOpt = None,
+    dry_run: LockdownDryRunOpt = False,
+) -> None:
+    """Make every repo carrying the hyperi-lockdown topic, or --repo, public again."""
+    _lockdown("off", org, repo or [], dry_run)
+
+
 static_libs_app = typer.Typer(help="Static librdkafka, OpenSSL, zstd and zlib")
 app.add_typer(static_libs_app, name="static-libs")
 
