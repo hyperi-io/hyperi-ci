@@ -3,6 +3,16 @@
 Rendered by CI and committed back at the end of a release -- do not edit by
 hand. Release notes also appear on the GitHub Releases page, one per tag.
 
+## [2.17.13](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.12...v2.17.13) (2026-12-03)
+
+### Bug Fixes
+
+* **release:** let released private products publish ([351ab6e](https://github.com/hyperi-io/hyperi-ci/commit/351ab6ecd48c896cd6743b6a1c4a72858a4bb4fc))
+* **rust:** download static libs from downloads.hyperi.io ([a7aaf7b](https://github.com/hyperi-io/hyperi-ci/commit/a7aaf7bd0e4d324950a9cda5dfa24a7e93fafa5d))
+* **security:** sign APK indexes with SHA-256 ([59158d4](https://github.com/hyperi-io/hyperi-ci/commit/59158d4dca9778ec282edb43231ad4d1f4ba021f))
+* **security:** sign every Linux repo with SHA-512 ([46c4704](https://github.com/hyperi-io/hyperi-ci/commit/46c4704b8e7b6285bc887510542a257ee345ef78))
+* **security:** use TLS 1.3 for downloads with host exceptions ([0ae93a6](https://github.com/hyperi-io/hyperi-ci/commit/0ae93a6421bf17618821317aba98a341f0e66915))
+
 ## [2.17.12](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.11...v2.17.12) (2026-12-02)
 
 ### Bug Fixes
