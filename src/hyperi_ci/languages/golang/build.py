@@ -17,7 +17,11 @@ from pathlib import Path
 
 from hyperi_ci.common import error, group, info, run_cmd, sanitize_ref_name, success
 from hyperi_ci.config import CIConfig
-from hyperi_ci.languages._build_common import generate_checksums, human_size
+from hyperi_ci.languages._build_common import (
+    CHECKSUM_SUFFIXES,
+    generate_checksums,
+    human_size,
+)
 
 _TARGET_SHORTCUTS = {
     "all": [
@@ -209,7 +213,7 @@ def run(config: CIConfig, extra_env: dict[str, str] | None = None) -> int:
 
     with group("Build summary"):
         for f in sorted(output_dir.iterdir()):
-            if f.is_file() and f.suffix != ".sha256":
+            if f.is_file() and f.suffix not in CHECKSUM_SUFFIXES:
                 info(f"  {f.name} ({human_size(f.stat().st_size)})")
 
         generate_checksums(output_dir)

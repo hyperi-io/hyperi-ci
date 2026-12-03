@@ -37,6 +37,7 @@ from hyperi_ci.common import (
 )
 from hyperi_ci.config import CIConfig
 from hyperi_ci.languages._build_common import (
+    CHECKSUM_SUFFIXES,
     elf_section_names,
     generate_checksums,
     human_size,
@@ -578,7 +579,7 @@ def _package_binaries(
 
     info(f"Built {built_count} binary(ies) to {output_dir}/")
     for f in sorted(output_dir.iterdir()):
-        if f.is_file() and f.suffix != ".sha256":
+        if f.is_file() and f.suffix not in CHECKSUM_SUFFIXES:
             info(f"  {f.name} ({human_size(f.stat().st_size)})")
 
     generate_checksums(output_dir)
