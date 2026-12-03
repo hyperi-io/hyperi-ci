@@ -12,6 +12,10 @@ CI runs on GitHub-hosted runners or self-hosted ARC runners (Actions Runner Cont
 - A public repo whose build outgrows a free runner, or the 6-hour job limit, moves to ARC with `runner-mode: self-hosted`. Every ARC set but the two 4-CPU ones scales to zero, so the big runners hold no RAM until a job asks for one.
 - The default is right for nearly every repo, so a new repo sets nothing. No org-wide `GH_RUNNER_MODE` is set. A `runner-mode`, a `runner-*` input or a `runs-on` label in a repo marks an exception, with its reason on the same line. The org's `GH_RUNNER_*` variables pick the ARC size per language in self-hosted mode and are not exceptions.
 
+hyperi-ci's own workflows follow the same rule. Their x64 jobs run on `GH_RUNNER_DEFAULT` (`GH_RUNNER_PYTHON` for CI) while the repo is private, and on `ubuntu-latest` while it's public.
+
+Taking every caller private together, and back, is [lockdown.md](lockdown.md).
+
 The org has 60 concurrent GitHub-hosted jobs on its plan, shared by every repo. Each Rust Build's runner-fit record (below) says whether its runner is the right size.
 
 ## Runner modes
