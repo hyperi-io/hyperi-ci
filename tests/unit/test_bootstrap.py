@@ -354,7 +354,7 @@ class TestInstallersArePinnedAndVerified:
         )
         assert "-L" not in curl
         assert curl[curl.index("--proto") + 1] == "=https"
-        assert "--tlsv1.2" in curl
+        assert "--tlsv1.3" in curl
         [(cmd, _env, stdin)] = seen["run"]
         assert Path(cmd[0]).name == "rustup-init"
         assert cmd[1:] == ["-y", "--default-toolchain", "stable"]

@@ -80,8 +80,25 @@ class TestCurlFetch:
         # No fetch, and no redirect, leaves https.
         assert _contains(cmd, ["--proto", "=https"])
         assert _contains(cmd, ["--proto-redir", "=https"])
+        assert "--tlsv1.3" in cmd
         assert kwargs["check"] is False
         assert kwargs["capture"] is True
+
+    @pytest.mark.parametrize(
+        ("url", "floor"),
+        [
+            ("https://static.rust-lang.org/rustup/x", "--tlsv1.3"),
+            ("https://apt.llvm.org/llvm-snapshot.gpg.key", "--tlsv1.2"),
+            ("https://apt.llvm.org.evil.example/key", "--tlsv1.3"),
+            ("https://APT.LLVM.ORG/key", "--tlsv1.2"),
+            ("not a url", "--tlsv1.3"),
+            ("https://ci-bot:s3cret@[::1/x", "--tlsv1.3"),
+        ],
+    )
+    def test_tls_floor_is_1_3_except_for_named_hosts(
+        self, url: str, floor: str
+    ) -> None:
+        assert common.tls_floor(url) == floor
 
     def test_curl_is_never_asked_to_retry_by_itself(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
