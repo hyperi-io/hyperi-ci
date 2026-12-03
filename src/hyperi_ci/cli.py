@@ -1721,6 +1721,31 @@ def linux_repo_publish_cmd(
     raise typer.Exit(publish(packages, target))
 
 
+sign_app = typer.Typer(help="Keyless Sigstore signing of images and checksum files")
+app.add_typer(sign_app, name="sign")
+
+
+@sign_app.command(name="image")
+def sign_image_cmd(
+    ref: Annotated[str, typer.Argument(help="<repo>@sha256:<digest>, tag optional")],
+) -> None:
+    """Sign a pushed image by digest. Needs the job's id-token: write."""
+    from hyperi_ci.sign import sign_image
+
+    raise typer.Exit(sign_image(ref))
+
+
+@sign_app.command(name="blob")
+def sign_blob_cmd(
+    path: Annotated[Path, typer.Argument(help="File to sign, such as SHA256SUMS")],
+) -> None:
+    """Sign a file and write <file>.sigstore.json beside it."""
+    from hyperi_ci.sign import oidc_available, sign_blob
+
+    signed = sign_blob(path.resolve())
+    raise typer.Exit(0 if signed or not oidc_available() else 1)
+
+
 static_libs_app = typer.Typer(help="Static librdkafka, OpenSSL, zstd and zlib")
 app.add_typer(static_libs_app, name="static-libs")
 
