@@ -4,7 +4,7 @@
 #
 # License:   BUSL-1.1 - HYPERI PTY LIMITED
 # Copyright: (c) 2026 HYPERI PTY LIMITED
-"""Repo-hygiene advisory via ``alint`` (asamarts/alint); never fails a build.
+"""Repo-hygiene advisory via ``alint`` (alint.org), which never fails a build.
 
 With no repo ``.alint.yml``, the shipped ``config/alint/hyperi.alint.yml``
 (alint's bundled baseline for our four languages) is passed with ``-c``. A

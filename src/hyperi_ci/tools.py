@@ -49,12 +49,11 @@ _REGISTRY: dict[str, ToolInfo] = {
         purpose="profile-aware repo-hygiene advice (.gitignore / .editorconfig / lockfiles / ...)",
         # Prebuilt binaries first: `cargo install` compiles from source (minutes).
         install=(
-            "brew install asamarts/alint/alint",
-            "download a release binary (musl-static/darwin + SHA256SUMS): https://github.com/asamarts/alint/releases/latest",
+            "uv tool install alint  # PyPI wheel, prebuilt",
             "cargo binstall alint",
             "cargo install alint  # from source - slowest, last resort",
         ),
-        url="https://github.com/asamarts/alint",
+        url="https://alint.org",
     ),
     "gitleaks": ToolInfo(
         purpose="secret scanning",
