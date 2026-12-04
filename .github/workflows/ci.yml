@@ -290,9 +290,21 @@ jobs:
       - name: Install dependencies
         run: uv sync --no-sources
 
+      - name: Mint a read-only token for the fixture repos
+        # The fixtures are private, and hyperi-ci-tools cannot read pull requests.
+        id: fixture-read-token
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork != true && vars.GH_APP_CLIENT_ID != ''
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          client-id: ${{ vars.GH_APP_CLIENT_ID }}
+          private-key: ${{ secrets.GH_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          permission-contents: read
+          permission-pull-requests: read
+
       - name: Hold the change to a fixture rehearsal
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.fixture-read-token.outputs.token || github.token }}
           EVENT_NAME: ${{ github.event_name }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           HEAD_REF: ${{ github.head_ref }}
