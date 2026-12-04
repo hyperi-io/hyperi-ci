@@ -24,7 +24,8 @@ RUN_TESTS = (
     "${{ env.HYPERCI_INSTALL }} run test "
     "${{ needs.plan.outputs.test-tier == 'full' && '--tier full' || '' }}"
 )
-JOB_TOKEN = "${{ github.token }}"
+JOB_TOKEN = "${{ steps.org-read-token.outputs.token || github.token }}"
+OPT_IN = ("true", "org")
 TOKEN_VARIABLES = ("GH_TOKEN", "GITHUB_TOKEN")
 GITHUB_JOB_LIMIT = 360
 SELF_HOSTED_JOB_LIMIT = 5 * 24 * 60
@@ -35,7 +36,12 @@ _CREDENTIAL = re.compile(r"github\.token|secrets\.GITHUB_TOKEN|GH_TOKEN|GITHUB_T
 # Steps that hold the job token without running tests: every workflow inits a
 # caller's submodules with it, and rust-ci.yml clones sibling-checkouts.
 _MAY_HOLD_A_TOKEN = frozenset(
-    {"Run tests with a GitHub token", "Init submodules", "Clone sibling checkouts"}
+    {
+        "Run tests with a GitHub token",
+        "Mint a read-only token for the org's repos",
+        "Init submodules",
+        "Clone sibling checkouts",
+    }
 )
 
 
@@ -59,10 +65,13 @@ def _step_runs(condition: str, value: str | None) -> bool:
     GitHub compares strings case-insensitively, and a workflow_dispatch run
     of the reusable workflow has no such input, so the value is null there.
     """
-    match = re.fullmatch(r"inputs\.test-github-token (==|!=) 'true'", condition)
-    assert match, f"unexpected opt-in condition: {condition!r}"
-    opted_in = value is not None and value.lower() == "true"
-    return opted_in if match.group(1) == "==" else not opted_in
+    runs_when_in = " || ".join(f"inputs.test-github-token == '{v}'" for v in OPT_IN)
+    runs_when_out = " && ".join(f"inputs.test-github-token != '{v}'" for v in OPT_IN)
+    assert condition in (runs_when_in, runs_when_out), (
+        f"unexpected opt-in condition: {condition!r}"
+    )
+    opted_in = value is not None and value.lower() in OPT_IN
+    return opted_in if condition == runs_when_in else not opted_in
 
 
 @pytest.mark.parametrize("workflow_name", LANGUAGE_WORKFLOWS)
@@ -80,7 +89,7 @@ class TestGitHubTokenInput:
         assert len(steps) == 2, (
             f"{workflow_name}: expected a plain and a token-carrying Run tests step"
         )
-        for value in (None, "", "false", "true", "TRUE", "yes"):
+        for value in (None, "", "false", "true", "TRUE", "yes", "org", "ORG"):
             running = [s["name"] for s in steps if _step_runs(s["if"], value)]
             assert len(running) == 1, f"{workflow_name}: {value!r} runs {running}"
 
