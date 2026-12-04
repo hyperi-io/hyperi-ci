@@ -1,10 +1,10 @@
 # Project:   HyperI CI
 # File:      src/hyperi_ci/static_libs.py
-# Purpose:   Build librdkafka, OpenSSL, zstd and zlib into one static-only prefix
+# Purpose:   Build librdkafka, OpenSSL, zstd, zlib, abseil and RE2 into one static-only prefix
 #
 # License:   BUSL-1.1 - HYPERI PTY LIMITED
 # Copyright: (c) 2026 HYPERI PTY LIMITED
-"""Build librdkafka, OpenSSL, zstd and zlib into one static-only prefix.
+"""Build librdkafka, OpenSSL, zstd, zlib, abseil and RE2 into one static-only prefix.
 
 A Rust app links the prefix through rdkafka-sys's ``dynamic-linking`` feature.
 With ``PKG_CONFIG_PATH`` on ``<prefix>/lib/pkgconfig`` and ``RDKAFKA_STATIC=1``
@@ -18,6 +18,10 @@ librdkafka is built with SSL, zstd and zlib and without GSSAPI or curl. OpenSSL
 reads its CA bundle from ``/etc/ssl``, where Debian and Ubuntu runtime images
 keep it. Every ``.pc`` file names its prefix relative to itself, so the archive
 works wherever it is unpacked.
+
+abseil and RE2 are there for google-re2's Python binding, which links ``-lre2``
+and nothing else. Every abseil archive is merged into ``libre2.a``, so that one
+flag links RE2 and abseil statically and the extension needs neither at runtime.
 """
 
 import hashlib
@@ -40,7 +44,16 @@ _TRIPLES = {
     "x86_64": "x86_64-unknown-linux-gnu",
     "aarch64": "aarch64-unknown-linux-gnu",
 }
-_ARCHIVES = ("libssl.a", "libcrypto.a", "libz.a", "libzstd.a", "librdkafka.a")
+_ARCHIVES = (
+    "libssl.a",
+    "libcrypto.a",
+    "libz.a",
+    "libzstd.a",
+    "librdkafka.a",
+    "libre2.a",
+)
+# Each archive that also takes in every member of the archives its glob matches.
+_MERGES = (("libre2.a", "libabsl_*.a"),)
 # A link the static binary must not carry at runtime.
 _REFUSED_LINKS = ("sasl2", "curl")
 # Shared objects a binary linked against the prefix must not still need.
@@ -64,6 +77,27 @@ def _recipe(name: str, prefix: Path, jobs: int) -> list[_Step]:
     """Return the configure, make and install steps for ``name`` into ``prefix``."""
     make = ("make", f"-j{jobs}")
     pkgconfig = prefix / "lib" / "pkgconfig"
+    # C++17 matches the noble g++ default, so code built against these headers
+    # without a -std flag sees the same abseil configuration.
+    cmake = (
+        "cmake",
+        "-S",
+        ".",
+        "-B",
+        "build",
+        f"-DCMAKE_INSTALL_PREFIX={prefix}",
+        f"-DCMAKE_PREFIX_PATH={prefix}",
+        "-DCMAKE_INSTALL_LIBDIR=lib",
+        "-DCMAKE_BUILD_TYPE=Release",
+        "-DCMAKE_POSITION_INDEPENDENT_CODE=ON",
+        "-DCMAKE_CXX_STANDARD=17",
+        "-DBUILD_SHARED_LIBS=OFF",
+        "-DBUILD_TESTING=OFF",
+    )
+    cmake_build = [
+        _Step(("cmake", "--build", "build", "--parallel", str(jobs))),
+        _Step(("cmake", "--install", "build")),
+    ]
     recipes = {
         "openssl": [
             _Step(
@@ -116,6 +150,14 @@ def _recipe(name: str, prefix: Path, jobs: int) -> list[_Step]:
             ),
             _Step((*make, "libs")),
             _Step(("make", "install-subdirs")),
+        ],
+        "abseil": [
+            _Step((*cmake, "-DABSL_BUILD_TESTING=OFF", "-DABSL_PROPAGATE_CXX_STD=ON")),
+            *cmake_build,
+        ],
+        "re2": [
+            _Step((*cmake, "-DRE2_BUILD_TESTING=OFF", "-DRE2_USE_ICU=OFF")),
+            *cmake_build,
         ],
     }
     if name not in recipes:
@@ -188,6 +230,58 @@ def _prune(prefix: Path) -> None:
         shutil.rmtree(prefix / unwanted, ignore_errors=True)
 
 
+def _members(archive: Path) -> list[str] | None:
+    """Return the member names in ``archive``, None when ``ar`` cannot read it."""
+    result = run_cmd(
+        ["ar", "t", archive.name], check=False, capture=True, cwd=archive.parent
+    )
+    return result.stdout.splitlines() if result.returncode == 0 else None
+
+
+def _merge_archives(prefix: Path) -> list[str]:
+    """Fold every archive each ``_MERGES`` glob matches into its target archive.
+
+    The parts stay in place. A merged archive holding fewer members than its
+    parts together is discarded and reported.
+
+    Returns:
+        What went wrong, empty when every target now holds every member.
+
+    """
+    lib = prefix / "lib"
+    problems: list[str] = []
+    for target, pattern in _MERGES:
+        parts = [lib / target, *sorted(lib.glob(pattern))]
+        if not parts[0].is_file() or len(parts) == 1:
+            problems.append(f"cannot merge lib/{pattern} into lib/{target}")
+            continue
+        counts = [_members(part) for part in parts]
+        if any(count is None for count in counts):
+            problems.append(f"ar cannot read the archives merged into lib/{target}")
+            continue
+        merged = lib / f"merged-{target}"
+        adds = "".join(f"ADDLIB {part.name}\n" for part in parts)
+        script = f"CREATE {merged.name}\n{adds}SAVE\nEND\n"
+        result = run_cmd(["ar", "-M"], check=False, cwd=lib, stdin_text=script)
+        want = sum(len(count or []) for count in counts)
+        got = _members(merged) if result.returncode == 0 else None
+        kept = len(got) if got is not None else 0
+        if kept != want:
+            merged.unlink(missing_ok=True)
+            problems.append(f"lib/{target} merge kept {kept} of {want} members")
+            continue
+        merged.replace(parts[0])
+    return problems
+
+
+def _missing_tools(names: Iterable[str], prefix: Path) -> list[str]:
+    """Return the commands the recipes for ``names`` and the merges run that are not on PATH."""
+    tools = {"ar"}
+    for name in names:
+        tools.update(step.argv[0] for step in _recipe(name, prefix, 1))
+    return sorted(t for t in tools if "/" not in t and shutil.which(t) is None)
+
+
 def _check(prefix: Path) -> list[str]:
     """Return what is wrong with a built prefix, empty when it is complete."""
     problems = [
@@ -223,6 +317,9 @@ def build(prefix: Path, work: Path, *, jobs: int | None = None) -> int:
         error(f"no static-libs build for {platform.system()} {platform.machine()}")
         return 1
     pins = static_libs()
+    if missing := _missing_tools(pins, prefix):
+        error(f"static-libs: install {', '.join(missing)} on the build host first")
+        return 1
     parallel = jobs or os.cpu_count() or 1
     work.mkdir(parents=True, exist_ok=True)
     env = _build_env(prefix)
@@ -238,6 +335,9 @@ def build(prefix: Path, work: Path, *, jobs: int | None = None) -> int:
             if result.returncode != 0:
                 error(f"  {name}: `{' '.join(step.argv)}` exited {result.returncode}")
                 return 1
+    if problems := _merge_archives(prefix):
+        error(f"static-libs: {', '.join(problems)}")
+        return 1
     _prune(prefix)
     _make_relocatable(prefix)
     if problems := _check(prefix):
@@ -328,10 +428,10 @@ def package(prefix: Path, out_dir: Path) -> Path:
 def release_tag() -> str:
     """Return the GitHub release tag for the current pins and build recipes.
 
-    It names librdkafka and OpenSSL and ends in a digest of every pin and every
-    recipe, so a changed flag gets a new release rather than a re-upload. The
-    fields the version updater reads upstream from do not change the build, so
-    they stay out of the digest.
+    It names librdkafka and OpenSSL and ends in a digest of every pin, every
+    recipe and the archive merges, so a changed flag gets a new release rather
+    than a re-upload. The fields the version updater reads upstream from do not
+    change the build, so they stay out of the digest.
     """
     pins = {
         name: {k: v for k, v in pin.items() if k not in _UPDATER_FIELDS}
@@ -339,7 +439,9 @@ def release_tag() -> str:
     }
     placeholder = Path("/prefix")
     recipes = {name: [s.argv for s in _recipe(name, placeholder, 1)] for name in pins}
-    material = json.dumps({"pins": pins, "recipes": recipes}, sort_keys=True)
+    material = json.dumps(
+        {"pins": pins, "recipes": recipes, "merges": _MERGES}, sort_keys=True
+    )
     digest = hashlib.sha256(material.encode("utf-8")).hexdigest()[:12]
     rdkafka = pins["librdkafka"]["version"]
     openssl = pins["openssl"]["version"]
@@ -374,7 +476,8 @@ def publish(out_dir: Path, *, target: str) -> int:
     notes = out_dir / "notes.md"
     pins = json.dumps(static_libs(), indent=2, sort_keys=True)
     notes.write_text(
-        f"Static librdkafka, OpenSSL, zstd and zlib.\n\n```json\n{pins}\n```\n",
+        "Static librdkafka, OpenSSL, zstd, zlib, abseil and RE2.\n\n"
+        f"```json\n{pins}\n```\n",
         encoding="utf-8",
         newline="\n",
     )
