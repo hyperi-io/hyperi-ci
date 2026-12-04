@@ -342,7 +342,8 @@ jobs:
         # Step-scoped: workflow-wide UV_PYTHON would also capture `uvx hyperi-ci` (docs/languages/python.md).
         env:
           UV_PYTHON: ${{ needs.plan.outputs.python-version }}
-        run: uv sync --frozen --all-extras
+        # A source build that sees GITHUB_ACTIONS can take a CI-only path: google-re2 runs bazel.
+        run: env -u GITHUB_ACTIONS uv sync --frozen --all-extras
 
       - name: Deepen history for secret scan
         # gitleaks scans the branch git log, which a depth-1 checkout cuts to HEAD,
@@ -404,7 +405,8 @@ jobs:
         # Step-scoped: workflow-wide UV_PYTHON would also capture `uvx hyperi-ci` (docs/languages/python.md).
         env:
           UV_PYTHON: ${{ needs.plan.outputs.python-version }}
-        run: uv sync --frozen --all-extras
+        # A source build that sees GITHUB_ACTIONS can take a CI-only path: google-re2 runs bazel.
+        run: env -u GITHUB_ACTIONS uv sync --frozen --all-extras
 
       - name: Init submodules
         # The checkout keeps no credential, so the job token reaches this step alone,
@@ -520,7 +522,8 @@ jobs:
         # Step-scoped: workflow-wide UV_PYTHON would also capture `uvx hyperi-ci` (docs/languages/python.md).
         env:
           UV_PYTHON: ${{ needs.plan.outputs.python-version }}
-        run: uv sync --frozen --all-extras
+        # A source build that sees GITHUB_ACTIONS can take a CI-only path: google-re2 runs bazel.
+        run: env -u GITHUB_ACTIONS uv sync --frozen --all-extras
 
       - name: Run build
         run: ${{ env.HYPERCI_INSTALL }} run build
