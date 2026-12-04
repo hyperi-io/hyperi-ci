@@ -13,7 +13,10 @@ longer matches the lock, which is a hand edit, or the lock and the config
 disagree on where a file comes from, which is a pin bumped without a sync.
 """
 
+import base64
+import binascii
 import hashlib
+import json
 import posixpath
 import re
 import shutil
@@ -24,7 +27,7 @@ from urllib.parse import quote
 
 import yaml
 
-from hyperi_ci.common import curl_read, error, info, success
+from hyperi_ci.common import curl_read, error, info, run_cmd, success
 from hyperi_ci.config import CIConfig
 from hyperi_ci.repo_path import RepoPathError, confine
 
@@ -125,19 +128,60 @@ def pins(config: CIConfig) -> dict[str, Pin]:
     return dict(sorted(found.items()))
 
 
+def contents_body(payload: str) -> bytes:
+    """Return the file bytes in a GitHub contents API response.
+
+    Raises:
+        VendorError: The response holds no base64 content, which is what the
+            API sends for a file over 1 MB.
+
+    """
+    try:
+        data = json.loads(payload)
+        if data.get("encoding") != "base64":
+            raise VendorError("the contents API sent no file body (over 1 MB?)")
+        return base64.b64decode(data["content"], validate=False)
+    except (ValueError, KeyError, AttributeError, binascii.Error) as exc:
+        raise VendorError(f"unreadable contents API response: {exc}") from exc
+
+
+def _fetch_api(source: str, ref: str, path: str) -> bytes:
+    """Fetch through ``gh api``, which carries gh's own credentials.
+
+    Raises:
+        VendorError: gh is missing or the request failed.
+
+    """
+    if shutil.which("gh") is None:
+        raise VendorError("gh is not on PATH")
+    endpoint = f"repos/{source}/contents/{quote(path)}?ref={quote(ref, safe='')}"
+    result = run_cmd(["gh", "api", endpoint], capture=True, check=False)
+    if result.returncode != 0:
+        raise VendorError((result.stderr or "").strip() or f"exit {result.returncode}")
+    return contents_body(result.stdout)
+
+
 def fetch_raw(source: str, ref: str, path: str) -> bytes:
     """Fetch ``path`` from GitHub repo ``source`` at ``ref``, byte for byte.
 
+    The anonymous raw URL serves a public repo. A private one answers 404
+    there, so a failure retries through ``gh api`` with gh's credentials.
+
     Raises:
-        VendorError: The pin could leave ``source``, or curl failed.
+        VendorError: The pin could leave ``source``, or both fetches failed.
 
     """
     check_pin(source, ref, path)
     url = RAW_URL.format(source=source, ref=quote(ref), path=quote(path))
     rc, body = curl_read(url)
-    if rc != 0:
-        raise VendorError(f"cannot fetch {Pin(source, ref, path)} (curl exit {rc})")
-    return body
+    if rc == 0:
+        return body
+    try:
+        return _fetch_api(source, ref, path)
+    except VendorError as exc:
+        raise VendorError(
+            f"cannot fetch {Pin(source, ref, path)} (curl exit {rc}, gh api: {exc})"
+        ) from exc
 
 
 def _sha256(data: bytes) -> str:

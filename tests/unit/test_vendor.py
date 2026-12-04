@@ -156,6 +156,47 @@ class TestHostileConfig:
             vendor.fetch_raw("o/r", "main/../../../hyperi-io/hyperi-ci/main", "VERSION")
         assert urls == []
 
+    def test_a_private_repo_falls_back_to_the_api(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        asked: list[tuple[str, str, str]] = []
+
+        def _api(source: str, ref: str, path: str) -> bytes:
+            asked.append((source, ref, path))
+            return b"private"
+
+        monkeypatch.setattr(vendor, "curl_read", lambda url: (22, b""))
+        monkeypatch.setattr(vendor, "_fetch_api", _api)
+        assert vendor.fetch_raw("o/r", "v1", "a/b.json") == b"private"
+        assert asked == [("o/r", "v1", "a/b.json")]
+
+    def test_both_fetches_failing_names_both(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        def _api(source: str, ref: str, path: str) -> bytes:
+            raise vendor.VendorError("HTTP 404")
+
+        monkeypatch.setattr(vendor, "curl_read", lambda url: (22, b""))
+        monkeypatch.setattr(vendor, "_fetch_api", _api)
+        with pytest.raises(vendor.VendorError, match=r"curl exit 22, gh api: HTTP 404"):
+            vendor.fetch_raw("o/r", "v1", "a/b.json")
+
+    @pytest.mark.parametrize(
+        ("payload", "body"),
+        [
+            ('{"encoding": "base64", "content": "aGVs\\nbG8="}', b"hello"),
+            ('{"encoding": "none", "content": ""}', None),
+            ("not json", None),
+            ('{"encoding": "base64"}', None),
+        ],
+    )
+    def test_contents_body(self, payload: str, body: bytes | None) -> None:
+        if body is None:
+            with pytest.raises(vendor.VendorError):
+                vendor.contents_body(payload)
+        else:
+            assert vendor.contents_body(payload) == body
+
     @pytest.mark.parametrize("ref", ["v2.14.1", "main", "release/v2", "0" * 40])
     def test_a_plain_ref_is_fetched(self, tmp_path: Path, ref: str) -> None:
         assert vendor.sync(_entry({"a/b.txt": "b.txt"}, ref), tmp_path, _echo) == 1
