@@ -36,6 +36,10 @@ _SHIPPED_KEY = "quality.semgrep"
 # failed scan.
 _FINDINGS = 1
 
+# Every caller passes `secrets: inherit` to hyperi-ci's own reusable workflows
+# by policy, so a per-repo secret map is upkeep nobody wants.
+EXCLUDED_RULES = ("yaml.github-actions.security.secrets-inherit.secrets-inherit",)
+
 # The `r/python.lang.compatibility` pack at semgrep 1.178.0, rule id to target
 # Python. The registry serves it at scan time, so
 # scripts/check-semgrep-compat-rules.py re-checks it weekly.
@@ -134,7 +138,8 @@ def run(config: CIConfig, *, language: str | None = None) -> int:
         cmd.extend(["--exclude", exc])
     for entry in for_tool(load_ignores(config._raw), "semgrep"):
         cmd.extend(["--exclude-rule", entry.id])
-    for rule_id in _stale_compat_rules(requires_python_floor(Path.cwd())):
+    stale = _stale_compat_rules(requires_python_floor(Path.cwd()))
+    for rule_id in (*EXCLUDED_RULES, *stale):
         cmd.extend(["--exclude-rule", rule_id])
 
     info("  semgrep: scanning for SAST findings...")
