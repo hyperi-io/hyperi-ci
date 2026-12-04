@@ -410,7 +410,8 @@ def test_pin_and_digest_come_from_the_ssot() -> None:
     """No mirrored constant to track: the installer reads the SSOT directly."""
     from hyperi_ci import versions as ssot
 
-    assert ssot.tool_version("alint").startswith("v")
+    # A PyPI version: bare numbers, no tag prefix.
+    assert ssot.tool_version("alint").split(".")[0].isdigit()
     assert len(ssot.tool_sha256("alint", "x86_64")) == 64
 
 
