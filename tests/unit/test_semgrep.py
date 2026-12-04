@@ -182,6 +182,22 @@ class TestExitCodes:
         )
         assert semgrep.run(_cfg({"quality": {"semgrep": raw}})) == expected
 
+    def test_scan_keeps_semgreps_error_text(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # --quiet hides why a scan crashed, which left the CI log group empty.
+        monkeypatch.chdir(tmp_path)
+        calls: list[list[str]] = []
+
+        def fake_run(cmd: list[str], *_a: object, **_k: object) -> object:
+            calls.append(cmd)
+            return subprocess.CompletedProcess(cmd, 0)
+
+        monkeypatch.setattr(semgrep.subprocess, "run", fake_run)
+        semgrep.run(_cfg())
+        [cmd] = calls
+        assert "--quiet" not in cmd
+
 
 def _exclude_rule_ids(cmd: list[str]) -> set[str]:
     return {cmd[i + 1] for i, tok in enumerate(cmd) if tok == "--exclude-rule"}

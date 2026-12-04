@@ -128,7 +128,8 @@ def run(config: CIConfig, *, language: str | None = None) -> int:
     if cmd == ["semgrep"] and not shutil.which("semgrep"):
         return missing_tool("semgrep", mode)
 
-    cmd += ["scan", "--config", "auto", "--error", "--quiet"]
+    # No --quiet: it drops the error text, so a crashed scan logs nothing.
+    cmd += ["scan", "--config", "auto", "--error"]
     for exc in get_exclude_dirs(config._raw):
         cmd.extend(["--exclude", exc])
     for entry in for_tool(load_ignores(config._raw), "semgrep"):
