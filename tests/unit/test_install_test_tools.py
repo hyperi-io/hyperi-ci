@@ -46,6 +46,23 @@ def test_nothing_installed_writes_nothing(
     assert not github_path.exists()
 
 
-def test_a_failed_install_fails_the_step(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(itt, "ci_binary", lambda _name: None)
-    assert itt.main() == 1
+@pytest.mark.parametrize(
+    ("found", "expected"),
+    [
+        ({}, 1),
+        ({"alint": "/usr/bin/alint"}, 1),
+        # alint is an advisory, so losing it only skips its tests.
+        ({"lychee": "/usr/bin/lychee"}, 0),
+    ],
+    ids=["neither", "no-lychee", "no-alint"],
+)
+def test_only_a_required_tool_fails_the_step(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    found: dict[str, str],
+    expected: int,
+) -> None:
+    monkeypatch.delenv("GITHUB_PATH", raising=False)
+    monkeypatch.setattr(itt, "install_root", lambda: tmp_path / "native-tools")
+    monkeypatch.setattr(itt, "ci_binary", found.get)
+    assert itt.main() == expected
