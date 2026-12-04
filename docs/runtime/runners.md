@@ -59,7 +59,8 @@ The chain each job takes:
 | Job | Chain | Why |
 |---|---|---|
 | Quality, Test, Build | `free` -> `runner-<job>` input (or `test-matrix` for Test) -> `GH_RUNNER_<LANG>` -> `GH_RUNNER_DEFAULT` -> `ubuntu-latest` | needs the language toolchain |
-| Rust Quality | `free` -> `runner-quality` input -> `GH_RUNNER_RUST_QUALITY` -> `GH_RUNNER_RUST` -> `GH_RUNNER_DEFAULT` -> `ubuntu-latest` | fits `arc-native-8x16`, leaving 16x32 to Test and Build |
+| Rust Quality | `free` -> `runner-quality` input -> `GH_RUNNER_RUST_QUALITY` -> `GH_RUNNER_RUST` -> `GH_RUNNER_DEFAULT` -> `ubuntu-latest` | fits `arc-native-8x16`, leaving 16x32 to Build |
+| Rust Test | `free` -> `test-matrix` or `runner-test` input -> `GH_RUNNER_RUST_TEST` -> `GH_RUNNER_RUST` -> `GH_RUNNER_DEFAULT` -> `ubuntu-latest` | fits the free runner's 16 GB, so `arc-native-8x16`, leaving 16x32 to Build |
 | Plan, Commit messages | explicit `free`, or no explicit mode and a public payload -> `ubuntu-latest`, else `GH_RUNNER_DEFAULT` | start before Plan resolves the mode. Need only git, python3 and uv |
 | Gate, release tail (x64) | `free` -> `GH_RUNNER_DEFAULT` -> `ubuntu-latest` | need only uv. The tail takes Plan's mode as its `runner-mode` input |
 | arm64 build legs and parity build | `free` -> `ubuntu-26.04-arm`, else `runner-build-arm64` input -> `ubuntu-26.04-arm` | the parity build skips PGO and BOLT, so it takes the same runner |
