@@ -898,19 +898,52 @@ class TestDepGroupLoading:
         assert native_deps.group_matches(language, group, tmp_path) is expected
 
     @pytest.mark.parametrize(
-        ("files", "expected"),
+        ("group", "files", "expected"),
         [
-            ({"pyproject.toml": 'dependencies = ["playwright>=1.64.1"]'}, True),
-            ({"uv.lock": '[[package]]\nname = "playwright"\n'}, True),
-            ({"pyproject.toml": 'dependencies = ["pytest-playwright>=0.7"]'}, False),
-            ({"docs/playwright.md": '"playwright"'}, False),
-            ({}, False),
+            (
+                "headless Chrome (playwright)",
+                {"pyproject.toml": 'dependencies = ["playwright>=1.64.1"]'},
+                True,
+            ),
+            (
+                "headless Chrome (playwright)",
+                {"uv.lock": '[[package]]\nname = "playwright"\n'},
+                True,
+            ),
+            (
+                "headless Chrome (playwright)",
+                {"pyproject.toml": 'dependencies = ["pytest-playwright>=0.7"]'},
+                False,
+            ),
+            (
+                "headless Chrome (playwright)",
+                {"docs/playwright.md": '"playwright"'},
+                False,
+            ),
+            ("headless Chrome (playwright)", {}, False),
+            (
+                "google-re2 / abseil and RE2 headers",
+                {"uv.lock": '[[package]]\nname = "google-re2"\n'},
+                True,
+            ),
+            (
+                "google-re2 / abseil and RE2 headers",
+                {"pyproject.toml": 'dependencies = ["google-re2>=1.1"]'},
+                True,
+            ),
+            (
+                "google-re2 / abseil and RE2 headers",
+                {"pyproject.toml": 'dependencies = ["regex>=2025.1"]'},
+                False,
+            ),
+            ("google-re2 / abseil and RE2 headers", {}, False),
         ],
     )
-    def test_headless_chrome_follows_a_python_playwright_dependency(
+    def test_python_groups_follow_a_declared_dependency(
         self,
         monkeypatch: pytest.MonkeyPatch,
         tmp_path: Path,
+        group: str,
         files: dict[str, str],
         expected: bool,
     ) -> None:
@@ -918,7 +951,6 @@ class TestDepGroupLoading:
         for name, text in files.items():
             (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
             (tmp_path / name).write_text(text, encoding="utf-8")
-        group = "headless Chrome (playwright)"
         assert native_deps.group_matches("python", group, tmp_path) is expected
 
     def test_group_matches_refuses_an_unknown_group(
