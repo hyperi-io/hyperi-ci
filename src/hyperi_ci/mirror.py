@@ -160,20 +160,27 @@ def _digest_after(text: str, start: int, *, lines: int = 6) -> str:
 
 
 def _built_images(text: str) -> set[str]:
-    """The ``image:`` of each compose service with ``build:``, which tags a local build."""
+    """Images the file builds itself: a compose ``build:`` service, or a ``tags:`` input."""
     try:
-        docs = list(yaml.safe_load_all(text))
+        stack = list(yaml.safe_load_all(text))
     except yaml.YAMLError:
         return set()
-    built = set()
-    for doc in docs:
-        services = doc.get("services") if isinstance(doc, dict) else None
-        if not isinstance(services, dict):
+    built: set[str] = set()
+    while stack:
+        node = stack.pop()
+        if isinstance(node, list):
+            stack.extend(node)
             continue
-        for service in services.values():
-            if isinstance(service, dict) and "build" in service:
-                if isinstance(image := service.get("image"), str):
-                    built.add(image)
+        if not isinstance(node, dict):
+            continue
+        if "build" in node and isinstance(image := node.get("image"), str):
+            built.add(image)
+        tags = node.get("tags")
+        if isinstance(tags, str):
+            built.update(tag for tag in re.split(r"[\s,]+", tags) if tag)
+        elif isinstance(tags, list):
+            built.update(tag for tag in tags if isinstance(tag, str))
+        stack.extend(node.values())
     return built
 
 
