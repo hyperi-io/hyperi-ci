@@ -24,7 +24,11 @@ RUN_TESTS = (
     "${{ env.HYPERCI_INSTALL }} run test "
     "${{ needs.plan.outputs.test-tier == 'full' && '--tier full' || '' }}"
 )
-JOB_TOKEN = "${{ steps.org-read-token.outputs.token || github.token }}"
+# The org token is minted for clones too, so only `org` passes it to tests.
+JOB_TOKEN = (
+    "${{ inputs.test-github-token == 'org' && steps.org-read-token.outputs.token"
+    " || github.token }}"
+)
 OPT_IN = ("true", "org")
 TOKEN_VARIABLES = ("GH_TOKEN", "GITHUB_TOKEN")
 GITHUB_JOB_LIMIT = 360
