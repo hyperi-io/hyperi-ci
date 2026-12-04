@@ -7,6 +7,7 @@
 
 import hashlib
 import io
+import shutil
 import subprocess
 import tarfile
 from pathlib import Path
@@ -15,6 +16,7 @@ import pytest
 
 from hyperi_ci import static_libs as sl
 from hyperi_ci import versions
+from hyperi_ci.common import run_cmd
 
 
 def _tarball(members: dict[str, bytes]) -> bytes:
@@ -30,7 +32,7 @@ def _tarball(members: dict[str, bytes]) -> bytes:
 class TestPins:
     def test_shipped_pins_are_complete_and_in_build_order(self) -> None:
         pins = versions.static_libs()
-        assert list(pins) == ["openssl", "zlib", "zstd", "librdkafka"]
+        assert list(pins) == ["openssl", "zlib", "zstd", "librdkafka", "abseil", "re2"]
         for name, pin in pins.items():
             assert len(pin["sha256"]) == 64, name
             assert pin["url"].startswith("https://"), name
@@ -77,6 +79,33 @@ class TestEveryPinHasARecipe:
     def test_openssl_reads_the_system_ca_store(self, tmp_path: Path) -> None:
         assert "--openssldir=/etc/ssl" in sl._recipe("openssl", tmp_path, 4)[0].argv
 
+    @pytest.mark.parametrize(
+        ("name", "testing_off"),
+        [
+            pytest.param("abseil", "-DABSL_BUILD_TESTING=OFF", id="abseil"),
+            pytest.param("re2", "-DRE2_BUILD_TESTING=OFF", id="re2"),
+        ],
+    )
+    def test_cmake_libraries_build_static_pic_archives_into_lib(
+        self, tmp_path: Path, name: str, testing_off: str
+    ) -> None:
+        configure, build, install = (s.argv for s in sl._recipe(name, tmp_path, 4))
+        for flag in (
+            f"-DCMAKE_INSTALL_PREFIX={tmp_path}",
+            f"-DCMAKE_PREFIX_PATH={tmp_path}",
+            "-DCMAKE_INSTALL_LIBDIR=lib",
+            "-DCMAKE_POSITION_INDEPENDENT_CODE=ON",
+            "-DBUILD_SHARED_LIBS=OFF",
+            testing_off,
+        ):
+            assert flag in configure
+        assert build[-2:] == ("--parallel", "4")
+        assert install == ("cmake", "--install", "build")
+
+    def test_abseil_builds_before_re2_which_needs_it(self) -> None:
+        names = list(versions.static_libs())
+        assert names.index("abseil") < names.index("re2")
+
     def test_an_unknown_library_has_no_recipe(self, tmp_path: Path) -> None:
         with pytest.raises(KeyError, match="static_libs.lz4"):
             sl._recipe("lz4", tmp_path, 4)
@@ -100,10 +129,16 @@ class TestCheck:
         [
             pytest.param(sl._ARCHIVES, "Libs.private: -lssl -lzstd", [], id="complete"),
             pytest.param(
-                sl._ARCHIVES[:-1],
+                tuple(a for a in sl._ARCHIVES if a != "librdkafka.a"),
                 "Libs: -lrdkafka",
                 ["missing lib/librdkafka.a"],
                 id="no-rdkafka-a",
+            ),
+            pytest.param(
+                tuple(a for a in sl._ARCHIVES if a != "libre2.a"),
+                "Libs: -lrdkafka",
+                ["missing lib/libre2.a"],
+                id="no-re2-a",
             ),
             pytest.param(
                 sl._ARCHIVES, None, ["missing lib/pkgconfig/rdkafka.pc"], id="no-pc"
@@ -152,6 +187,93 @@ class TestRelocatable:
         sl._prune(prefix)
         assert sorted(p.name for p in prefix.iterdir()) == ["include", "lib"]
         assert not list((prefix / "lib").glob("*.so*"))
+
+
+def _ar(lib: Path, archive: str, members: dict[str, bytes]) -> None:
+    """Append ``members`` to ``archive`` in ``lib``, a ``#`` suffix letting a name repeat."""
+    for i, (name, data) in enumerate(members.items()):
+        src = lib / f"src-{archive}-{i}" / name.split("#")[0]
+        src.parent.mkdir(parents=True)
+        src.write_bytes(data)
+        run_cmd(["ar", "q", archive, str(src)], cwd=lib, capture=True)
+
+
+@pytest.mark.skipif(shutil.which("ar") is None, reason="needs binutils ar")
+class TestMergeArchives:
+    @staticmethod
+    def _lib(tmp_path: Path, *, with_re2: bool, with_absl: bool) -> Path:
+        lib = tmp_path / "prefix" / "lib"
+        lib.mkdir(parents=True)
+        if with_re2:
+            _ar(lib, "libre2.a", {"re2.o": b"re2"})
+        if with_absl:
+            _ar(lib, "libabsl_hash.a", {"hash.o": b"a", "city.o": b"b"})
+            # A member name abseil reuses across archives must survive the merge.
+            _ar(lib, "libabsl_log.a", {"hash.o#2": b"c"})
+        return lib
+
+    def test_every_absl_member_lands_in_libre2_and_the_parts_stay(
+        self, tmp_path: Path
+    ) -> None:
+        lib = self._lib(tmp_path, with_re2=True, with_absl=True)
+        assert sl._merge_archives(lib.parent) == []
+        assert sorted(sl._members(lib / "libre2.a") or []) == [
+            "city.o",
+            "hash.o",
+            "hash.o",
+            "re2.o",
+        ]
+        assert sl._members(lib / "libabsl_hash.a") == ["hash.o", "city.o"]
+        assert not list(lib.glob("merged-*"))
+
+    @pytest.mark.parametrize(
+        ("with_re2", "with_absl"),
+        [
+            pytest.param(False, True, id="no-re2"),
+            pytest.param(True, False, id="no-absl"),
+        ],
+    )
+    def test_a_merge_with_a_side_missing_is_reported(
+        self, tmp_path: Path, with_re2: bool, with_absl: bool
+    ) -> None:
+        lib = self._lib(tmp_path, with_re2=with_re2, with_absl=with_absl)
+        assert sl._merge_archives(lib.parent) == [
+            "cannot merge lib/libabsl_*.a into lib/libre2.a"
+        ]
+
+    def test_an_unreadable_part_is_reported_and_libre2_is_untouched(
+        self, tmp_path: Path
+    ) -> None:
+        lib = self._lib(tmp_path, with_re2=True, with_absl=False)
+        (lib / "libabsl_bad.a").write_bytes(b"not an archive")
+        before = (lib / "libre2.a").read_bytes()
+        assert sl._merge_archives(lib.parent) == [
+            "ar cannot read the archives merged into lib/libre2.a"
+        ]
+        assert (lib / "libre2.a").read_bytes() == before
+
+
+class TestMissingTools:
+    def test_every_recipe_tool_and_ar_is_named_when_path_is_empty(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        monkeypatch.setenv("PATH", str(tmp_path))
+        assert sl._missing_tools(versions.static_libs(), tmp_path) == [
+            "ar",
+            "cmake",
+            "make",
+        ]
+
+    def test_a_build_without_its_tools_stops_before_downloading(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        monkeypatch.setenv("PATH", str(tmp_path))
+        monkeypatch.setattr(sl, "target_triple", lambda: "x86_64-unknown-linux-gnu")
+        monkeypatch.setattr(
+            sl, "curl_fetch", lambda *_a, **_k: pytest.fail("downloaded a source")
+        )
+        assert sl.build(tmp_path / "prefix", tmp_path / "work") == 1
+        assert not (tmp_path / "work").exists()
 
 
 class TestFetchSource:
@@ -246,6 +368,13 @@ class TestReleaseTag:
             return steps
 
         monkeypatch.setattr(sl, "_recipe", one_more_flag)
+        assert sl.release_tag() != before
+
+    def test_a_changed_merge_gets_a_new_tag(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        before = sl.release_tag()
+        monkeypatch.setattr(sl, "_MERGES", (("libre2.a", "libabsl_s*.a"),))
         assert sl.release_tag() != before
 
 

@@ -1101,6 +1101,20 @@ class TestStaticLibsBump:
         "commit": "c" * 40,
         "sha256": "b" * 64,
     }
+    _ABSEIL = {
+        "version": "20260817.0",
+        "repo": "abseil/abseil-cpp",
+        "tag_prefix": "",
+        "url": "https://github.com/abseil/abseil-cpp/releases/download/{version}/abseil-cpp-{version}.tar.gz",
+        "sha256": "a" * 64,
+    }
+    _RE2 = {
+        "version": "2025-11-05",
+        "repo": "google/re2",
+        "tag_prefix": "",
+        "url": "https://github.com/google/re2/releases/download/{version}/re2-{version}.tar.gz",
+        "sha256": "e" * 64,
+    }
 
     @pytest.mark.parametrize(
         ("spec", "releases", "recorded", "want", "status"),
@@ -1131,6 +1145,22 @@ class TestStaticLibsBump:
                 {"version": "2.17.0", "sha256": "8" * 64, "commit": "7" * 40},
                 "ok",
                 id="rdkafka-archive-digest-and-commit",
+            ),
+            pytest.param(
+                _ABSEIL,
+                ["20260526.rc1", "20260817.0", "20260526.0", "v1.0.0"],
+                {},
+                None,
+                "current",
+                id="abseil-bare-tags-skip-an-rc",
+            ),
+            pytest.param(
+                _RE2,
+                ["2024-07-02", "2026-01-10", "2025-11-05", "nightly"],
+                {"re2-2026-01-10.tar.gz": "6" * 64},
+                {"version": "2026-01-10", "sha256": "6" * 64},
+                "ok",
+                id="re2-date-tags-order-by-date",
             ),
         ],
     )

@@ -1,6 +1,6 @@
 # Static librdkafka and OpenSSL
 
-A Rust app that links librdkafka can carry it, OpenSSL, zstd and zlib inside its own binary instead of needing them in the runtime image. `hyperi-ci static-libs build` compiles the four into one static-only prefix, and the Static libs workflow publishes that prefix per arch as a `static-libs-*` GitHub release on this repo.
+A Rust app that links librdkafka can carry it, OpenSSL, zstd and zlib inside its own binary instead of needing them in the runtime image. `hyperi-ci static-libs build` compiles those four, plus abseil and RE2, into one static-only prefix, and the Static libs workflow publishes that prefix per arch as a `static-libs-*` GitHub release on this repo.
 
 ## How a Rust build links it
 
@@ -31,7 +31,9 @@ librdkafka is configured with SSL, zstd and zlib, and without GSSAPI (libsasl2) 
 
 OpenSSL is built `no-shared` with `--openssldir=/etc/ssl`, so it reads the CA bundle from `/etc/ssl/cert.pem` and `/etc/ssl/certs`, where Debian and Ubuntu images keep `ca-certificates`.
 
-Every `.pc` file names its prefix as `${pcfiledir}/../..`, so the archive works wherever it is unpacked. The build fails if a static archive is missing or `rdkafka.pc` links sasl2 or curl.
+abseil and RE2 are for google-re2's Python binding, which has no cp315 wheel and builds from source with only `-lre2`. Both build with CMake as static `-fPIC` archives at C++17, the noble g++ default, and RE2 finds abseil in the prefix. Every `libabsl_*.a` is then merged into `libre2.a`, so `-I<prefix>/include -L<prefix>/lib` builds an extension that needs neither library at runtime. The separate `libabsl_*.a` archives stay.
+
+Every `.pc` file names its prefix as `${pcfiledir}/../..`, so the archive works wherever it is unpacked. The build fails before downloading anything if `cmake`, `make` or `ar` is not on PATH, and afterwards if a static archive is missing, the merge lost a member, or `rdkafka.pc` links sasl2 or curl.
 
 ## Pins, release and assets
 
@@ -39,9 +41,9 @@ The source versions and digests are `static_libs:` in `src/hyperi_ci/config/vers
 
 These pins take no release-age cooldown: each moves to the newest upstream release, OpenSSL on its current LTS line. They are mature, widely used libraries, so staying current outweighs the delay. Checksum verification, the LTS line and the recorded digests still apply.
 
-Nobody edits these pins by hand. `scripts/update-versions.py --auto-update`, which the Versions audit workflow runs, reads each pin's `repo` releases (`tag_prefix` strips the tag down to the version, `lts` keeps OpenSSL on its line) and writes the newest version with its digest and, for librdkafka, the tag's commit. Once that bump merges, the Static libs workflow publishes the new release, and the next audit run finds it and moves `static_libs_release` to it with the archive digests GitHub recorded. `repo` and `tag_prefix` stay out of the release tag's digest, because they change what the updater reads, not what is built.
+Nobody edits these pins by hand. `scripts/update-versions.py --auto-update`, which the Versions audit workflow runs, reads each pin's `repo` releases (`tag_prefix` strips the tag down to the version and defaults to `v`, `""` for abseil's and RE2's bare tags, RE2's `YYYY-MM-DD` tags order as dates, `lts` keeps OpenSSL on its line) and writes the newest version with its digest and, for librdkafka, the tag's commit. Once that bump merges, the Static libs workflow publishes the new release, and the next audit run finds it and moves `static_libs_release` to it with the archive digests GitHub recorded. `repo` and `tag_prefix` stay out of the release tag's digest, because they change what the updater reads, not what is built.
 
-The release tag names librdkafka and OpenSSL and ends in a digest of every pin and every build recipe, for example `static-libs-rdkafka2.16.0-openssl3.5.9-<digest>`. A changed pin or flag publishes a new release. An unchanged one publishes nothing, and an existing release is never re-uploaded, because a rebuild is not byte-identical. Releases are never marked latest.
+The release tag names librdkafka and OpenSSL and ends in a digest of every pin, every build recipe and the archive merges, for example `static-libs-rdkafka2.16.0-openssl3.5.9-<digest>`. A changed pin or flag publishes a new release. An unchanged one publishes nothing, and an existing release is never re-uploaded, because a rebuild is not byte-identical. Releases are never marked latest.
 
 Each release carries three assets per Rust target triple (`x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`), each built natively on its own GitHub-hosted Ubuntu 24.04 runner:
 
