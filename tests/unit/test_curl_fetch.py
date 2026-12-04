@@ -226,13 +226,17 @@ class TestCurlRetryRule:
     ) -> None:
         outcomes, attempts, sleeps, _ = scripted_curl
         warned: list[str] = []
+        told: list[str] = []
         monkeypatch.setattr(common, "warn", warned.append)
+        monkeypatch.setattr(common, "info", told.append)
         outcomes.append((4, "000", "curl: (4) A requested feature ... built-in"))
         assert _fetch(tmp_path) == 0
         assert ["--tlsv1.3" in a for a in attempts] == [True, False]
         assert "--tlsv1.2" in attempts[1]
         assert sleeps == []
-        assert len(warned) == 1
+        # Expected on every macOS runner, so it informs rather than warns.
+        assert warned == []
+        assert [line for line in told if "TLS 1.3" in line]
 
     def test_a_missing_feature_at_tls_1_2_is_final(
         self, scripted_curl: Script, tmp_path: Path
