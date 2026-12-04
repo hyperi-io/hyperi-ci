@@ -3,6 +3,14 @@
 Rendered by CI and committed back at the end of a release -- do not edit by
 hand. Release notes also appear on the GitHub Releases page, one per tag.
 
+## [2.17.18](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.17...v2.17.18) (2026-12-04)
+
+### Bug Fixes
+
+* **ci:** let the rehearsal gate read the private fixture repos ([daaa53f](https://github.com/hyperi-io/hyperi-ci/commit/daaa53f17e7604d8e4fc220fe47c9f9af4dd2037))
+* **python:** build google-re2 against the static-libs prefix ([42e6c54](https://github.com/hyperi-io/hyperi-ci/commit/42e6c542c84212baa43c193b3655b916693265ec))
+* **static-libs:** build abseil and RE2 into the prefix ([ab90e48](https://github.com/hyperi-io/hyperi-ci/commit/ab90e48c05197d06222d0c9c1f3ea2a38b27b309))
+
 ## [2.17.17](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.16...v2.17.17) (2026-12-04)
 
 ### Bug Fixes
