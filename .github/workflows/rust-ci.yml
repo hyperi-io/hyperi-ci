@@ -69,7 +69,7 @@ on:
       test-github-token:
         type: string
         default: ""
-        description: "'true' to give the Run tests step this run's GitHub token as GH_TOKEN and GITHUB_TOKEN, for tests that call the GitHub API. The token is read-only: this repo's contents, plus what is public. Every test and every test dependency can read it, so on a private repo they can read the code. Empty (default) = no token."
+        description: "'true' to give the Run tests step this run's GitHub token as GH_TOKEN and GITHUB_TOKEN, for tests that call the GitHub API. The token is read-only: this repo's contents, plus what is public. Every test and every test dependency can read it, so on a private repo they can read the code. 'org' instead gives a read-only token for every org repo the CI tools App reaches, so a test can read a private sibling repo. Empty (default) = no token."
       test-timeout-minutes:
         type: number
         default: 360
@@ -605,21 +605,33 @@ jobs:
         # --tier full only on a full run: a CLI without the flag fails loudly rather
         # than running core under a full name. A core run passes nothing, so the
         # project's own test.tier applies.
-        if: inputs.test-github-token != 'true'
+        if: inputs.test-github-token != 'true' && inputs.test-github-token != 'org'
         env:
           # A Windows or macOS leg lints its own OS's code first.
           HYPERCI_CLIPPY_IN_TEST: ${{ runner.os != 'Linux' && 'true' || '' }}
         run: ${{ env.HYPERCI_INSTALL }} run test ${{ needs.plan.outputs.test-tier == 'full' && '--tier full' || '' }}
 
+      - name: Mint a read-only token for the org's repos
+        # test-github-token: org. The job's own token reads only this repo, so a
+        # test reading a private sibling repo needs the CI tools App's.
+        id: org-read-token
+        if: inputs.test-github-token == 'org' && github.event.pull_request.head.repo.fork != true && vars.CI_TOOLS_APP_CLIENT_ID != ''
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          client-id: ${{ vars.CI_TOOLS_APP_CLIENT_ID }}
+          private-key: ${{ secrets.CI_TOOLS_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          permission-contents: read
+
       - name: Run tests with a GitHub token
         # The caller's test-github-token opt-in is its own step because an env entry
         # set to '' still defines the variable, and a test checking only that
         # GITHUB_TOKEN is set would send an empty one. gh reads GH_TOKEN, most API
-        # clients GITHUB_TOKEN. Both carry the job's read-only token.
-        if: inputs.test-github-token == 'true'
+        # clients GITHUB_TOKEN.
+        if: inputs.test-github-token == 'true' || inputs.test-github-token == 'org'
         env:
-          GH_TOKEN: ${{ github.token }}
-          GITHUB_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.org-read-token.outputs.token || github.token }}
+          GITHUB_TOKEN: ${{ steps.org-read-token.outputs.token || github.token }}
           HYPERCI_CLIPPY_IN_TEST: ${{ runner.os != 'Linux' && 'true' || '' }}
         run: ${{ env.HYPERCI_INSTALL }} run test ${{ needs.plan.outputs.test-tier == 'full' && '--tier full' || '' }}
 
