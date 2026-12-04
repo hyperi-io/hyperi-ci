@@ -96,6 +96,7 @@ _UNFIXABLE = "NOT-AUTO-FIXABLE"
 # A digest is enforced only if it IS one: a truncated or upper-case value would
 # otherwise be mirrored verbatim and fail the install at job time instead of here.
 _SHA256_RE = re.compile(r"[0-9a-f]{64}")
+_DATE_TAG_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
 
 
 def _pin_pattern(key: str) -> re.Pattern[str]:
@@ -610,8 +611,10 @@ def _newest_static_lib(spec: dict) -> tuple[dict[str, str] | None, str]:
     """Return the newest upstream release of one `static_libs:` pin, or why not.
 
     No cooldown: these pins take each release as it ships. `lts` holds OpenSSL
-    to its LTS line. The digest is GitHub's for a release asset, else the
-    project's `.sha256` asset, else, for a tag archive, the download's own.
+    to its LTS line. `tag_prefix` defaults to `v`, and `""` means bare tags. A
+    `YYYY-MM-DD` tag (RE2's) orders as a date. The digest is GitHub's for a
+    release asset, else the project's `.sha256` asset, else, for a tag archive,
+    the download's own.
 
     Returns:
         The fields to write (version, sha256, and commit where the pin has
@@ -619,26 +622,25 @@ def _newest_static_lib(spec: dict) -> tuple[dict[str, str] | None, str]:
         word: `ok`, `current` or `lookup-failed`.
 
     """
-    repo, prefix = str(spec.get("repo") or ""), str(spec.get("tag_prefix") or "v")
+    repo, prefix = str(spec.get("repo") or ""), str(spec.get("tag_prefix", "v"))
     releases = _gh_json(f"/repos/{repo}/releases?per_page=50") if repo else None
     if not isinstance(releases, list):
         return None, "lookup-failed"
     line = str(spec.get("lts") or "")
-    candidates = [
-        {
-            **rel,
-            "tag_name": rel["tag_name"].removeprefix(prefix),
-            "tag": rel["tag_name"],
-        }
-        for rel in releases
-        if isinstance(rel, dict)
-        and str(rel.get("tag_name", "")).startswith(prefix)
-        and (not line or rel["tag_name"].removeprefix(prefix).startswith(line + "."))
-    ]
+    candidates = []
+    for rel in releases:
+        tag = str(rel.get("tag_name", "")) if isinstance(rel, dict) else ""
+        version = tag.removeprefix(prefix)
+        if not tag.startswith(prefix) or (line and not version.startswith(line + ".")):
+            continue
+        dotted = (
+            version.replace("-", ".") if _DATE_TAG_RE.fullmatch(version) else version
+        )
+        candidates.append({**rel, "tag_name": dotted, "tag": tag, "version": version})
     best = _select_pinned_release(candidates, datetime.now(UTC), cooldown_days=0)
     if best is None:
         return None, "lookup-failed"
-    version, tag = str(best["tag_name"]), str(best["tag"])
+    version, tag = str(best["version"]), str(best["tag"])
     if version == str(spec.get("version")):
         return None, "current"
     url = str(spec.get("url") or "").format(version=version)
