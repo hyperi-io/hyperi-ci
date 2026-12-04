@@ -227,6 +227,25 @@ def prepend_path(directory: Path) -> None:
             fh.write(f"{entry}\n")
 
 
+def export_env(pairs: dict[str, str]) -> None:
+    """Set each variable here, and in later steps through ``$GITHUB_ENV`` when it is set.
+
+    Raises:
+        ValueError: A value holds a line break, which would set a second
+            variable. Nothing is changed.
+
+    """
+    for key, value in pairs.items():
+        if "\n" in value or "\r" in value:
+            raise ValueError(f"environment value for {key!r} holds a line break")
+    os.environ.update(pairs)
+    gh_env = os.environ.get("GITHUB_ENV")
+    if gh_env:
+        with Path(gh_env).open("a", encoding="utf-8", newline="\n") as fh:
+            for key, value in pairs.items():
+                fh.write(f"{key}={value}\n")
+
+
 def is_linux() -> bool:
     """Detect if running on Linux."""
     return sys.platform.startswith("linux")
