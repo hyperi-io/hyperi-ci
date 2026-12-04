@@ -59,3 +59,31 @@ class TestWithoutOidc:
         sums.write_text("x\n", encoding="utf-8")
         assert sign.sign_blob(sums) is None
         assert not (tmp_path / "SHA256SUMS.sigstore.json").exists()
+
+    def test_a_dist_is_skipped_not_failed(self, tmp_path: Path) -> None:
+        (tmp_path / "app-linux-amd64").write_bytes(b"\x7fELF")
+        assert sign.sign_dist(tmp_path) == 0
+        assert not (tmp_path / "app-linux-amd64.sigstore.json").exists()
+
+
+@pytest.mark.parametrize(
+    ("name", "signed"),
+    [
+        ("dfe-loader-linux-amd64", True),
+        ("dfe-loader-linux-amd64.tar.gz", True),
+        ("dfe-loader-linux-amd64.sha256", False),
+        ("dfe-loader-linux-amd64.sha512", False),
+        ("dfe-loader-linux-amd64.sigstore.json", False),
+        ("grippo-0.3.0-py3-none-any.whl", True),
+        (".hidden", False),
+    ],
+)
+def test_release_binaries_are_what_a_release_signs(
+    tmp_path: Path, name: str, signed: bool
+) -> None:
+    (tmp_path / name).write_bytes(b"x")
+    assert (sign.release_binaries(tmp_path) == [tmp_path / name]) is signed
+
+
+def test_no_dist_signs_nothing(tmp_path: Path) -> None:
+    assert sign.release_binaries(tmp_path / "missing") == []

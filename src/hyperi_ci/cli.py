@@ -1746,6 +1746,18 @@ def sign_blob_cmd(
     raise typer.Exit(0 if signed or not oidc_available() else 1)
 
 
+@sign_app.command(name="dist")
+def sign_dist_cmd(
+    dist: Annotated[
+        Path, typer.Argument(help="Directory of release binaries, dist/ by default")
+    ] = Path("dist"),
+) -> None:
+    """Sign every release binary in dist/ to a .sigstore.json bundle beside it."""
+    from hyperi_ci.sign import sign_dist
+
+    raise typer.Exit(sign_dist(dist.resolve()))
+
+
 lockdown_app = typer.Typer(
     help="Take the repos that call hyperi-ci private together, and back"
 )
