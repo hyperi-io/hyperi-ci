@@ -22,7 +22,7 @@ def test_notice_for_known_tool_is_actionable() -> None:
     assert "hyperi-ci needs it for" in notice  # names the purpose
     assert "help: install it with one of:" in notice  # tells you HOW to fix
     assert "cargo install alint" in notice  # a real install command
-    assert "https://github.com/asamarts/alint" in notice  # docs URL
+    assert "https://alint.org" in notice  # docs URL
 
 
 def test_notice_for_unknown_tool_is_generic_but_safe() -> None:
