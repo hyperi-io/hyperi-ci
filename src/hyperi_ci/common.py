@@ -840,7 +840,8 @@ def curl_fetch(
         if result.returncode == 0:
             return result
         if result.returncode == _CURL_FEATURE_MISSING and "--tlsv1.3" in cmd:
-            warn(f"{shown}: this curl cannot require TLS 1.3, so it requires 1.2")
+            # macOS's system curl can't require 1.3, and 1.2 is the floor there.
+            info(f"{shown}: this curl cannot require TLS 1.3, so it requires 1.2")
             cmd = ["--tlsv1.2" if arg == "--tlsv1.3" else arg for arg in cmd]
             continue
         reason = (result.stderr or "").strip() or f"curl exit {result.returncode}"
