@@ -148,7 +148,11 @@ class TestEveryToolIsPinned:
             ("kube-linter", "arm64", "/{v}/kube-linter-linux_arm64"),
             ("kubeconform", "arm64", "/{v}/kubeconform-linux-arm64.tar.gz"),
             ("lychee", "amd64", "/lychee-v{v}/lychee-x86_64-unknown-linux-musl.tar.gz"),
-            ("alint", "arm64", "/{v}/alint-{v}-aarch64-unknown-linux-musl.tar.gz"),
+            (
+                "alint",
+                "arm64",
+                "/alint-{v}-py3-none-manylinux_2_17_aarch64.musllinux_1_2_aarch64.whl",
+            ),
             ("sccache", "amd64", "/{v}/sccache-{v}-x86_64-unknown-linux-musl.tar.gz"),
             ("clickhouse", "amd64", "/{v}/clickhouse-common-static-{n}-amd64.tgz"),
             ("clickhouse", "arm64", "/{v}/clickhouse-common-static-{n}-arm64.tgz"),
@@ -174,7 +178,8 @@ class TestEveryToolIsPinned:
     @pytest.mark.parametrize("name", sorted(native_tools._TOOLS))
     def test_the_archive_flag_matches_the_asset(self, name: str) -> None:
         url, _ = native_tools._asset_url(name, "amd64")
-        assert native_tools._TOOLS[name].archive == url.endswith((".tar.gz", ".tgz"))
+        archive = url.endswith((".tar.gz", ".tgz", ".whl"))
+        assert native_tools._TOOLS[name].archive == archive
 
 
 @pytest.mark.usefixtures("linux_amd64")
