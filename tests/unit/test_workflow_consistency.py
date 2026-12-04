@@ -2601,6 +2601,28 @@ class TestReleaseTailForkTagging:
         assert len(tail) == 1, f"{workflow_name}: expected one _release-tail call"
         assert tail[0]["with"][name] == f"${{{{ needs.plan.outputs.{name} }}}}"
 
+    @pytest.mark.parametrize("workflow_name", [*LANGUAGE_WORKFLOWS, "ci.yml"])
+    def test_the_tail_caller_grants_what_the_tail_asks_for(
+        self, workflow_name: str
+    ) -> None:
+        # A called job asking for more than its caller grants fails at startup.
+        rank = {"none": 0, "read": 1, "write": 2}
+        tail = _load_workflow("_release-tail.yml")
+        asked: dict[str, str] = dict(tail.get("permissions") or {})
+        for job in tail["jobs"].values():
+            for scope, level in (job.get("permissions") or {}).items():
+                if rank[level] > rank[asked.get(scope, "none")]:
+                    asked[scope] = level
+        jobs = _load_workflow(workflow_name)["jobs"].values()
+        [caller] = [j for j in jobs if "_release-tail.yml" in str(j.get("uses"))]
+        granted = caller.get("permissions") or {}
+        short = {
+            scope: level
+            for scope, level in asked.items()
+            if rank[granted.get(scope, "none")] < rank[level]
+        }
+        assert not short, f"{workflow_name}: the release-tail job lacks {short}"
+
     def test_the_tail_reads_no_config_for_the_classification(self) -> None:
         text = (WORKFLOW_DIR / "_release-tail.yml").read_text(encoding="utf-8")
         assert "config --json" not in text
