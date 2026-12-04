@@ -24,7 +24,7 @@ from hyperi_ci.languages import quality_common
 from hyperi_ci.languages.golang import quality as go_quality
 from hyperi_ci.languages.rust import quality as rust_quality
 from hyperi_ci.quality import osv_scanner, semgrep
-from hyperi_ci.versions import runtime_version, tool_version
+from hyperi_ci.versions import tool_field, tool_version
 
 Run = Callable[..., subprocess.CompletedProcess[str]]
 
@@ -66,7 +66,8 @@ class TestSemgrepRunsItsPin:
     ) -> None:
         cmd = self._scan(monkeypatch, "semgrep", "uv", "uvx")
         spec = f"semgrep=={tool_version('semgrep')}"
-        assert cmd[:3] == ["uvx", "--python", runtime_version("python")]
+        # semgrep-core is killed on 3.15, so its own interpreter pin wins.
+        assert cmd[:3] == ["uvx", "--python", tool_field("semgrep", "python")]
         start = cmd.index("--from")
         assert cmd[start : start + 3] == ["--from", spec, "semgrep"]
 
