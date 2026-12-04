@@ -3,6 +3,31 @@
 Rendered by CI and committed back at the end of a release -- do not edit by
 hand. Release notes also appear on the GitHub Releases page, one per tag.
 
+## [2.17.14](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.13...v2.17.14) (2026-12-04)
+
+### Bug Fixes
+
+* **ci:** build x64 static libs on ARC if the repo is private ([6fd7d6f](https://github.com/hyperi-io/hyperi-ci/commit/6fd7d6f41344adda36dd1c753fcb759c51fd1268))
+* **ci:** let hyperi-ci's tests run when alint can't install ([6a16294](https://github.com/hyperi-io/hyperi-ci/commit/6a1629438416ffdd47309bc727094ed2abf10bb6))
+* **ci:** let tests read private sibling repos with an org token ([1de8846](https://github.com/hyperi-io/hyperi-ci/commit/1de88467b51445589d9e621757ff660b683e6ae1))
+* **ci:** let the mirror token find hyperi-ci's default branch ([232967a](https://github.com/hyperi-io/hyperi-ci/commit/232967ab3cdd72dfd5c1b04655232e07715c8131))
+* fall back to TLS 1.2 where curl can't require 1.3 ([2b46182](https://github.com/hyperi-io/hyperi-ci/commit/2b46182828813bd8613fedf82abba8acb693015b))
+* fetch mirrored files from private repos through gh api ([5fc2345](https://github.com/hyperi-io/hyperi-ci/commit/5fc2345e24c0d99787a4da0efd4051805e0178ec))
+* **licenses:** point Cargo workspace members at the workspace licence ([6fbf9a1](https://github.com/hyperi-io/hyperi-ci/commit/6fbf9a18ba17cc2499f5471fca85ee45a5ead9e3))
+* make public callers private with hyperi-ci and restore them ([6fecff9](https://github.com/hyperi-io/hyperi-ci/commit/6fecff9d31bbbee267df4395f0b4c5340686df86))
+* **python:** install the headers google-re2 builds against ([182366f](https://github.com/hyperi-io/hyperi-ci/commit/182366f15f16cd77779a09f2685b8a3d1a79f800))
+* **python:** make 3.15 the fleet default ([32365eb](https://github.com/hyperi-io/hyperi-ci/commit/32365ebb7f453aabde9d9d189bbe6b56be4fefe5))
+* **python:** unset GITHUB_ACTIONS for uv sync source builds ([c87fe35](https://github.com/hyperi-io/hyperi-ci/commit/c87fe3598fc1d86965e6870a74aa81f0f2aafe2a))
+* **quality:** install alint from its PyPI wheel ([93ac4a7](https://github.com/hyperi-io/hyperi-ci/commit/93ac4a735c590855b596734a0be08133296b403f))
+* **quality:** point the alint install hint at PyPI and alint.org ([3ff10f7](https://github.com/hyperi-io/hyperi-ci/commit/3ff10f70ac7b08177414264184b7164719e614b5))
+* **release:** add sign dist for release files ([e54fe5b](https://github.com/hyperi-io/hyperi-ci/commit/e54fe5b377430c891e8a3449169c66e72d2dce73))
+* **rust:** add a separate runner setting for Rust Quality ([20b03f8](https://github.com/hyperi-io/hyperi-ci/commit/20b03f8d5aa45ea4c5ebb117f90385e71e519da8))
+* **rust:** add a separate runner variable for Test ([c9df7ac](https://github.com/hyperi-io/hyperi-ci/commit/c9df7ac207f2a50057c456eb16c42cb98cecc70e))
+* **rust:** test Python bindings on each listed Python ([b95e725](https://github.com/hyperi-io/hyperi-ci/commit/b95e725dd96422c8487ca7c9a215b8401d6b566b))
+* **security:** add keyless Sigstore signing for images and sums ([513a36b](https://github.com/hyperi-io/hyperi-ci/commit/513a36b8845b7a7ae25c8ca46c123c1713f8d291))
+* **security:** publish a SHA-512 sum beside each SHA-256 one ([1f6186f](https://github.com/hyperi-io/hyperi-ci/commit/1f6186ff6eb73154f0971b15fc4015492c4820de))
+* **security:** relock the node tools to clear the dompurify alerts ([aaee976](https://github.com/hyperi-io/hyperi-ci/commit/aaee976ed195ccf1038f4a0393570b56ef3e7ded))
+
 ## [2.17.13](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.12...v2.17.13) (2026-12-03)
 
 ### Bug Fixes
