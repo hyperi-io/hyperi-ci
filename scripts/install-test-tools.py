@@ -14,15 +14,19 @@ where it is, so the order of PATH for those steps does not change. Linux
 assets only.
 
 Usage:  uv run --no-sources python scripts/install-test-tools.py
-Exit 1 when either install fails.
+Exit 1 when lychee fails to install. A failed alint install is a warning and
+the real-alint tests skip, because alint is a non-blocking advisory.
 """
 
 import os
 import sys
 from pathlib import Path
 
-from hyperi_ci.common import error, info
+from hyperi_ci.common import error, info, warn
 from hyperi_ci.native_tools import ci_binary, install_root
+
+# Tools whose absence only skips their real-binary tests.
+OPTIONAL = frozenset({"alint"})
 
 
 def main() -> int:
@@ -31,6 +35,9 @@ def main() -> int:
     bin_dirs: list[str] = []
     for name in ("lychee", "alint"):
         exe = ci_binary(name)
+        if exe is None and name in OPTIONAL:
+            warn(f"::warning::{name} install failed, so its real-binary tests skip")
+            continue
         if exe is None:
             error(f"{name} install failed")
             return 1
