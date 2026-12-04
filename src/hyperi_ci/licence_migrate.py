@@ -8,7 +8,8 @@
 
 The classification is the human's choice, so this only conforms a repo to it:
 the bundle's licence files, the ``License:`` and ``SPDX-License-Identifier``
-header lines, and the root manifest licence fields. A header is changed only
+header lines, the root manifest licence fields, and a ``license.workspace``
+line in each Cargo workspace member that sets no licence. A header is changed only
 where its copyright names HYPERI PTY LIMITED, and a copied-in directory
 (``quality.dep_licenses.vendored``) never is.
 """
@@ -160,6 +161,53 @@ def rewrite_manifest(
     return (tomlkit.dumps(document) if changed else text), changed
 
 
+def _workspace_members(root: Path, workspace: Mapping[str, Any]) -> list[str]:
+    """Return each member's Cargo.toml relative to ``root``, the root's own left out."""
+    excluded = {Path(str(path)) for path in workspace.get("exclude", [])}
+    found = set()
+    for pattern in workspace.get("members", []):
+        if str(pattern) in ("", "."):
+            continue
+        for path in root.glob(str(pattern)):
+            manifest = path / "Cargo.toml"
+            if path.relative_to(root) not in excluded and manifest.is_file():
+                found.add(manifest.relative_to(root).as_posix())
+    return sorted(found)
+
+
+def inherit_member_licences(
+    root: Path, cargo: str
+) -> list[tuple[str, str, list[tuple[str, str]]]]:
+    """Point each workspace member that sets no licence at the workspace's.
+
+    crates.io wants a licence in every published crate's own manifest, and the
+    root's ``[workspace.package]`` value reaches a member only through
+    ``license.workspace = true``. A member with its own licence keeps it.
+
+    Returns:
+        ``(manifest, new text, changes)`` for each member manifest changed.
+
+    """
+    workspace = tomlkit.parse(cargo).get("workspace")
+    shared = workspace.get("package") if workspace is not None else None
+    if shared is None:
+        return []
+    key = next((k for k in ("license", "license-file") if k in shared), None)
+    if key is None:
+        return []
+    changed = []
+    for name in _workspace_members(root, workspace):
+        member = tomlkit.parse((root / name).read_text(encoding="utf-8"))
+        package = member.get("package")
+        if package is None or "license" in package or "license-file" in package:
+            continue
+        package.add(tomlkit.key([key, "workspace"]), True)
+        changed.append(
+            (name, tomlkit.dumps(member), [("None", f"{key}.workspace = true")])
+        )
+    return changed
+
+
 def _gh(*args: str) -> bytes:
     result = run_cmd(["gh", "api", *args], check=False, capture=True)
     if result.returncode != 0:
@@ -261,6 +309,11 @@ def plan(
             new, changed = rewrite_manifest(name, text, entry.get("manifest") or {})
             if changed:
                 record(name, new.encode("utf-8"), changed)
+
+    if (root / "Cargo.toml").is_file():
+        cargo = _read(root / "Cargo.toml", migration.writes.get("Cargo.toml"))
+        for name, new, changed in inherit_member_licences(root, cargo or ""):
+            record(name, new.encode("utf-8"), changed)
 
     for name in names:
         text = _read(root / name, migration.writes.get(name))
