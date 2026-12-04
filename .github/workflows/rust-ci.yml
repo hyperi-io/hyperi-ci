@@ -495,7 +495,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     strategy:
       matrix:
-        os: ${{ fromJson(needs.plan.outputs.runner-mode == 'free' && '["ubuntu-latest"]' || inputs.test-matrix || format('["{0}"]', inputs.runner-test || vars.GH_RUNNER_RUST || inputs.runner-default || vars.GH_RUNNER_DEFAULT || 'ubuntu-latest')) }}
+        os: ${{ fromJson(needs.plan.outputs.runner-mode == 'free' && '["ubuntu-latest"]' || inputs.test-matrix || format('["{0}"]', inputs.runner-test || vars.GH_RUNNER_RUST_TEST || vars.GH_RUNNER_RUST || inputs.runner-default || vars.GH_RUNNER_DEFAULT || 'ubuntu-latest')) }}
         # One leg per Windows or macOS runner the build legs use. An entry
         # naming an os already listed adds no leg.
         include: ${{ fromJson(needs.plan.outputs.os-test-include || '[]') }}
