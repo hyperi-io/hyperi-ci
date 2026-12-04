@@ -14,6 +14,8 @@ and the release goes on unsigned.
 Verify an image with ``cosign verify``, passing
 ``--certificate-identity-regexp '^https://github.com/hyperi-io/hyperi-ci/'`` and
 ``--certificate-oidc-issuer https://token.actions.githubusercontent.com``.
+Verify a release file the same way with ``cosign verify-blob --bundle
+<file>.sigstore.json <file>``.
 """
 
 import os
@@ -118,3 +120,43 @@ def sign_blob(path: Path) -> Path | None:
         return None
     success(f"Signed {path.name} ({bundle.name})")
     return bundle
+
+
+def release_binaries(dist: Path) -> list[Path]:
+    """Return the files in ``dist`` a release signs, sorted.
+
+    Every top-level file the publisher uploads, less the checksum files and
+    bundles: a bundle already covers its file's bytes.
+    """
+    from hyperi_ci.languages._build_common import CHECKSUM_SUFFIXES
+
+    if not dist.is_dir():
+        return []
+    return [
+        f
+        for f in sorted(dist.iterdir())
+        if f.is_file()
+        and not f.is_symlink()
+        and not f.name.startswith(".")
+        and f.suffix not in CHECKSUM_SUFFIXES
+        and not f.name.endswith(BUNDLE_SUFFIX)
+    ]
+
+
+def sign_dist(dist: Path) -> int:
+    """Sign every release binary in ``dist`` to a Sigstore bundle beside it.
+
+    The publisher uploads every top-level file in ``dist``, so the bundles ship
+    to the GitHub release and R2 with their binaries.
+
+    Returns:
+        0 when every binary is signed, or none is for want of an OIDC token.
+        1 when cosign fails on one.
+
+    """
+    binaries = release_binaries(dist)
+    if not binaries:
+        return 0
+    if not oidc_available():
+        return _unsigned(f"{len(binaries)} release file(s)")
+    return 0 if all(sign_blob(binary) for binary in binaries) else 1
