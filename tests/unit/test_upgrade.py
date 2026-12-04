@@ -673,7 +673,9 @@ class TestBlockingGate:
                 assert _blocking_gate() is None
 
     def test_env_disabled_is_named(self) -> None:
-        with patch.dict(os.environ, {"HYPERCI_AUTO_UPDATE": "false"}):
+        env = self._clean_env()
+        env["HYPERCI_AUTO_UPDATE"] = "false"
+        with patch.dict(os.environ, env, clear=True):
             assert _blocking_gate() == "env-disabled"
 
     def test_ci_is_named(self) -> None:
@@ -684,7 +686,8 @@ class TestBlockingGate:
 
     def test_explicit_command_is_named(self) -> None:
         with patch("sys.argv", ["hyperi-ci", "autoupdate", "status"]):
-            assert _blocking_gate() == "explicit-command"
+            with patch.dict(os.environ, self._clean_env(), clear=True):
+                assert _blocking_gate() == "explicit-command"
 
     def test_ignore_invocation_skips_the_command_gates(self, tmp_path: Path) -> None:
         """Status must report the machine's config, not that status was typed."""
