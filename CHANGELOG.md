@@ -3,6 +3,14 @@
 Rendered by CI and committed back at the end of a release -- do not edit by
 hand. Release notes also appear on the GitHub Releases page, one per tag.
 
+## [2.17.17](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.16...v2.17.17) (2026-12-04)
+
+### Bug Fixes
+
+* isolate two auto-update gate tests from the environment ([9bc9945](https://github.com/hyperi-io/hyperi-ci/commit/9bc9945891a59a3a50a9f42ceea45e6263b05b0e))
+* **licences:** classify the OpenSSL licence like BSD-4-Clause ([243fd26](https://github.com/hyperi-io/hyperi-ci/commit/243fd260eb551e6c05593698b08d21e46775a546))
+* **quality:** exclude semgrep's secrets-inherit rule by default ([0676825](https://github.com/hyperi-io/hyperi-ci/commit/06768250979bd965a2759edfcf3b0627a1c88054))
+
 ## [2.17.16](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.15...v2.17.16) (2026-12-04)
 
 ### Bug Fixes
