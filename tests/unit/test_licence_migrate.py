@@ -221,3 +221,28 @@ def test_migrate_command_is_a_dry_run_without_apply(tmp_path):
     # Not a git checkout: nothing is read or written.
     assert result.exit_code == 2
     assert "not a git checkout" in result.output
+
+
+def test_workspace_members_inherit_the_licence(tmp_path):
+    files = _repo(
+        tmp_path,
+        {
+            "Cargo.toml": (
+                '[workspace]\nmembers = ["crates/*"]\nexclude = ["crates/skip"]\n\n'
+                '[workspace.package]\nlicense-file = "LICENSE"\n'
+            ),
+            "crates/a/Cargo.toml": '[package]\nname = "a"  # keep\n',
+            "crates/b/Cargo.toml": '[package]\nname = "b"\nlicense = "MIT"\n',
+            "crates/skip/Cargo.toml": '[package]\nname = "skip"\n',
+        },
+    )
+    entry = licenses.outbound("general-oss")
+    migration = plan(tmp_path, files, entry, OWN, fetch=lambda source: _APACHE)
+    assert "crates/b/Cargo.toml" not in migration.writes
+    assert "crates/skip/Cargo.toml" not in migration.writes
+    apply(tmp_path, migration)
+    assert 'license = "Apache-2.0"' in (tmp_path / "Cargo.toml").read_text()
+    member = (tmp_path / "crates/a/Cargo.toml").read_text()
+    assert member == '[package]\nname = "a"  # keep\nlicense.workspace = true\n'
+    again = plan(tmp_path, files, entry, OWN, fetch=lambda source: _APACHE)
+    assert again.changes == []
