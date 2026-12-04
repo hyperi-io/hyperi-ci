@@ -164,6 +164,38 @@ def test_parse_ref(ref: str, expected: Pin | None) -> None:
             id="compose-built-image-is-not-a-pull",
         ),
         pytest.param(
+            ".github/workflows/docker-build.yml",
+            "jobs:\n"
+            "  app:\n"
+            "    steps:\n"
+            "      - uses: docker/build-push-action@v7\n"
+            "        with:\n"
+            "          tags: clickstack:ci\n"
+            "      - uses: docker/build-push-action@v7\n"
+            "        with:\n"
+            "          tags: |\n"
+            "            otel:ci\n"
+            "            otel:pr, aio:pr\n"
+            "      - uses: ./.github/actions/trivy-scan\n"
+            "        with:\n"
+            "          image: clickstack:ci\n"
+            "      - with:\n"
+            "          image: otel:pr\n"
+            "      - with:\n"
+            "          image: aio:pr\n"
+            "    services:\n"
+            "      redis:\n"
+            "        image: redis:8.2\n",
+            {Pin("library/redis", "8.2", "")},
+            id="workflow-built-tag-is-not-a-pull",
+        ),
+        pytest.param(
+            "bad.yml",
+            "image: alpine:3.24.2\n  tags: [\n",
+            {Pin("library/alpine", "3.24.2", "")},
+            id="unparseable-yaml-still-scanned",
+        ),
+        pytest.param(
             "src/app.py",
             "# renovate: datasource=github-releases depName=apache/kafka\n"
             'VERSION = "4.3.1"\n'

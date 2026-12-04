@@ -151,6 +151,54 @@ class TestStaleCompatRules:
         assert len(excluded) == 20
 
 
+class TestExitCodes:
+    """semgrep exits 1 on findings under --error, and higher on a failed scan."""
+
+    @pytest.mark.parametrize(
+        ("raw", "rc", "expected"),
+        [
+            pytest.param("warn", 0, 0, id="warn-clean"),
+            pytest.param("warn", 1, 0, id="warn-findings-pass"),
+            pytest.param("warn", 2, 1, id="warn-crash-fails"),
+            pytest.param("warn", 7, 1, id="warn-missing-config-fails"),
+            pytest.param("blocking", 0, 0, id="blocking-clean"),
+            pytest.param("blocking", 1, 1, id="blocking-findings-fail"),
+            pytest.param("blocking", 2, 1, id="blocking-crash-fails"),
+        ],
+    )
+    def test_exit_code(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        raw: str,
+        rc: int,
+        expected: int,
+    ) -> None:
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setattr(
+            semgrep.subprocess,
+            "run",
+            lambda cmd, *_a, **_k: subprocess.CompletedProcess(cmd, rc),
+        )
+        assert semgrep.run(_cfg({"quality": {"semgrep": raw}})) == expected
+
+    def test_scan_keeps_semgreps_error_text(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # --quiet hides why a scan crashed, which left the CI log group empty.
+        monkeypatch.chdir(tmp_path)
+        calls: list[list[str]] = []
+
+        def fake_run(cmd: list[str], *_a: object, **_k: object) -> object:
+            calls.append(cmd)
+            return subprocess.CompletedProcess(cmd, 0)
+
+        monkeypatch.setattr(semgrep.subprocess, "run", fake_run)
+        semgrep.run(_cfg())
+        [cmd] = calls
+        assert "--quiet" not in cmd
+
+
 def _exclude_rule_ids(cmd: list[str]) -> set[str]:
     return {cmd[i + 1] for i, tok in enumerate(cmd) if tok == "--exclude-rule"}
 
