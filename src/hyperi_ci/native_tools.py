@@ -63,8 +63,8 @@ class NativeTool:
     alone, so ``v26.10.2.103-stable`` gives ``26.10.2.103``), ``{arch}`` and
     ``{asset}``. ``arch`` maps ``amd64`` / ``arm64`` to the spelling of the
     digest keys in versions.yaml, and ``asset`` overrides it for the URL alone.
-    With ``archive`` set the asset is a ``.tar.gz`` or ``.tgz`` holding one
-    regular file named after the tool, otherwise it is the binary itself.
+    With ``archive`` set the asset is a ``.tar.gz``, ``.tgz`` or ``.whl`` holding
+    one regular file named after the tool, otherwise it is the binary itself.
 
     ``member`` is the path inside the archive to the binary, as its trailing
     components, when a plain file name is not unique there. It defaults to the
@@ -101,12 +101,14 @@ _GITHUB_RELEASE_ASSET = re.compile(
 )
 
 _TOOLS: dict[str, NativeTool] = {
+    # PyPI's wheel carries the same static musl binary the GitHub release did.
     "alint": NativeTool(
         url=(
-            "https://github.com/asamarts/alint/releases/download/"
-            "{version}/alint-{version}-{arch}-unknown-linux-musl.tar.gz"
+            "https://files.pythonhosted.org/packages/py3/a/alint/"
+            "alint-{bare}-py3-none-manylinux_2_17_{arch}.musllinux_1_2_{arch}.whl"
         ),
         arch=_MUSL_ARCH,
+        member="scripts/alint",
     ),
     "clickhouse": NativeTool(
         url=(
@@ -339,28 +341,26 @@ def _fetch_verified(name: str, url: str, expected: str, dest: Path) -> bool:
     return True
 
 
-def _archive_member(
-    name: str, url: str, archive: tarfile.TarFile
-) -> tarfile.TarInfo | None:
-    """Return the one regular file at the tool's member path, or None after logging.
+def _archive_member(name: str, url: str, files: list[tuple[str, int]]) -> str | None:
+    """Return the path of the one file at the tool's member path, None after logging.
 
-    Two regular files that match are refused rather than settled by archive
-    order. Symlinks and directories never count.
+    ``files`` is each regular file in the archive as ``(path, size)``. Two that
+    match are refused rather than settled by archive order.
     """
-    wanted = (_TOOLS[name].member or name).split("/")
-    members = [
-        m
-        for m in archive.getmembers()
-        if m.isfile() and PurePosixPath(m.name).parts[-len(wanted) :] == tuple(wanted)
+    wanted = tuple((_TOOLS[name].member or name).split("/"))
+    matches = [
+        (path, size)
+        for path, size in files
+        if PurePosixPath(path).parts[-len(wanted) :] == wanted
     ]
-    if len(members) > 1:
-        paths = ", ".join(m.name for m in members)
-        error(f"  {name}: {len(members)} files named '{name}' in {url}: {paths}")
+    if len(matches) > 1:
+        paths = ", ".join(path for path, _ in matches)
+        error(f"  {name}: {len(matches)} files named '{name}' in {url}: {paths}")
         return None
-    if not members or not members[0].size:
+    if not matches or not matches[0][1]:
         error(f"  {name}: no '{name}' file in {url}")
         return None
-    return members[0]
+    return matches[0][0]
 
 
 def _open_binary(
@@ -369,9 +369,17 @@ def _open_binary(
     """Open the tool's bytes in the download for streaming, None after logging."""
     if not _TOOLS[name].archive:
         return stack.enter_context(asset.open("rb"))
+    if url.endswith(".whl"):
+        wheel = stack.enter_context(zipfile.ZipFile(asset))
+        files = [(i.filename, i.file_size) for i in wheel.infolist() if not i.is_dir()]
+        path = _archive_member(name, url, files)
+        if path is None:
+            return None
+        return stack.enter_context(zipfile.Path(wheel, at=path).open("rb"))
     archive = stack.enter_context(tarfile.open(asset, "r:gz"))
-    member = _archive_member(name, url, archive)
-    return archive.extractfile(member) if member else None
+    files = [(m.name, m.size) for m in archive.getmembers() if m.isfile()]
+    path = _archive_member(name, url, files)
+    return archive.extractfile(path) if path else None
 
 
 def _write_binary(name: str, url: str, asset: Path, bin_dir: Path) -> Path | None:
@@ -397,7 +405,7 @@ def _write_binary(name: str, url: str, asset: Path, bin_dir: Path) -> Path | Non
                 shutil.copyfileobj(source, out, _CHUNK)
         partial.chmod(0o755)
         os.replace(partial, binary)
-    except (OSError, EOFError, tarfile.TarError, zlib.error) as exc:
+    except (OSError, EOFError, tarfile.TarError, zipfile.BadZipFile, zlib.error) as exc:
         error(f"  {name}: cannot write {binary}: {exc}")
         if partial is not None:
             with contextlib.suppress(OSError):

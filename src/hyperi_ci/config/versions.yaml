@@ -54,16 +54,14 @@
 # A tool whose new release lacks one, or whose assets live off GitHub (helm),
 # is reported for a hand bump instead.
 tools:
-  # First pin of this tool. v0.14.0 was 4 days old at pin time - inside the
-  # 7-day cooldown - taken deliberately: 0.13.0's repeatable `-c` silently
-  # honours only the first config file, contradicting its own help text
-  # (0.14.0 rejects multiple `-c` and fixes the contract).
+  # The PyPI wheel, because github.com/asamarts/alint no longer serves releases.
+  # The digests are the wheels'.
   alint:
-    version: "v0.21.0"
-    repo: asamarts/alint
+    version: "0.23.0"
+    pypi: alint
     sha256:
-      x86_64: 33d8fe0463e2f5eaff7586c7748dac3e37ffabb41df0973d544be3d7ebe17ce0
-      aarch64: c72ed301a414d0aa27f6ecbae4da53eee8e219f2ad6ee5cd8d5edac72809c667
+      x86_64: 9b5dae83e058941ad1ea5c0b58fd7e31066cabddd7f1808de7430588d8662ece
+      aarch64: bf0754da6c507fb918a9d8b7fe0d83ab5a7849eb65774c858b8848233bff3fd0
   gitleaks:
     version: v8.30.1
     repo: gitleaks/gitleaks
