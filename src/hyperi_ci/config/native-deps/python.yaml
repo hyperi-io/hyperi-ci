@@ -47,6 +47,20 @@
     - libssl-dev
     - libsasl2-dev
 
+# google-re2 ships no wheel for the newest CPython, so uv builds it from source.
+- name: google-re2 / abseil and RE2 headers
+  patterns:
+    - google-re2
+  manifest_files:
+    - pyproject.toml
+    - requirements.txt
+    - uv.lock
+  dpkg_check: libre2-dev
+  apt_packages:
+    - libabsl-dev
+    - libre2-dev
+    - pybind11-dev
+
 # A Python project can pin node tools in a package.json below its root.
 - name: headless Chrome (puppeteer)
   patterns:
