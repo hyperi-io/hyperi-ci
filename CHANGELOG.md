@@ -3,6 +3,13 @@
 Rendered by CI and committed back at the end of a release -- do not edit by
 hand. Release notes also appear on the GitHub Releases page, one per tag.
 
+## [2.17.16](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.15...v2.17.16) (2026-12-04)
+
+### Bug Fixes
+
+* log the curl TLS 1.2 fallback as info ([0196a7f](https://github.com/hyperi-io/hyperi-ci/commit/0196a7f3049c192caed5060cc446fcb7b4ef83e8))
+* **quality:** show why a semgrep scan failed ([17d6566](https://github.com/hyperi-io/hyperi-ci/commit/17d65669d518fd6ed44c339d7fa31835b0f75f78))
+
 ## [2.17.15](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.14...v2.17.15) (2026-12-04)
 
 ### Bug Fixes
