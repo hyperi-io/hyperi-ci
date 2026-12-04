@@ -8,6 +8,7 @@
 #   manifest_files: Paths from the project root, or a glob (**/package.json)
 #   dpkg_check:     dpkg package name -- skips apt install if already present
 #   apt_packages:   Packages to install on Linux (apt-get)
+#   static_libs:    true appends the static_libs_release prefix to CPPFLAGS and LDFLAGS via $GITHUB_ENV (Linux)
 
 - name: cryptography / OpenSSL
   patterns:
@@ -48,18 +49,19 @@
     - libsasl2-dev
 
 # google-re2 ships no wheel for the newest CPython, so uv builds it from source.
-- name: google-re2 / abseil and RE2 headers
+# noble's libre2-dev is too old for it, so RE2 and abseil come from the
+# static-libs prefix, where libre2.a holds abseil too.
+- name: google-re2 / RE2, abseil and pybind11 headers
   patterns:
     - google-re2
   manifest_files:
     - pyproject.toml
     - requirements.txt
     - uv.lock
-  dpkg_check: libre2-dev
+  dpkg_check: pybind11-dev
   apt_packages:
-    - libabsl-dev
-    - libre2-dev
     - pybind11-dev
+  static_libs: true
 
 # A Python project can pin node tools in a package.json below its root.
 - name: headless Chrome (puppeteer)

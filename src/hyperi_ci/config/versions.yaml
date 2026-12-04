@@ -549,10 +549,10 @@ static_libs_release:
   # digests below. Delete this line to fetch from hyperi-ci's GitHub releases,
   # which the static-libs workflow always publishes to as well.
   base_url: https://downloads.hyperi.io/hyperi-ci/static-libs
-  tag: static-libs-rdkafka2.16.0-openssl3.5.9-f87f317c3a39
+  tag: static-libs-rdkafka2.16.0-openssl3.5.9-152897e17d06
   sha256:
-    x86_64-unknown-linux-gnu: e00ca47ad334607e4ce4231506bc5ec3c16cd33293c60946ebb5b31d65a6236d
-    aarch64-unknown-linux-gnu: bb0724afe40bb2d2b983f647c62bf62d73bc6b219227f336fcf5014c9c320f0e
+    x86_64-unknown-linux-gnu: a23730d77608daffff81536c12ec3c286634acacdcc9f4cc083b9a89e6ef79cb
+    aarch64-unknown-linux-gnu: 57f78dc9883bd6691b507aef5a8ceaf785e52cfcba73c14a5587034fc3456ff9
 
 # Upstream capabilities we WANT but that are not ready yet.
 #

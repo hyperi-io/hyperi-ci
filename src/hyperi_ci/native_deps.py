@@ -43,6 +43,7 @@ from hyperi_ci.common import (
     curl_read,
     download_artefact,
     echo_chunk,
+    export_env,
     info,
     prepend_path,
     run_cmd,
@@ -129,6 +130,8 @@ class DepGroup:
     binary_check: str = ""
     # The pinned release zip installed in place of brew or choco, where the host has one.
     release_zip: str = ""
+    # Point C and C++ builds at the pinned static-libs prefix through CPPFLAGS and LDFLAGS.
+    static_libs: bool = False
 
 
 def _expand_template_vars(text: str, project_dir: Path | None = None) -> str:
@@ -181,6 +184,7 @@ def _dep_group_from_entry(entry: dict) -> DepGroup:
         choco_packages=list(entry.get("choco_packages", [])),
         binary_check=entry.get("binary_check", ""),
         release_zip=entry.get("release_zip", ""),
+        static_libs=entry.get("static_libs", False),
         apt_repos=[
             AptRepo(
                 key_url=r["key_url"],
@@ -979,6 +983,39 @@ def _install_release_zip(binary: str, tool: str) -> bool:
     return False
 
 
+def _link_static_libs(groups: Sequence[DepGroup]) -> int:
+    """Fetch the pinned static-libs prefix and put it on CPPFLAGS and LDFLAGS.
+
+    The flags go after any already set and reach later steps through
+    ``$GITHUB_ENV``, so a source build in ``uv sync`` finds the prefix's headers
+    and links its static archives.
+
+    Returns:
+        0 when the flags are set, else 1.
+
+    """
+    from hyperi_ci import static_libs
+
+    names = ", ".join(group.name for group in groups)
+    triple = static_libs.target_triple()
+    if triple is None:
+        logger.error(f"[{names}] no static-libs prefix for {platform.machine()}")
+        return 1
+    prefix = static_libs.fetch(triple)
+    if prefix is None:
+        logger.error(f"[{names}] could not fetch the static-libs prefix")
+        return 1
+    flags = {"CPPFLAGS": f"-I{prefix / 'include'}", "LDFLAGS": f"-L{prefix / 'lib'}"}
+    export_env(
+        {
+            name: f"{os.environ.get(name, '')} {flag}".strip()
+            for name, flag in flags.items()
+        }
+    )
+    info(f"[{names}] building against {prefix}")
+    return 0
+
+
 def install_native_deps(
     language: str,
     project_dir: Path | None = None,
@@ -1019,6 +1056,7 @@ def install_native_deps(
         return 0
 
     needed: list[DepGroup] = []
+    linked: list[DepGroup] = []
     for group in dep_groups:
         if all_mode:
             # --all bypasses the manifest match, but `bake: false` entries stay
@@ -1031,12 +1069,17 @@ def install_native_deps(
                 continue
         elif not _group_matches(group, cwd):
             continue
+        elif group.static_libs:
+            linked.append(group)
 
         if _is_dpkg_installed(group.dpkg_check, group.dpkg_min_version):
             logger.info(f"[{group.name}] already installed ({group.dpkg_check})")
         else:
             logger.info(f"[{group.name}] needs install: {group.apt_packages}")
             needed.append(group)
+
+    if linked and _link_static_libs(linked) != 0:
+        return 1
 
     if not needed:
         logger.info(f"All {category} satisfied for {language}")

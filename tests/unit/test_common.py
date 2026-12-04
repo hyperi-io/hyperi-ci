@@ -755,6 +755,38 @@ class TestPrependPath:
         assert gh_path.read_text(encoding="utf-8") == ""
 
 
+class TestExportEnv:
+    """A variable reaches this process and, under Actions, every later step."""
+
+    @pytest.mark.parametrize("in_actions", [True, False])
+    def test_this_process_and_later_steps_see_it(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, in_actions: bool
+    ) -> None:
+        gh_env = tmp_path / "github_env"
+        gh_env.write_text("A=1\n", encoding="utf-8")
+        if in_actions:
+            monkeypatch.setenv("GITHUB_ENV", str(gh_env))
+        else:
+            monkeypatch.delenv("GITHUB_ENV", raising=False)
+        monkeypatch.setenv("EXPORT_ENV_T", "before")
+        common.export_env({"EXPORT_ENV_T": "-I/p/include"})
+        assert os.environ["EXPORT_ENV_T"] == "-I/p/include"
+        expected = "A=1\nEXPORT_ENV_T=-I/p/include\n" if in_actions else "A=1\n"
+        assert gh_env.read_text(encoding="utf-8") == expected
+
+    def test_a_line_break_changes_nothing(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        gh_env = tmp_path / "github_env"
+        gh_env.write_text("", encoding="utf-8")
+        monkeypatch.setenv("GITHUB_ENV", str(gh_env))
+        monkeypatch.setenv("EXPORT_ENV_OK", "before")
+        with pytest.raises(ValueError, match="line break"):
+            common.export_env({"EXPORT_ENV_OK": "1", "EXPORT_ENV_T": "a\nEVIL=1"})
+        assert os.environ["EXPORT_ENV_OK"] == "before"
+        assert gh_env.read_text(encoding="utf-8") == ""
+
+
 class TestStripAnsi:
     """Terminal escapes come out; the text around them stays."""
 
