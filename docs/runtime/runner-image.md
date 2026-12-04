@@ -92,6 +92,8 @@ Off Linux, `install-native-deps` installs a matched entry's `brew_packages` on m
   release_zip: protoc
 ```
 
+`static_libs: true` (google-re2) fetches the `static_libs_release` prefix ([rust-static-libs.md](../languages/rust-static-libs.md)) on Linux and appends it to `CPPFLAGS` and `LDFLAGS` through `$GITHUB_ENV`, so the later `uv sync` builds against it. `--all` skips it.
+
 ## The `bake: false` flag - non-coinstallable toolsets
 
 When an apt package declares `Conflicts: <package>-x.y`, only one version may be

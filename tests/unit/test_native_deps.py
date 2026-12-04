@@ -7,12 +7,13 @@
 
 import http.server
 import io
+import os
 import shutil
 import socket
 import subprocess
 import threading
 import zipfile
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from pathlib import Path
 from unittest.mock import patch
 
@@ -922,21 +923,21 @@ class TestDepGroupLoading:
             ),
             ("headless Chrome (playwright)", {}, False),
             (
-                "google-re2 / abseil and RE2 headers",
+                "google-re2 / RE2, abseil and pybind11 headers",
                 {"uv.lock": '[[package]]\nname = "google-re2"\n'},
                 True,
             ),
             (
-                "google-re2 / abseil and RE2 headers",
+                "google-re2 / RE2, abseil and pybind11 headers",
                 {"pyproject.toml": 'dependencies = ["google-re2>=1.1"]'},
                 True,
             ),
             (
-                "google-re2 / abseil and RE2 headers",
+                "google-re2 / RE2, abseil and pybind11 headers",
                 {"pyproject.toml": 'dependencies = ["regex>=2025.1"]'},
                 False,
             ),
-            ("google-re2 / abseil and RE2 headers", {}, False),
+            ("google-re2 / RE2, abseil and pybind11 headers", {}, False),
         ],
     )
     def test_python_groups_follow_a_declared_dependency(
@@ -1458,6 +1459,94 @@ class TestAllModeBypass:
         )
         assert rc == 0
         assert installed_packages == []
+
+
+class TestStaticLibsLink:
+    """A `static_libs: true` group builds against the pinned static-libs prefix."""
+
+    _GROUP = "google-re2 / RE2, abseil and pybind11 headers"
+
+    def test_google_re2_takes_re2_from_the_prefix_and_only_pybind11_from_apt(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("OS_CODENAME", "noble")
+        group = next(g for g in _load_dep_groups("python") if g.name == self._GROUP)
+        assert group.static_libs is True
+        assert group.apt_packages == ["pybind11-dev"]
+        assert group.dpkg_check == "pybind11-dev"
+        others = [g for g in _load_dep_groups("python") if g.name != self._GROUP]
+        assert not any(g.static_libs for g in others)
+
+    @pytest.fixture
+    def run(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> Callable[..., tuple[int, list[str], list[str]]]:
+        from hyperi_ci import static_libs
+
+        monkeypatch.setenv("OS_CODENAME", "noble")
+        monkeypatch.setattr(native_deps.platform, "system", lambda: "Linux")
+        monkeypatch.setattr(native_deps, "_is_dpkg_installed", lambda *_a: True)
+        monkeypatch.setattr(native_deps, "apt_install", lambda *_a: 0)
+        monkeypatch.setattr(static_libs, "target_triple", lambda: "x86_64-t")
+        monkeypatch.setenv("CPPFLAGS", "-O2")
+        monkeypatch.setenv("LDFLAGS", "")
+        gh_env = tmp_path / "github_env"
+        gh_env.write_text("", encoding="utf-8")
+        monkeypatch.setenv("GITHUB_ENV", str(gh_env))
+        project = tmp_path / "project"
+        project.mkdir()
+        fetched: list[str] = []
+
+        def invoke(
+            manifest: str, *, prefix: Path | None, all_mode: bool = False
+        ) -> tuple[int, list[str], list[str]]:
+            def fake_fetch(triple: str) -> Path | None:
+                fetched.append(triple)
+                return prefix
+
+            monkeypatch.setattr(static_libs, "fetch", fake_fetch)
+            (project / "pyproject.toml").write_text(manifest, encoding="utf-8")
+            rc = native_deps.install_native_deps(
+                "python", project_dir=project, all_mode=all_mode
+            )
+            return rc, fetched, gh_env.read_text(encoding="utf-8").splitlines()
+
+        return invoke
+
+    def test_a_matched_group_appends_the_prefix_to_the_build_flags(
+        self, run: Callable[..., tuple[int, list[str], list[str]]]
+    ) -> None:
+        rc, fetched, gh_env = run(
+            'dependencies = ["google-re2"]', prefix=Path("/sl/hyperi-static-libs")
+        )
+        assert (rc, fetched) == (0, ["x86_64-t"])
+        assert gh_env == [
+            "CPPFLAGS=-O2 -I/sl/hyperi-static-libs/include",
+            "LDFLAGS=-L/sl/hyperi-static-libs/lib",
+        ]
+        assert os.environ["LDFLAGS"] == "-L/sl/hyperi-static-libs/lib"
+
+    @pytest.mark.parametrize(
+        ("manifest", "all_mode"),
+        [
+            pytest.param('dependencies = ["regex"]', False, id="no-match"),
+            pytest.param('dependencies = ["google-re2"]', True, id="image-bake"),
+        ],
+    )
+    def test_nothing_is_fetched_unless_a_project_needs_it(
+        self,
+        run: Callable[..., tuple[int, list[str], list[str]]],
+        manifest: str,
+        all_mode: bool,
+    ) -> None:
+        rc, fetched, gh_env = run(manifest, prefix=Path("/sl"), all_mode=all_mode)
+        assert (rc, fetched, gh_env) == (0, [], [])
+
+    def test_a_failed_fetch_fails_the_install(
+        self, run: Callable[..., tuple[int, list[str], list[str]]]
+    ) -> None:
+        rc, _fetched, gh_env = run('dependencies = ["google-re2"]', prefix=None)
+        assert (rc, gh_env) == (1, [])
 
 
 class TestLanguageToolInstallerAbsent:
