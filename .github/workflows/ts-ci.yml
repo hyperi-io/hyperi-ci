@@ -405,13 +405,25 @@ jobs:
       - name: Install dependencies
         run: ${{ env.HYPERCI_INSTALL }} install-deps typescript
 
+      - name: Mint a read-only token for the org's repos
+        # The job's own token reads only this repo, so private submodules and
+        # test-github-token: org need the CI tools App's.
+        id: org-read-token
+        if: (inputs.test-github-token == 'org' || inputs.submodules != '') && github.event.pull_request.head.repo.fork != true && vars.CI_TOOLS_APP_CLIENT_ID != ''
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          client-id: ${{ vars.CI_TOOLS_APP_CLIENT_ID }}
+          private-key: ${{ secrets.CI_TOOLS_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          permission-contents: read
+
       - name: Init submodules
-        # The checkout keeps no credential, so the job token reaches this step alone,
+        # The checkout keeps no credential, so the token reaches this step alone,
         # as environment-scoped git config (issue #402).
         if: ${{ inputs.submodules != '' }}
         env:
           SUBMODULES: ${{ inputs.submodules }}
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.org-read-token.outputs.token || github.token }}
           GIT_TERMINAL_PROMPT: "0"
         shell: bash
         run: |
@@ -446,18 +458,6 @@ jobs:
         if: inputs.test-github-token != 'true' && inputs.test-github-token != 'org'
         run: ${{ env.HYPERCI_INSTALL }} run test ${{ needs.plan.outputs.test-tier == 'full' && '--tier full' || '' }}
 
-      - name: Mint a read-only token for the org's repos
-        # test-github-token: org. The job's own token reads only this repo, so a
-        # test reading a private sibling repo needs the CI tools App's.
-        id: org-read-token
-        if: inputs.test-github-token == 'org' && github.event.pull_request.head.repo.fork != true && vars.CI_TOOLS_APP_CLIENT_ID != ''
-        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
-        with:
-          client-id: ${{ vars.CI_TOOLS_APP_CLIENT_ID }}
-          private-key: ${{ secrets.CI_TOOLS_APP_PRIVATE_KEY }}
-          owner: ${{ github.repository_owner }}
-          permission-contents: read
-
       - name: Run tests with a GitHub token
         # The caller's test-github-token opt-in is its own step because an env entry
         # set to '' still defines the variable, and a test checking only that
@@ -465,8 +465,9 @@ jobs:
         # clients GITHUB_TOKEN.
         if: inputs.test-github-token == 'true' || inputs.test-github-token == 'org'
         env:
-          GH_TOKEN: ${{ steps.org-read-token.outputs.token || github.token }}
-          GITHUB_TOKEN: ${{ steps.org-read-token.outputs.token || github.token }}
+          # The org token is minted for submodules too, so only `org` hands it to tests.
+          GH_TOKEN: ${{ inputs.test-github-token == 'org' && steps.org-read-token.outputs.token || github.token }}
+          GITHUB_TOKEN: ${{ inputs.test-github-token == 'org' && steps.org-read-token.outputs.token || github.token }}
         run: ${{ env.HYPERCI_INSTALL }} run test ${{ needs.plan.outputs.test-tier == 'full' && '--tier full' || '' }}
 
       - name: Upload test results

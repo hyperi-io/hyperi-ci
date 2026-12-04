@@ -29,6 +29,9 @@ WORKFLOW_DIR = REPO_ROOT / ".github" / "workflows"
 LANGUAGE_WORKFLOWS = ("rust-ci.yml", "python-ci.yml", "ts-ci.yml", "go-ci.yml")
 SCANNED = (*LANGUAGE_WORKFLOWS, "_release-tail.yml")
 JOB_TOKEN = "${{ github.token }}"
+# A clone in a language workflow's test job may reach a private sibling repo.
+CLONE_TOKEN = "${{ steps.org-read-token.outputs.token || github.token }}"
+CLONE_TOKENS = (JOB_TOKEN, CLONE_TOKEN)
 FAKE_TOKEN = "fake-job-token"
 HEADER_KEY = "http.https://github.com/.extraheader"
 
@@ -127,7 +130,7 @@ def test_git_network_steps_bring_their_own_token(workflow_name: str) -> None:
         for step in steps:
             run = step.get("run", "")
             if any(cmd in run for cmd in _GIT_NETWORK):
-                if (step.get("env") or {}).get("GH_TOKEN") != JOB_TOKEN:
+                if (step.get("env") or {}).get("GH_TOKEN") not in CLONE_TOKENS:
                     missing.append(f"{job_id}: {step.get('name')}")
     assert not missing, f"{workflow_name}: git with no credential in {missing}"
 
@@ -143,7 +146,8 @@ def test_the_token_goes_in_as_step_scoped_config(
     workflow_name: str, job_id: str
 ) -> None:
     step = _authed_step(workflow_name, job_id)
-    assert step["env"]["GH_TOKEN"] == JOB_TOKEN
+    expected = CLONE_TOKEN if job_id == "test" else JOB_TOKEN
+    assert step["env"]["GH_TOKEN"] == expected
     assert step["env"]["GIT_TERMINAL_PROMPT"] == "0"
     assert step["shell"] == "bash"
     assert step["run"].startswith(AUTH_PREAMBLE)
