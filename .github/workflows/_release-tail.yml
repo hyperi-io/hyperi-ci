@@ -433,6 +433,8 @@ jobs:
     permissions:
       contents: read
       packages: write
+      # Keyless cosign signing. The caller's ci.yml has to grant it too.
+      id-token: write
     outputs:
       ships-container: ${{ needs.container-plan.outputs.ships-container }}
       # <repo>:<version tag>@sha256:<digest>, set only when an image was pushed.
@@ -506,6 +508,12 @@ jobs:
           HYPERCI_RELEASE_MODE: ${{ inputs.will-publish }}
           HYPERCI_VERSION: ${{ inputs.next-version }}
         run: ${{ env.HYPERCI_INSTALL }} run container
+
+      - name: Sign the image (keyless Sigstore)
+        if: steps.build.outputs.image != ''
+        env:
+          IMAGE: ${{ steps.build.outputs.image }}
+        run: ${{ env.HYPERCI_INSTALL }} sign image "$IMAGE"
 
   prepare:
     name: Prepare release
@@ -698,6 +706,8 @@ jobs:
       # The ghcr-npm destination and Helm charts publish to GitHub Packages
       # with the job token.
       packages: write
+      # Keyless cosign signing. The caller's ci.yml has to grant it too.
+      id-token: write
     steps:
       - name: Install uv
         # First, before anything that can fail: every later step, including the
@@ -879,6 +889,11 @@ jobs:
           HYPERCI_CHART_IMAGE: ${{ needs.container.outputs.image }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: ${{ env.HYPERCI_INSTALL }} publish-charts
+
+      - name: Sign the release files (keyless Sigstore)
+        # Before the tag, so a failed signing cuts no tag. Each file in dist/
+        # gets a .sigstore.json bundle beside it, which Publish uploads with it.
+        run: ${{ env.HYPERCI_INSTALL }} sign dist
 
       - name: Tag (semantic-release)
         # Real run: analyses commits, renders CHANGELOG.md, and creates and pushes
