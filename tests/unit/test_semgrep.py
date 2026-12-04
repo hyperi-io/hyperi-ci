@@ -242,6 +242,8 @@ class TestCompatExcludesInArgv:
         assert semgrep.run(_cfg()) == 0
         [cmd] = calls
         assert _exclude_rule_ids(cmd).isdisjoint(semgrep.PYTHON_COMPAT_RULES)
+        # The policy exclusion needs no floor.
+        assert set(semgrep.EXCLUDED_RULES) <= _exclude_rule_ids(cmd)
 
     def test_a_floor_below_the_family_keeps_every_compat_rule(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
