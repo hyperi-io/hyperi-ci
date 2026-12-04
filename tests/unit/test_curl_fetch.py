@@ -218,6 +218,31 @@ class TestCurlRetryRule:
         assert len(attempts) == 2
         assert len(sleeps) == 1
 
+    def test_a_curl_without_tls_1_3_drops_to_1_2_once(
+        self,
+        scripted_curl: Script,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        outcomes, attempts, sleeps, _ = scripted_curl
+        warned: list[str] = []
+        monkeypatch.setattr(common, "warn", warned.append)
+        outcomes.append((4, "000", "curl: (4) A requested feature ... built-in"))
+        assert _fetch(tmp_path) == 0
+        assert ["--tlsv1.3" in a for a in attempts] == [True, False]
+        assert "--tlsv1.2" in attempts[1]
+        assert sleeps == []
+        assert len(warned) == 1
+
+    def test_a_missing_feature_at_tls_1_2_is_final(
+        self, scripted_curl: Script, tmp_path: Path
+    ) -> None:
+        outcomes, attempts, sleeps, _ = scripted_curl
+        outcomes.extend([(4, "000", ""), (4, "000", "")])
+        assert _fetch(tmp_path) == 4
+        assert len(attempts) == 2
+        assert sleeps == []
+
     @pytest.mark.parametrize("status", ["400", "401", "403", "404", "410"])
     def test_a_status_retrying_cannot_change_is_final(
         self, scripted_curl: Script, tmp_path: Path, status: str
