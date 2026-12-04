@@ -398,6 +398,9 @@ tools:
   semgrep:
     version: "1.183.0"
     pypi: semgrep
+    # semgrep-core is killed on 3.15 (1.183.0 and 1.187.0 exit 2). Drop this
+    # once a release scans clean on runtimes.python.
+    python: "3.14"
   pip-audit:
     version: 2.10.1
     pypi: pip-audit
