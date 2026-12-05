@@ -3,6 +3,13 @@
 Rendered by CI and committed back at the end of a release -- do not edit by
 hand. Release notes also appear on the GitHub Releases page, one per tag.
 
+## [2.17.19](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.18...v2.17.19) (2026-12-05)
+
+### Bug Fixes
+
+* **ci:** clone private submodules and siblings with the CI tools token ([c33ce06](https://github.com/hyperi-io/hyperi-ci/commit/c33ce06f8db518df7d5bc80b71fca2e08353d30f))
+* **upgrade:** install updates on the running interpreter ([b4faec1](https://github.com/hyperi-io/hyperi-ci/commit/b4faec19d87037786435d3fdd9d0d3b06bb26368))
+
 ## [2.17.18](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.17...v2.17.18) (2026-12-04)
 
 ### Bug Fixes
