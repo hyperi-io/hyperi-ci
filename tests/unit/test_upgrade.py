@@ -119,87 +119,55 @@ class TestParseLatestVersion:
         assert stable == "1.0.0"
 
 
+UV = "/usr/bin/uv"
+# `tool install @latest`, never `tool upgrade`, which no-ops on a pinned receipt.
+UV_INSTALL = [UV, "tool", "install", "--force", "--refresh", "--python", sys.executable]
+PIP_INSTALL = [sys.executable, "-m", "pip", "install", "--upgrade"]
+
+
 class TestBuildUpgradeCmd:
     """Build the correct upgrade command based on install method."""
 
-    def test_uv_latest_uses_at_latest_not_tool_upgrade(self) -> None:
-        """`tool upgrade` no-ops on a pinned receipt; `@latest` clears the pin."""
-        cmd = _build_upgrade_cmd(uv_path="/usr/bin/uv", version=None, pre=False)
-        assert cmd == [
-            "/usr/bin/uv",
-            "tool",
-            "install",
-            "--force",
-            "--refresh",
-            "hyperi-ci@latest",
-        ]
-        assert "upgrade" not in cmd
+    @pytest.mark.parametrize(
+        ("uv_path", "version", "pre", "expected"),
+        [
+            (UV, None, False, [*UV_INSTALL, "hyperi-ci@latest"]),
+            (UV, "1.2.0", False, [*UV_INSTALL, "hyperi-ci==1.2.0"]),
+            (UV, None, True, [*UV_INSTALL, "--prerelease=allow", "hyperi-ci@latest"]),
+            (None, None, False, [*PIP_INSTALL, "hyperi-ci"]),
+            (None, "1.2.0", False, [*PIP_INSTALL, "hyperi-ci==1.2.0"]),
+            (None, None, True, [*PIP_INSTALL, "--pre", "hyperi-ci"]),
+        ],
+        ids=["uv-latest", "uv-pinned", "uv-pre", "pip-latest", "pip-pinned", "pip-pre"],
+    )
+    def test_command(
+        self,
+        uv_path: str | None,
+        version: str | None,
+        pre: bool,
+        expected: list[str],
+    ) -> None:
+        assert _build_upgrade_cmd(uv_path=uv_path, version=version, pre=pre) == (
+            expected
+        )
 
-    def test_uv_pinned(self) -> None:
-        cmd = _build_upgrade_cmd(uv_path="/usr/bin/uv", version="1.2.0", pre=False)
-        assert cmd == [
-            "/usr/bin/uv",
-            "tool",
-            "install",
-            "--force",
-            "--refresh",
-            "hyperi-ci==1.2.0",
-        ]
-
-    def test_uv_pre(self) -> None:
-        cmd = _build_upgrade_cmd(uv_path="/usr/bin/uv", version=None, pre=True)
-        assert cmd == [
-            "/usr/bin/uv",
-            "tool",
-            "install",
-            "--force",
-            "--refresh",
-            "--prerelease=allow",
-            "hyperi-ci@latest",
-        ]
+    @pytest.mark.parametrize("pre", [False, True], ids=["final", "pre"])
+    @pytest.mark.parametrize("version", [None, "1.2.0"], ids=["latest", "pinned"])
+    @pytest.mark.parametrize("uv_path", [UV, None], ids=["uv", "pip"])
+    def test_installs_on_the_running_interpreter(
+        self, uv_path: str | None, version: str | None, pre: bool
+    ) -> None:
+        """uv's default interpreter can sit below the release's Python floor."""
+        cmd = _build_upgrade_cmd(uv_path=uv_path, version=version, pre=pre)
+        interpreter = cmd[cmd.index("--python") + 1] if uv_path else cmd[0]
+        assert interpreter == sys.executable
 
     def test_every_uv_path_refreshes_the_index(self) -> None:
         """@latest resolves against uv's cached index, so it can miss a release."""
         for version in (None, "1.2.0"):
             for pre in (False, True):
-                cmd = _build_upgrade_cmd(
-                    uv_path="/usr/bin/uv", version=version, pre=pre
-                )
+                cmd = _build_upgrade_cmd(uv_path=UV, version=version, pre=pre)
                 assert "--refresh" in cmd, f"missing for version={version} pre={pre}"
-
-    def test_pip_latest(self) -> None:
-        cmd = _build_upgrade_cmd(uv_path=None, version=None, pre=False)
-        assert cmd == [
-            sys.executable,
-            "-m",
-            "pip",
-            "install",
-            "--upgrade",
-            "hyperi-ci",
-        ]
-
-    def test_pip_pinned(self) -> None:
-        cmd = _build_upgrade_cmd(uv_path=None, version="1.2.0", pre=False)
-        assert cmd == [
-            sys.executable,
-            "-m",
-            "pip",
-            "install",
-            "--upgrade",
-            "hyperi-ci==1.2.0",
-        ]
-
-    def test_pip_pre(self) -> None:
-        cmd = _build_upgrade_cmd(uv_path=None, version=None, pre=True)
-        assert cmd == [
-            sys.executable,
-            "-m",
-            "pip",
-            "install",
-            "--upgrade",
-            "--pre",
-            "hyperi-ci",
-        ]
 
 
 class TestParseInstalledVersion:
@@ -269,10 +237,16 @@ class TestConfirmUpgraded:
         with patch("hyperi_ci.upgrade._installed_version", return_value="2.10.0"):
             assert _confirm_upgraded("/usr/bin/uv", "2.9.5") is True
 
-    def test_false_when_pinned_install_did_not_move(self) -> None:
+    def test_false_when_pinned_install_did_not_move(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         """The reported bug: uv says "Nothing to upgrade" and exits 0."""
+        warnings: list[str] = []
+        monkeypatch.setattr(upgrade.logger, "warning", warnings.append)
         with patch("hyperi_ci.upgrade._installed_version", return_value="2.9.3"):
             assert _confirm_upgraded("/usr/bin/uv", "2.9.4") is False
+        # The reinstall it suggests must survive a uv default below the floor.
+        assert f"--python {sys.executable} hyperi-ci@latest" in warnings[0]
 
     def test_false_when_version_unreadable(self) -> None:
         with patch("hyperi_ci.upgrade._installed_version", return_value=None):

@@ -40,7 +40,7 @@ timeline
     2.9.6 uploaded : live adopts it : stable still on 2.9.2
 ```
 
-While `stable` lags, the upgrade installs that exact version (`uv tool install --force --refresh hyperi-ci==2.9.2`). It lands in uv's receipt as a pin, so a hand-run `uv tool upgrade hyperi-ci` answers "Nothing to upgrade" until the lag clears. Once the soak catches up, the target is the newest release again and the plain `@latest` form leaves no pin behind.
+While `stable` lags, the upgrade installs that exact version (`uv tool install --force --refresh --python <running interpreter> hyperi-ci==2.9.2`). It lands in uv's receipt as a pin, so a hand-run `uv tool upgrade hyperi-ci` answers "Nothing to upgrade" until the lag clears. Once the soak catches up, the target is the newest release again and the plain `@latest` form leaves no pin behind.
 
 Switching to `stable` while already ahead of the soak window does **not** roll
 the install back. The channel holds the version still; it never downgrades. Only
@@ -96,7 +96,7 @@ To hold a version, hold auto-update: `hyperi-ci autoupdate freeze`.
 
 ## Failure modes worth knowing
 
-The upgrade path handles three failures, each covered by tests.
+The upgrade path handles four failures, each covered by tests.
 
 **A zero exit code is not evidence.** `uv tool upgrade` exits 0 when it declines
 to act, so the upgrade path confirms the version by re-reading it from the
@@ -110,5 +110,7 @@ quiet for four hours at a time.
 `tool install --force hyperi-ci@latest` installed 2.9.5, and only `--refresh`
 saw it. Both uv paths carry `--refresh`. pip has no index-only refresh, so it is
 left alone and the post-check reports stale metadata instead.
+
+**uv's default interpreter is not the one hyperi-ci runs on.** Without `--python`, `uv tool install` rebuilds the tool env on uv's default, and on a host where that is 3.14 every release with a 3.15 floor fails to resolve. Both uv paths pass `--python` with the running interpreter, so the tool stays where it was installed. A tool installed on an interpreter below a new floor still needs one hand reinstall with `--python` naming a newer one.
 
 `hyperi-ci update` deliberately does not re-exec. It has no original command to carry on with. A re-exec would run `upgrade` again in the new binary, and a binary old enough to trust a zero exit code re-execs on every "Nothing to upgrade" and never terminates.
