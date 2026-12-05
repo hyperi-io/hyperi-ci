@@ -264,6 +264,11 @@ def _build_upgrade_cmd(
     cache), so the pip path is left alone and the post-check catches stale
     metadata.
 
+    Both installers target the interpreter this process runs on. Left to itself
+    uv builds the tool env on its own default interpreter, and where that sits
+    below the release's ``requires-python`` the install fails (3.14 against a
+    3.15 floor).
+
     Args:
         uv_path: Path to uv binary, or None to use pip.
         version: Specific version to install, or None for latest.
@@ -274,7 +279,15 @@ def _build_upgrade_cmd(
 
     """
     if uv_path:
-        cmd = [uv_path, "tool", "install", "--force", "--refresh"]
+        cmd = [
+            uv_path,
+            "tool",
+            "install",
+            "--force",
+            "--refresh",
+            "--python",
+            sys.executable,
+        ]
         if version:
             cmd.append(f"{PACKAGE}=={version}")
             return cmd
@@ -368,10 +381,10 @@ def _confirm_upgraded(uv_path: str | None, target: str) -> bool:
         logger.warning(f"Installed version is not parseable: {installed}")
         return False
     if not moved:
+        reinstall = " ".join(_build_upgrade_cmd(uv_path="uv", version=None, pre=False))
         logger.warning(
             f"Upgrade did not take effect -- still on {installed}, wanted {target}. "
-            f"If this install is pinned, reinstall with: "
-            f"uv tool install --force --refresh {PACKAGE}@latest"
+            f"If this install is pinned, reinstall with: {reinstall}"
         )
     return moved
 
