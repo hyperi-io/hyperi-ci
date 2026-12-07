@@ -16,6 +16,10 @@ name: IaC CI
 on:
   workflow_call:
     inputs:
+      runners-override:
+        type: string
+        default: ""
+        description: "JSON merged over the org runner map HYPERCI_RUNNERS for this call, in place of the repo variable HYPERCI_RUNNERS_OVERRIDE. For a caller whose runs need different runners, such as the runner-image canary's scenarios."
       runner-mode:
         type: string
         default: ""
@@ -27,7 +31,7 @@ on:
       runner-default:
         type: string
         default: ""
-        description: "Runner for the jobs that otherwise read GH_RUNNER_DEFAULT (plan, gate, release tail), ahead of the variable. For a repo whose projects need different runners, such as the runner-image canary's scenarios."
+        description: "Ignored, with a warning. The org runner map HYPERCI_RUNNERS picks every runner, and the repo variable HYPERCI_RUNNERS_OVERRIDE changes one repo's."
 
 concurrency:
   # The literal keeps this group apart from a language workflow the same caller
@@ -57,7 +61,7 @@ jobs:
     # lint-iac fetches helm, kubeconform, kube-linter, kustomize, tofu and
     # hadolint at their versions.yaml pins and runs checkov and ansible-lint
     # through uvx, so the default runner is enough (issue #291).
-    runs-on: ${{ (github.event.pull_request.head.repo.fork || (inputs.runner-mode || vars.GH_RUNNER_MODE) == 'free' || !(inputs.runner-mode || vars.GH_RUNNER_MODE) && github.event.repository.visibility == 'public') && 'ubuntu-latest' || inputs.runner-default || vars.GH_RUNNER_DEFAULT || 'ubuntu-latest' }}
+    runs-on: ${{ fromJSON(inputs.runners-override || vars.HYPERCI_RUNNERS_OVERRIDE || '{}')[(github.event.pull_request.head.repo.fork || (inputs.runner-mode || vars.GH_RUNNER_MODE) == 'free' || !(inputs.runner-mode || vars.GH_RUNNER_MODE) && github.event.repository.visibility == 'public') && 'public' || 'private']['linux-x64'][(fromJSON(inputs.runners-override || vars.HYPERCI_RUNNERS_OVERRIDE || '{}').jobs.default || fromJSON(vars.HYPERCI_RUNNERS || '{}').jobs.default)] || fromJSON(vars.HYPERCI_RUNNERS || '{}')[(github.event.pull_request.head.repo.fork || (inputs.runner-mode || vars.GH_RUNNER_MODE) == 'free' || !(inputs.runner-mode || vars.GH_RUNNER_MODE) && github.event.repository.visibility == 'public') && 'public' || 'private']['linux-x64'][(fromJSON(inputs.runners-override || vars.HYPERCI_RUNNERS_OVERRIDE || '{}').jobs.default || fromJSON(vars.HYPERCI_RUNNERS || '{}').jobs.default)] }}
     defaults:
       run:
         working-directory: ${{ inputs.project-dir || '.' }}

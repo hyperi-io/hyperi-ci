@@ -45,7 +45,7 @@ permissions:
 jobs:
   audit:
     name: Versions audit
-    runs-on: ${{ github.event.repository.private && vars.GH_RUNNER_DEFAULT || 'ubuntu-latest' }}
+    runs-on: ${{ fromJSON(vars.HYPERCI_RUNNERS || '{}')[github.event.repository.private && 'private' || 'public']['linux-x64'][fromJSON(vars.HYPERCI_RUNNERS || '{}').jobs.default] }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -156,9 +156,8 @@ jobs:
     # tag changes the sha256 and nothing above notices, so run the composites
     # that verify a digest and let `sha256sum -c` be the signal (#66).
     name: Digest audit
-    # Not the vars-driven runner: this job exercises the download-and-verify path
-    # on a clean machine.
-    runs-on: ubuntu-latest
+    # Every runner the map names starts clean, so the download-and-verify path runs from scratch.
+    runs-on: ${{ fromJSON(vars.HYPERCI_RUNNERS || '{}')[github.event.repository.private && 'private' || 'public']['linux-x64'][fromJSON(vars.HYPERCI_RUNNERS || '{}').jobs.default] }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

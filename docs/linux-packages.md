@@ -25,7 +25,7 @@
 | `channel` | `release` | `release` publishes to apt suite `stable`, `beta` and `alpha` to suites of that name |
 | `keep` | `10` | Versions kept per package and arch, `0` for all |
 | `project` | repository name | R2 prefix |
-| `runner` | `GH_RUNNER_PUBLISH`, else `arc-vanilla-4x8` | Must reach OpenBao, so an ARC x64 runner |
+| `runner` | the runner map's `private.linux-x64` at `jobs.default`, whatever the repo's visibility | Must reach OpenBao, so an ARC x64 runner |
 
 Two publishes for one repository and channel queue rather than race, because each rewrites the index from what R2 holds.
 
