@@ -12,12 +12,65 @@ CI, with nothing in the output naming the mismatch.
 """
 
 import shutil
+import subprocess
 
 import pytest
 
 from hyperi_ci.languages import quality_common
 from hyperi_ci.languages.quality_common import resolve_tool_cmd, uvx_from
 from hyperi_ci.versions import runtime_version
+
+# conftest swaps the module attribute out, so the real one is held here.
+_GIL_PYTHON = quality_common.gil_python.__wrapped__
+
+
+class TestGilPython:
+    """A bare 3.14 request took a free-threaded 3.14t that semgrep can't install on."""
+
+    @pytest.mark.parametrize(
+        ("request_", "uv", "exits", "expected", "calls"),
+        [
+            pytest.param("3.14", True, [0], "3.14+gil", 1, id="gil-installed"),
+            pytest.param(
+                "3.14", True, [1, 0, 0], "3.14+gil", 3, id="gil-installed-now"
+            ),
+            pytest.param("3.14", True, [1, 1, 1], "3.14", 3, id="install-fails"),
+            pytest.param("3.14", True, [1, 0, 1], "3.14", 3, id="install-gives-no-gil"),
+            pytest.param("3.14t", True, [], "3.14t", 0, id="explicit-variant-kept"),
+            pytest.param(
+                "/usr/bin/python3", True, [], "/usr/bin/python3", 0, id="path"
+            ),
+            pytest.param("3.14", False, [], "3.14", 0, id="no-uv"),
+        ],
+    )
+    def test_request(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        request_: str,
+        uv: bool,
+        exits: list[int],
+        expected: str,
+        calls: int,
+    ) -> None:
+        monkeypatch.setattr(shutil, "which", lambda name: "/usr/bin/uv" if uv else None)
+        ran: list[list[str]] = []
+
+        def fake_run(cmd: list[str], **_k: object) -> subprocess.CompletedProcess:
+            ran.append(cmd)
+            return subprocess.CompletedProcess(cmd, exits[len(ran) - 1])
+
+        monkeypatch.setattr(quality_common, "run_cmd", fake_run)
+        monkeypatch.setattr(quality_common, "warn", lambda _msg: None)
+
+        assert _GIL_PYTHON(request_) == expected
+        assert len(ran) == calls
+        if calls == 3:
+            assert ran[1][:3] == ["uv", "python", "install"]
+
+    def test_uvx_takes_the_gil_request(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(quality_common, "gil_python", lambda v: f"{v}+gil")
+        prefix = uvx_from("semgrep==1.2.3", "3.14")
+        assert prefix[prefix.index("--python") + 1] == "3.14+gil"
 
 
 class TestUvxHoldsBackToolDependencies:
