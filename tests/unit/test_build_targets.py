@@ -13,6 +13,7 @@ import pytest
 from hyperi_ci.build_targets import (
     ci_targets,
     declared_targets,
+    hosted_legs,
     os_legs,
     os_test_runners,
     read_rust_targets,
@@ -105,72 +106,51 @@ def test_os_legs_cover_windows_and_macos_only(
 
 
 @pytest.mark.parametrize(
-    ("override", "runner"),
+    ("chosen", "runners", "unset"),
     [
-        ("", "windows-2025"),
-        ("self-hosted-windows", "self-hosted-windows"),
-        (" ", "windows-2025"),
-    ],
-)
-def test_windows_runner_override_moves_only_the_windows_leg(
-    override: str, runner: str
-) -> None:
-    legs = os_legs([_WINDOWS, _MAC_ARM], override.strip())
-    assert [leg["runner"] for leg in legs] == [runner, "macos-26"]
-
-
-_LEGS = os_legs([_WINDOWS, _MAC_ARM, _MAC_INTEL], "self-hosted-windows")
-
-
-@pytest.mark.parametrize(
-    ("private", "event", "ref", "runners"),
-    [
-        (True, "pull_request", "refs/pull/7/merge", ["self-hosted-windows"]),
-        (True, "push", "refs/heads/feature", ["self-hosted-windows"]),
         (
-            True,
-            "push",
-            "refs/heads/main",
-            ["self-hosted-windows", "macos-26", "macos-26-intel"],
+            {},
+            ["windows-2025", "macos-26", "macos-26-intel"],
+            ["GH_RUNNER_WINDOWS", "GH_RUNNER_MACOS", "GH_RUNNER_MACOS_INTEL"],
         ),
         (
-            True,
-            "merge_group",
-            "refs/heads/gh-readonly-queue/main/x",
-            ["self-hosted-windows", "macos-26", "macos-26-intel"],
+            {_WINDOWS: " ", _MAC_ARM: ""},
+            ["windows-2025", "macos-26", "macos-26-intel"],
+            ["GH_RUNNER_WINDOWS", "GH_RUNNER_MACOS", "GH_RUNNER_MACOS_INTEL"],
         ),
         (
-            True,
-            "schedule",
-            "refs/heads/main",
-            ["self-hosted-windows", "macos-26", "macos-26-intel"],
+            {_WINDOWS: "nscloud-windows", _MAC_ARM: "ns-mac"},
+            ["nscloud-windows", "ns-mac", "macos-26-intel"],
+            ["GH_RUNNER_MACOS_INTEL"],
         ),
         (
-            True,
-            "workflow_dispatch",
-            "refs/heads/feature",
-            ["self-hosted-windows", "macos-26", "macos-26-intel"],
+            {_WINDOWS: "nscloud-windows", _MAC_ARM: "ns-mac", _MAC_INTEL: "ns-mac"},
+            ["nscloud-windows", "ns-mac", "ns-mac"],
+            [],
         ),
         (
-            False,
-            "pull_request",
-            "refs/pull/7/merge",
-            ["self-hosted-windows", "macos-26", "macos-26-intel"],
+            {_WINDOWS: "windows-latest", _MAC_ARM: "macos-15", _MAC_INTEL: "ns"},
+            ["windows-latest", "macos-15", "ns"],
+            ["GH_RUNNER_WINDOWS", "GH_RUNNER_MACOS"],
+        ),
+        (
+            {"riscv": "anything"},
+            ["windows-2025", "macos-26", "macos-26-intel"],
+            ["GH_RUNNER_WINDOWS", "GH_RUNNER_MACOS", "GH_RUNNER_MACOS_INTEL"],
         ),
     ],
 )
-def test_hosted_os_test_legs_skip_per_commit_runs_on_a_private_repo(
-    private: bool, event: str, ref: str, runners: list[str]
+def test_each_os_leg_takes_its_own_runner_variable(
+    chosen: dict[str, str], runners: list[str], unset: list[str]
 ) -> None:
-    assert os_test_runners(_LEGS, private=private, event=event, ref=ref) == runners
+    legs = os_legs([_WINDOWS, _MAC_ARM, _MAC_INTEL], chosen)
+    assert [leg["runner"] for leg in legs] == runners
+    assert hosted_legs(legs) == unset
 
 
-@pytest.mark.parametrize(
-    "label", ["windows-latest", "windows-2025", "macos-latest", "macos-15"]
-)
-def test_every_hosted_label_skips_a_private_pull_request(label: str) -> None:
-    legs = [{"target": _WINDOWS, "runner": label, "os_arch": "x"}]
-    assert os_test_runners(legs, private=True, event="pull_request", ref="") == []
+def test_two_targets_on_one_runner_get_one_test_leg() -> None:
+    legs = os_legs([_WINDOWS, _MAC_ARM, _MAC_INTEL], {_MAC_ARM: "ns", _MAC_INTEL: "ns"})
+    assert os_test_runners(legs) == ["windows-2025", "ns"]
 
 
 class TestReadRustTargets:

@@ -158,17 +158,19 @@ The arm64-only row is the parity check (`run-arm64-check`). A merge that WILL sh
 
 ### Windows and macOS
 
-A Rust project ships Windows or macOS binaries by listing the target in `build.rust.targets`. Nothing builds them otherwise, and a Linux leg still builds beside them. Each runs on a GitHub-hosted runner whatever the runner mode. The Windows leg alone moves to the label in the `GH_RUNNER_WINDOWS` variable, such as `windows-latest` or a self-hosted Windows label. The table lives in `src/hyperi_ci/build_targets.py`.
+A Rust project ships Windows or macOS binaries by listing the target in `build.rust.targets`, beside its Linux legs. Each leg runs on the label in its variable, else the GitHub-hosted default (`src/hyperi_ci/build_targets.py`).
 
-| Target | Runner | Shipped as |
-|---|---|---|
-| `x86_64-pc-windows-msvc` | `windows-2025` | `<bin>-windows-amd64.exe` |
-| `aarch64-apple-darwin` | `macos-26` | `<bin>-darwin-arm64` |
-| `x86_64-apple-darwin` | `macos-26-intel` | `<bin>-darwin-amd64` |
+| Target | Variable | Default | Shipped as |
+|---|---|---|---|
+| `x86_64-pc-windows-msvc` | `GH_RUNNER_WINDOWS` | `windows-2025` | `<bin>-windows-amd64.exe` |
+| `aarch64-apple-darwin` | `GH_RUNNER_MACOS` | `macos-26` | `<bin>-darwin-arm64` |
+| `x86_64-apple-darwin` | `GH_RUNNER_MACOS_INTEL` | `macos-26-intel` | `<bin>-darwin-amd64` |
+
+On a private repo a leg left on a GitHub-hosted default fails the Plan, naming its variable, so no billed runner starts. Namespace has no Intel macs, so point `GH_RUNNER_MACOS_INTEL` at the arm64 label to cross-build there.
 
 - The `build-os` job builds them plain on every run, GA releases included. PGO and BOLT run on Linux only.
 - jemalloc does not build for msvc, so a Windows leg takes `mimalloc` when the repo declares that feature, else the system allocator ([languages/rust.md](../languages/rust.md)).
-- The Test job adds one leg per runner. That leg runs clippy before the tests, because the Linux Quality job never compiles `cfg(windows)` or `cfg(target_os = "macos")` code. On a private repo a GitHub-hosted leg skips PRs and branch pushes.
+- The Test job adds one leg per runner. That leg runs clippy before the tests, because the Linux Quality job never compiles `cfg(windows)` or `cfg(target_os = "macos")` code.
 - `test.rust.<windows|macos>` sets that leg's `features`, beating `test.rust.features`. `mode: clippy` lints and runs no tests. `build.rust.<windows|macos>.features` does the same for `build-os`.
 
   ```yaml
@@ -179,7 +181,6 @@ A Rust project ships Windows or macOS binaries by listing the target in `build.r
 
 - The binaries reach the GitHub Release and R2 beside the Linux ones, never a container image.
 - Signing and installers (Authenticode, MSI, notarisation) stay in the consumer repo, through `release.assets` or its own step.
-- GitHub bills a private repo's Windows and macOS minutes at a higher rate than Linux.
 - Any other non-Linux triple (Windows arm64, musl) gets a Plan warning and no leg.
 
 Go builds native per arch too. Python wheels and TypeScript are arch-independent and use one runner.

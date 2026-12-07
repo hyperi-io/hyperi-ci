@@ -204,13 +204,20 @@ jobs:
     runs-on: ${{ matrix.runner }}
     strategy:
       matrix:
-        # x64 Linux follows visibility: ARC while private, GitHub's free runner while public.
+        # Both legs follow visibility: ARC or Namespace while private, GitHub's free runners while public.
+        # A private repo with no GH_RUNNER_MACOS sends the macOS leg to Linux, where it fails unbilled.
         include:
           - os: ubuntu-latest
             runner: ${{ github.event.repository.private && (vars.GH_RUNNER_PYTHON || vars.GH_RUNNER_DEFAULT) || 'ubuntu-latest' }}
           - os: macos-latest
-            runner: macos-latest
+            runner: ${{ github.event.repository.private && (vars.GH_RUNNER_MACOS || vars.GH_RUNNER_PYTHON || vars.GH_RUNNER_DEFAULT) || 'macos-latest' }}
     steps:
+      - name: No GitHub-hosted macOS on a private repo
+        if: matrix.os == 'macos-latest' && github.event.repository.private && !vars.GH_RUNNER_MACOS
+        run: |
+          echo "::error title=GitHub-hosted runner on a private repo::GitHub bills macOS minutes on a private repo. Set GH_RUNNER_MACOS to a Namespace or ARC label."
+          exit 1
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.tag || github.sha }}
