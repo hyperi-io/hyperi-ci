@@ -21,12 +21,12 @@ installed.
 # predict-version loads this file by path on the runner's python3, which may predate 3.14.
 from __future__ import annotations
 
-import re
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
 from hyperi_ci.project_config import read_project_config
+from hyperi_ci.runner_map import TARGET_PLATFORMS
 
 #: Where the list lives in the project config.
 TARGETS_KEY = "build.rust.targets"
@@ -43,48 +43,32 @@ TARGET_OS_ARCH = {
     "aarch64-apple-darwin": ("darwin", "arm64"),
 }
 
-#: The GitHub-hosted runner for each target outside Linux, used when its
-#: variable in RUNNER_VARIABLES is unset. Free on a public repo only.
-HOSTED_RUNNERS = {
-    "x86_64-pc-windows-msvc": "windows-2025",
-    "x86_64-apple-darwin": "macos-26-intel",
-    "aarch64-apple-darwin": "macos-26",
-}
 
-#: The repo or org variable that moves each target's leg off GitHub-hosted.
-RUNNER_VARIABLES = {
-    "x86_64-pc-windows-msvc": "GH_RUNNER_WINDOWS",
-    "x86_64-apple-darwin": "GH_RUNNER_MACOS_INTEL",
-    "aarch64-apple-darwin": "GH_RUNNER_MACOS",
-}
-
-# GitHub-hosted Windows and macOS labels, billed per minute on a private repo.
-_HOSTED_LABEL = re.compile(r"^(windows|macos)-(latest|\d+)")
+def os_targets(targets: Sequence[str]) -> list[str]:
+    """Return the listed targets built outside Linux, once each, in listed order."""
+    return [target for target in dict.fromkeys(targets) if target in TARGET_PLATFORMS]
 
 
-def os_legs(
-    targets: Sequence[str], runners: Mapping[str, str] | None = None
-) -> list[dict[str, str]]:
+def os_legs(targets: Sequence[str], labels: Mapping[str, str]) -> list[dict[str, str]]:
     """Return one build leg per listed target outside Linux, in listed order.
 
     Args:
         targets: The declared ``build.rust.targets``.
-        runners: Runner label per target, read from RUNNER_VARIABLES. A blank
-            or missing one keeps the GitHub-hosted default.
+        labels: Runner label per platform key, from ``runner_map.resolve``.
 
     Returns:
         Matrix entries carrying ``target``, ``runner`` and ``os_arch``.
 
     """
-    chosen = runners or {}
     legs: list[dict[str, str]] = []
-    for target in dict.fromkeys(targets):
-        if target not in HOSTED_RUNNERS:
-            continue
-        runner = chosen.get(target, "").strip() or HOSTED_RUNNERS[target]
+    for target in os_targets(targets):
         os_name, arch = TARGET_OS_ARCH[target]
         legs.append(
-            {"target": target, "runner": runner, "os_arch": f"{os_name}-{arch}"}
+            {
+                "target": target,
+                "runner": labels[TARGET_PLATFORMS[target]],
+                "os_arch": f"{os_name}-{arch}",
+            }
         )
     return legs
 
@@ -92,18 +76,6 @@ def os_legs(
 def os_test_runners(legs: Sequence[dict[str, str]]) -> list[str]:
     """Return each runner the Windows and macOS Test legs use, once, in leg order."""
     return list(dict.fromkeys(leg["runner"] for leg in legs))
-
-
-def hosted_legs(legs: Sequence[dict[str, str]]) -> list[str]:
-    """Return the variable to set for each leg still on a GitHub-hosted label.
-
-    A private repo is billed for these, so its Plan fails on any of them.
-    """
-    return [
-        RUNNER_VARIABLES[leg["target"]]
-        for leg in legs
-        if _HOSTED_LABEL.match(leg["runner"])
-    ]
 
 
 def unbuilt_targets(targets: Sequence[str]) -> list[str]:

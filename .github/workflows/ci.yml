@@ -62,7 +62,7 @@ permissions:
 jobs:
   plan:
     name: Plan
-    runs-on: ${{ github.event.repository.private && (vars.GH_RUNNER_PYTHON || vars.GH_RUNNER_DEFAULT) || 'ubuntu-latest' }}
+    runs-on: ${{ fromJSON(vars.HYPERCI_RUNNERS || '{}')[github.event.repository.private && 'private' || 'public']['linux-x64'][fromJSON(vars.HYPERCI_RUNNERS || '{}').jobs.default] }}
     # semantic-release core verifies push access (`git push --dry-run`)
     # on a publish predict, which needs write. A fork PR never reaches that
     # (will-publish is false off main), so its read-only token resolves the gates.
@@ -75,6 +75,7 @@ jobs:
       next-version: ${{ steps.predict.outputs.version }}
       fork: ${{ steps.predict.outputs.fork }}
       candidate: ${{ steps.predict.outputs.candidate }}
+      runners: ${{ steps.predict.outputs.runners }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -89,6 +90,9 @@ jobs:
           from-head: ${{ inputs.from-head }}
           bump: ${{ inputs.bump }}
           branch-build: ${{ vars.HYPERCI_BRANCH_BUILD }}
+          runners: ${{ vars.HYPERCI_RUNNERS }}
+          runners-override: ${{ vars.HYPERCI_RUNNERS_OVERRIDE }}
+          language: python
 
       - name: Install uv (preflight)
         if: steps.predict.outputs.will-release == 'true'
@@ -118,7 +122,7 @@ jobs:
       (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
       github.event_name == 'pull_request' ||
       github.event_name == 'merge_group'
-    runs-on: ${{ github.event.repository.private && (vars.GH_RUNNER_PYTHON || vars.GH_RUNNER_DEFAULT) || 'ubuntu-latest' }}
+    runs-on: ${{ fromJSON(vars.HYPERCI_RUNNERS || '{}')[github.event.repository.private && 'private' || 'public']['linux-x64'][fromJSON(vars.HYPERCI_RUNNERS || '{}').jobs.default] }}
     # pull-requests: read reads the PR title live. A job-level block replaces the
     # workflow default, so contents: read is restated.
     permissions:
@@ -148,7 +152,7 @@ jobs:
 
   quality:
     name: Quality
-    runs-on: ${{ github.event.repository.private && (vars.GH_RUNNER_PYTHON || vars.GH_RUNNER_DEFAULT) || 'ubuntu-latest' }}
+    runs-on: ${{ fromJSON(vars.HYPERCI_RUNNERS || '{}')[github.event.repository.private && 'private' || 'public']['linux-x64'][fromJSON(vars.HYPERCI_RUNNERS || '{}').jobs.python['quality'] || fromJSON(vars.HYPERCI_RUNNERS || '{}').jobs.default] }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -204,20 +208,13 @@ jobs:
     runs-on: ${{ matrix.runner }}
     strategy:
       matrix:
-        # Both legs follow visibility: ARC or Namespace while private, GitHub's free runners while public.
-        # A private repo with no GH_RUNNER_MACOS sends the macOS leg to Linux, where it fails unbilled.
+        # Both legs come from the runner map: ARC or Namespace while private, GitHub's free runners while public.
         include:
-          - os: ubuntu-latest
-            runner: ${{ github.event.repository.private && (vars.GH_RUNNER_PYTHON || vars.GH_RUNNER_DEFAULT) || 'ubuntu-latest' }}
-          - os: macos-latest
-            runner: ${{ github.event.repository.private && (vars.GH_RUNNER_MACOS || vars.GH_RUNNER_PYTHON || vars.GH_RUNNER_DEFAULT) || 'macos-latest' }}
+          - os: linux
+            runner: ${{ fromJSON(vars.HYPERCI_RUNNERS || '{}')[github.event.repository.private && 'private' || 'public']['linux-x64'][fromJSON(vars.HYPERCI_RUNNERS || '{}').jobs.python['test'] || fromJSON(vars.HYPERCI_RUNNERS || '{}').jobs.default] }}
+          - os: macos
+            runner: ${{ fromJSON(vars.HYPERCI_RUNNERS || '{}')[github.event.repository.private && 'private' || 'public']['macos-arm64'][fromJSON(vars.HYPERCI_RUNNERS || '{}').jobs.python['test'] || fromJSON(vars.HYPERCI_RUNNERS || '{}').jobs.default] }}
     steps:
-      - name: No GitHub-hosted macOS on a private repo
-        if: matrix.os == 'macos-latest' && github.event.repository.private && !vars.GH_RUNNER_MACOS
-        run: |
-          echo "::error title=GitHub-hosted runner on a private repo::GitHub bills macOS minutes on a private repo. Set GH_RUNNER_MACOS to a Namespace or ARC label."
-          exit 1
-
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.tag || github.sha }}
@@ -245,12 +242,12 @@ jobs:
 
       - name: Install osv-scanner (real-binary test, Linux only)
         # The pinned osv-scanner asset is Linux-only, so macOS keeps skipping these tests.
-        if: matrix.os == 'ubuntu-latest'
+        if: matrix.os == 'linux'
         uses: ./.github/actions/setup-osv-scanner
 
       - name: Install lychee + alint (real-binary tests, Linux only)
         # The quality stage's own pinned installers fetch Linux assets only.
-        if: matrix.os == 'ubuntu-latest'
+        if: matrix.os == 'linux'
         run: uv run --no-sources python scripts/install-test-tools.py
 
       - name: Run tests
@@ -276,7 +273,7 @@ jobs:
     # covers what lands.
     # ---------------------------------------------------------------------
     if: always() && github.event_name != 'merge_group'
-    runs-on: ${{ github.event.repository.private && (vars.GH_RUNNER_PYTHON || vars.GH_RUNNER_DEFAULT) || 'ubuntu-latest' }}
+    runs-on: ${{ fromJSON(vars.HYPERCI_RUNNERS || '{}')[github.event.repository.private && 'private' || 'public']['linux-x64'][fromJSON(vars.HYPERCI_RUNNERS || '{}').jobs.default] }}
     # The fixtures are public, so the job token reads their PRs and runs.
     permissions:
       contents: read
@@ -328,7 +325,7 @@ jobs:
     name: Build
     needs: [plan, quality, test]
     if: needs.plan.outputs.run-build == 'true'
-    runs-on: ${{ github.event.repository.private && (vars.GH_RUNNER_PYTHON || vars.GH_RUNNER_DEFAULT) || 'ubuntu-latest' }}
+    runs-on: ${{ fromJSON(needs.plan.outputs.runners || '{}').build }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -399,6 +396,7 @@ jobs:
     with:
       language: python
       will-publish: ${{ needs.plan.outputs.will-release }}
+      runners: ${{ needs.plan.outputs.runners }}
       next-version: ${{ needs.plan.outputs.next-version }}
       fork: ${{ needs.plan.outputs.fork }}
       candidate: ${{ needs.plan.outputs.candidate }}
@@ -424,7 +422,7 @@ jobs:
     # commit-check is deliberately absent: it is not run-checks-gated, so it
     # already fires on every push and works as a required context by itself.
     needs: [plan, quality, test, build]
-    runs-on: ${{ github.event.repository.private && (vars.GH_RUNNER_PYTHON || vars.GH_RUNNER_DEFAULT) || 'ubuntu-latest' }}
+    runs-on: ${{ fromJSON(needs.plan.outputs.runners || '{}').default || fromJSON(vars.HYPERCI_RUNNERS || '{}')[github.event.repository.private && 'private' || 'public']['linux-x64'][fromJSON(vars.HYPERCI_RUNNERS || '{}').jobs.default] }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install uv

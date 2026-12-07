@@ -56,10 +56,9 @@ project:
 # an undeclared repo is never read as public OSS.
 classification: ""
 
-# Runner selection is NOT configured here. The reusable workflows resolve it
-# from the GH_RUNNER_* org variables and their own `runner-*` inputs; ARC vs
-# free is a workflow-level decision. A `runners:` block in .hyperi-ci.yaml is
-# read by nothing.
+# Runner selection is NOT configured here. The reusable workflows read it from
+# the HYPERCI_RUNNERS org variable (docs/runtime/runners.md). A `runners:` block
+# in .hyperi-ci.yaml is read by nothing.
 
 # Quality Checks
 quality:

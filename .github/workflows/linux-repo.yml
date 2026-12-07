@@ -49,7 +49,8 @@ env:
 jobs:
   publish:
     name: Publish
-    runs-on: ${{ inputs.runner || vars.GH_RUNNER_PUBLISH || 'arc-vanilla-4x8' }}
+    # The private pool whatever the visibility: only ARC reaches OpenBao.
+    runs-on: ${{ inputs.runner || fromJSON(vars.HYPERCI_RUNNERS || '{}').private['linux-x64'][fromJSON(vars.HYPERCI_RUNNERS || '{}').jobs.default] }}
     timeout-minutes: 30
     permissions:
       contents: read
