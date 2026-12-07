@@ -57,7 +57,15 @@ inputs:
     required: false
     default: ""
   windows-runner:
-    description: "Runner label for the Rust Windows leg, such as a self-hosted one. Empty keeps windows-2025."
+    description: "Runner label for the Rust Windows leg (GH_RUNNER_WINDOWS). Empty keeps windows-2025, which fails the Plan on a private repo."
+    required: false
+    default: ""
+  macos-runner:
+    description: "Runner label for the Rust aarch64-apple-darwin leg (GH_RUNNER_MACOS). Empty keeps macos-26, which fails the Plan on a private repo."
+    required: false
+    default: ""
+  macos-intel-runner:
+    description: "Runner label for the Rust x86_64-apple-darwin leg (GH_RUNNER_MACOS_INTEL). Empty keeps macos-26-intel, which fails the Plan on a private repo."
     required: false
     default: ""
   python-version:
@@ -610,7 +618,9 @@ runs:
       shell: bash
       env:
         CONFIG_PYTHON: ${{ steps.reader.outputs.python }}
-        WINDOWS_RUNNER: ${{ inputs.windows-runner }}
+        GH_RUNNER_WINDOWS: ${{ inputs.windows-runner }}
+        GH_RUNNER_MACOS: ${{ inputs.macos-runner }}
+        GH_RUNNER_MACOS_INTEL: ${{ inputs.macos-intel-runner }}
         REPO_PRIVATE: ${{ github.event.repository.private }}
       run: $CONFIG_PYTHON "$GITHUB_ACTION_PATH/rust_targets.py"
 

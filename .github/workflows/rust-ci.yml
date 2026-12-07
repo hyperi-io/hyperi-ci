@@ -263,6 +263,8 @@ jobs:
           runner-mode: ${{ (inputs.runner-mode || vars.GH_RUNNER_MODE) }}
           project-dir: ${{ inputs.project-dir }}
           windows-runner: ${{ vars.GH_RUNNER_WINDOWS }}
+          macos-runner: ${{ vars.GH_RUNNER_MACOS }}
+          macos-intel-runner: ${{ vars.GH_RUNNER_MACOS_INTEL }}
 
       - name: Install uv (preflight)
         if: steps.predict.outputs.will-release == 'true'

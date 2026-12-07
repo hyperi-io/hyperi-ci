@@ -17,6 +17,9 @@ because hyperi-ci is not installed in the caller's job.
 Empty means every target. A list that cannot be read is also written empty,
 which is what the matrix did before, but it raises a ``::warning::`` naming
 the file and the reason rather than building every target in silence.
+
+On a private repo a Windows or macOS leg left on a GitHub-hosted label fails
+the step, naming the runner variable to set, because those minutes are billed.
 """
 
 # KEEP: runs on the runner's python3, which may predate the 3.14 floor (#184).
@@ -57,7 +60,10 @@ def _load_package() -> None:
 
 
 def run() -> int:
-    """Read the targets and write the outputs. Never fails the step."""
+    """Read the targets and write the outputs.
+
+    Fails only on a private repo with a leg on a GitHub-hosted runner.
+    """
     workspace = Path(os.environ.get("GITHUB_WORKSPACE") or ".") / os.environ.get(
         "PROJECT_SUBDIR", ""
     )
@@ -68,21 +74,23 @@ def run() -> int:
     try:
         _load_package()
         from hyperi_ci.build_targets import (
+            RUNNER_VARIABLES,
             TARGET_OS_ARCH,
+            hosted_legs,
             os_legs,
-            read_rust_targets,
             os_test_runners,
+            read_rust_targets,
             unbuilt_targets,
         )
 
         targets, problem = read_rust_targets(workspace)
-        legs = os_legs(targets, os.environ.get("WINDOWS_RUNNER", "").strip())
-        runners = os_test_runners(
-            legs,
-            private=os.environ.get("REPO_PRIVATE") == "true",
-            event=os.environ.get("GITHUB_EVENT_NAME", ""),
-            ref=os.environ.get("GITHUB_REF", ""),
-        )
+        chosen = {
+            target: os.environ.get(variable, "")
+            for target, variable in RUNNER_VARIABLES.items()
+        }
+        legs = os_legs(targets, chosen)
+        runners = os_test_runners(legs)
+        unset = hosted_legs(legs)
         unbuilt = unbuilt_targets(targets)
         built = " ".join(TARGET_OS_ARCH)
     except Exception as exc:
@@ -93,12 +101,14 @@ def run() -> int:
         return 0
 
     _write_outputs(targets, legs, runners)
-    skipped = sorted({leg["runner"] for leg in legs} - set(runners))
-    if skipped:
+    if unset and os.environ.get("REPO_PRIVATE") == "true":
         print(
-            f"::notice title=OS test legs::{' '.join(skipped)} run on main, the merge "
-            "queue, schedules and dispatches on a private repo, not per commit"
+            "::error title=GitHub-hosted runner on a private repo::GitHub bills "
+            "Windows and macOS minutes on a private repo. Set "
+            f"{' and '.join(unset)} to an ARC or Namespace label, or drop the "
+            "target from build.rust.targets"
         )
+        return 1
     if problem:
         print(f"::warning title=rust targets::{problem} -- every target builds")
     elif targets:

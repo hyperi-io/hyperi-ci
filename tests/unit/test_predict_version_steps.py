@@ -66,6 +66,8 @@ _UV_CACHE = (
 _INPUTS = {
     "inputs.pyyaml-version": tool_version("pyyaml"),
     "inputs.windows-runner": "",
+    "inputs.macos-runner": "",
+    "inputs.macos-intel-runner": "",
     "github.event.repository.private": "false",
 }
 
@@ -1006,6 +1008,61 @@ class TestAPython3WithoutPyYAML:
         ]
         assert outputs["has-os-legs"] == "true"
         assert "::warning title=rust targets::no CI leg builds riscv" in stdout
+
+    @pytest.mark.parametrize(
+        ("runners", "failed", "named"),
+        [
+            ({}, True, "GH_RUNNER_WINDOWS and GH_RUNNER_MACOS"),
+            ({"inputs.windows-runner": "nscloud-windows"}, True, "GH_RUNNER_MACOS"),
+            (
+                {
+                    "inputs.windows-runner": "windows-latest",
+                    "inputs.macos-runner": "ns",
+                },
+                True,
+                "GH_RUNNER_WINDOWS",
+            ),
+            (
+                {
+                    "inputs.windows-runner": "nscloud-windows",
+                    "inputs.macos-runner": "ns",
+                },
+                False,
+                "",
+            ),
+        ],
+    )
+    def test_a_private_repo_refuses_hosted_os_legs(
+        self,
+        released_head: Path,
+        bare_python3: Path,
+        runners: dict[str, str],
+        failed: bool,
+        named: str,
+    ) -> None:
+        listed = ["x86_64-pc-windows-msvc", "aarch64-apple-darwin"]
+        _rust_repo(
+            released_head,
+            "build:\n  rust:\n    targets:\n"
+            + "".join(f"      - {t}\n" for t in listed),
+        )
+        outputs, stdout = _run_step(
+            "targets",
+            {"github.event.repository.private": "true", **runners},
+            released_head,
+            env=self.ENV,
+            path_first=bare_python3,
+            returncode=1 if failed else 0,
+        )
+        refused = "::error title=GitHub-hosted runner on a private repo::"
+        assert (refused in stdout) is failed
+        if failed:
+            assert f"Set {named} to an ARC or Namespace label" in stdout
+        else:
+            assert json.loads(outputs["os-test-include"]) == [
+                {"os": "nscloud-windows"},
+                {"os": "ns"},
+            ]
 
     @pytest.mark.parametrize(
         ("targets", "expected"),
