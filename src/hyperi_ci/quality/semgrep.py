@@ -16,11 +16,12 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from hyperi_ci.common import error, get_exclude_dirs, info, success, warn
+from hyperi_ci.common import error, get_exclude_dirs, info, run_cmd, success, warn
 from hyperi_ci.config import CIConfig
 from hyperi_ci.languages.quality_common import (
     apply_strict,
     checked_mode,
+    emit_tool_output,
     is_skipped,
     note_gate_downgrade,
     resolve_tool_cmd,
@@ -35,6 +36,9 @@ _SHIPPED_KEY = "quality.semgrep"
 # With --error, semgrep exits 1 on findings. Any other non-zero code is a
 # failed scan.
 _FINDINGS = 1
+
+# The tail of a failed install, where uv names the package that would not build.
+_PROBE_LINES = 40
 
 # Every caller passes `secrets: inherit` to hyperi-ci's own reusable workflows
 # by policy, so a per-repo secret map is upkeep nobody wants.
@@ -131,6 +135,19 @@ def run(config: CIConfig, *, language: str | None = None) -> int:
     )
     if cmd == ["semgrep"] and not shutil.which("semgrep"):
         return missing_tool("semgrep", mode)
+
+    # A failed uvx install exits 1, the same code as findings, so it is caught
+    # here before the scan can be read as a pass.
+    probe = run_cmd(
+        [*cmd, "--version"], check=False, capture=True, merge_stderr=True, timeout=900
+    )
+    if probe.returncode != 0:
+        emit_tool_output("semgrep", probe.stdout, cap=_PROBE_LINES)
+        error(
+            f"  semgrep: could not install or start (exit {probe.returncode}), "
+            "nothing was scanned"
+        )
+        return 1
 
     # No --quiet: it drops the error text, so a crashed scan logs nothing.
     cmd += ["scan", "--config", "auto", "--error"]

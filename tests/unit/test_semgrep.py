@@ -51,6 +51,22 @@ def _clean_env(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(common, "is_github_actions", lambda: False)
 
 
+@pytest.fixture(autouse=True)
+def probe_exit(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    """Answer the ``semgrep --version`` probe with the exit code a test queues.
+
+    Returns:
+        The probe's exit code, 0 unless a test replaces it.
+    """
+    rc = [0]
+    monkeypatch.setattr(
+        semgrep,
+        "run_cmd",
+        lambda cmd, **_k: subprocess.CompletedProcess(cmd, rc[0], "uv: build failed"),
+    )
+    return rc
+
+
 class TestResolveMode:
     def test_default_is_warn(self) -> None:
         assert semgrep._resolve_mode(_cfg(), None) == "warn"
@@ -181,6 +197,32 @@ class TestExitCodes:
             lambda cmd, *_a, **_k: subprocess.CompletedProcess(cmd, rc),
         )
         assert semgrep.run(_cfg({"quality": {"semgrep": raw}})) == expected
+
+    @pytest.mark.parametrize("raw", ["warn", "blocking"])
+    @pytest.mark.parametrize("probe_rc", [1, 2])
+    def test_a_failed_install_fails_before_any_scan(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        probe_exit: list[int],
+        raw: str,
+        probe_rc: int,
+    ) -> None:
+        # uvx exits 1 when semgrep will not install, which read as findings.
+        monkeypatch.chdir(tmp_path)
+        probe_exit[0] = probe_rc
+        scans: list[list[str]] = []
+        monkeypatch.setattr(
+            semgrep.subprocess,
+            "run",
+            lambda cmd, *_a, **_k: scans.append(cmd),
+        )
+        said: list[str] = []
+        monkeypatch.setattr(semgrep, "error", said.append)
+
+        assert semgrep.run(_cfg({"quality": {"semgrep": raw}})) == 1
+        assert scans == []
+        assert "could not install" in said[-1]
 
     def test_scan_keeps_semgreps_error_text(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

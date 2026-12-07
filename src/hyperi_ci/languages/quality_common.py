@@ -14,6 +14,7 @@ overridable in .hyperi-ci.yaml.
 
 import contextlib
 import fnmatch
+import functools
 import os
 import re
 import shutil
@@ -496,7 +497,8 @@ def uvx_from(spec: str, python: str | None = None) -> list[str]:
 
     Args:
         spec: Requirement to install, e.g. ``pip-audit==2.10.0``.
-        python: Interpreter for the tool's environment. None lets uvx choose.
+        python: Interpreter for the tool's environment, held to a GIL build by
+            :func:`gil_python`. None lets uvx choose.
 
     Returns:
         The command prefix. Append the tool's command and arguments.
@@ -504,7 +506,7 @@ def uvx_from(spec: str, python: str | None = None) -> list[str]:
     name = re.split(r"[=<>!~\[ ;]", spec, maxsplit=1)[0]
     prefix = ["uvx"]
     if python:
-        prefix += ["--python", python]
+        prefix += ["--python", gil_python(python)]
     return [
         *prefix,
         "--exclude-newer",
@@ -514,6 +516,40 @@ def uvx_from(spec: str, python: str | None = None) -> list[str]:
         "--from",
         spec,
     ]
+
+
+_PLAIN_REQUEST = re.compile(r"\d+(\.\d+)*")
+
+
+@functools.cache
+def gil_python(version: str) -> str:
+    """Return a uv request for a GIL build of ``version``, installing one if needed.
+
+    From 3.14 uv takes a free-threaded build for a bare ``3.14`` when it is the
+    newest installed, and most tool dependencies ship no wheels for one.
+    ``3.14+gil`` only matches an installed interpreter and never downloads, and
+    ``uv python install`` installs the GIL build.
+
+    Args:
+        version: The interpreter request, e.g. ``3.14``. Anything but a bare
+            version (``3.14t``, a path) is returned as given.
+
+    Returns:
+        ``<version>+gil`` when a GIL build is or can be installed, else
+        ``version``, which leaves the choice to uv.
+    """
+    if not _PLAIN_REQUEST.fullmatch(version) or not shutil.which("uv"):
+        return version
+    gil = f"{version}+gil"
+    find = ["uv", "python", "find", "--no-project", "--no-config", gil]
+    if run_cmd(find, check=False, capture=True, timeout=60).returncode == 0:
+        return gil
+    install = ["uv", "python", "install", "--no-config", version]
+    run_cmd(install, check=False, capture=True, timeout=600)
+    if run_cmd(find, check=False, capture=True, timeout=60).returncode == 0:
+        return gil
+    warn(f"  no GIL build of Python {version} could be installed")
+    return version
 
 
 def emit_tool_output(

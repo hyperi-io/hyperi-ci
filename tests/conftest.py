@@ -22,6 +22,7 @@ from hyperi_ci import check_lock as check_lock_module
 from hyperi_ci.admission import CPUS_ENV, MEM_ENV
 from hyperi_ci.common import is_ci, run_cmd
 from hyperi_ci.container import stage as container_stage
+from hyperi_ci.languages import quality_common
 from hyperi_ci.languages.tiering import TIER_EXPORT_ENV
 from hyperi_ci.memory_scope import SCOPE_ENV
 
@@ -325,6 +326,16 @@ def no_registry_lookups(monkeypatch: pytest.MonkeyPatch) -> None:
     """
     monkeypatch.setattr(container_stage, "published_image", lambda _ref: None)
     monkeypatch.setattr(container_stage, "built_natively", lambda _ref, _p: True)
+
+
+@pytest.fixture(autouse=True)
+def no_python_installs(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Pass a uvx interpreter request through as given.
+
+    The real lookup runs ``uv python find`` and may install an interpreter. A
+    test of it calls ``gil_python.__wrapped__`` from a reference taken at import.
+    """
+    monkeypatch.setattr(quality_common, "gil_python", lambda version: version)
 
 
 @pytest.fixture(autouse=True)
