@@ -1,0 +1,58 @@
+# Project:   HyperI CI
+# File:      .github/actions/cli-credentials/action.yml
+# Purpose:   Let a job install the hyperi-ci CLI from a branch of the private repo
+#
+# License:   BUSL-1.1 - HYPERI PTY LIMITED
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+#
+# A rehearsal installs the CLI from a hyperi-ci git ref the job token can't read
+# (issue #1037). The token and the URL rewrite both reach hyperi-ci alone.
+
+name: hyperi-ci CLI credentials
+description: Let git clone the private hyperi-ci repo for a branch CLI install
+
+inputs:
+  client-id:
+    description: The CI tools App client id (vars.CI_TOOLS_APP_CLIENT_ID)
+    required: false
+    default: ""
+  private-key:
+    description: The CI tools App key (secrets.CI_TOOLS_APP_PRIVATE_KEY)
+    required: false
+    default: ""
+
+runs:
+  using: composite
+  steps:
+    - name: Mint a token that reads hyperi-ci
+      id: token
+      if: inputs.client-id != '' && inputs.private-key != ''
+      uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+      with:
+        client-id: ${{ inputs.client-id }}
+        private-key: ${{ inputs.private-key }}
+        owner: hyperi-io
+        repositories: hyperi-ci
+        permission-contents: read
+
+    # Git matches a URL path only up to a `/`, so the `.git` spelling needs its own key.
+    - name: Send it to hyperi-ci clones
+      shell: bash
+      env:
+        TOKEN: ${{ steps.token.outputs.token }}
+      run: |
+        set -euo pipefail
+        if [ -z "$TOKEN" ]; then
+          echo "::warning::No CI tools App token, so a hyperi-ci branch install will fail to clone. Set vars.CI_TOOLS_APP_CLIENT_ID and pass secrets.CI_TOOLS_APP_PRIVATE_KEY."
+          exit 0
+        fi
+        basic="$(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')"
+        echo "::add-mask::$basic"
+        n="${GIT_CONFIG_COUNT:-0}"
+        {
+          echo "GIT_CONFIG_COUNT=$((n + 2))"
+          echo "GIT_CONFIG_KEY_$n=http.https://github.com/hyperi-io/hyperi-ci.extraheader"
+          echo "GIT_CONFIG_VALUE_$n=AUTHORIZATION: basic $basic"
+          echo "GIT_CONFIG_KEY_$((n + 1))=http.https://github.com/hyperi-io/hyperi-ci.git.extraheader"
+          echo "GIT_CONFIG_VALUE_$((n + 1))=AUTHORIZATION: basic $basic"
+        } >> "$GITHUB_ENV"

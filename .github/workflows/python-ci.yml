@@ -239,6 +239,13 @@ jobs:
         with:
           enable-cache: false
 
+      - name: Let a rehearsal install the hyperi-ci branch CLI
+        if: contains(env.HYPERCI_INSTALL, 'git+https://github.com/hyperi-io/hyperi-ci')
+        uses: hyperi-io/hyperi-ci/.github/actions/cli-credentials@main
+        with:
+          client-id: ${{ vars.CI_TOOLS_APP_CLIENT_ID }}
+          private-key: ${{ secrets.CI_TOOLS_APP_PRIVATE_KEY }}
+
       - name: Preflight publish credentials
         # semantic-release's verifyConditions equivalent: a missing
         # CARGO_REGISTRY_TOKEN would otherwise surface after a full build. Blocks
@@ -308,6 +315,13 @@ jobs:
         uses: hyperi-io/hyperi-ci/.github/actions/setup-uv@main
         with:
           enable-cache: false
+      - name: Let a rehearsal install the hyperi-ci branch CLI
+        if: contains(env.HYPERCI_INSTALL, 'git+https://github.com/hyperi-io/hyperi-ci')
+        uses: hyperi-io/hyperi-ci/.github/actions/cli-credentials@main
+        with:
+          client-id: ${{ vars.CI_TOOLS_APP_CLIENT_ID }}
+          private-key: ${{ secrets.CI_TOOLS_APP_PRIVATE_KEY }}
+
       - name: Validate commit messages
         env:
           GH_TOKEN: ${{ github.token }}
@@ -331,6 +345,13 @@ jobs:
           ref: ${{ inputs.tag || github.sha }}
           # Keeps the job token away from the code this job runs (issue #402).
           persist-credentials: false
+
+      - name: Let a rehearsal install the hyperi-ci branch CLI
+        if: contains(env.HYPERCI_INSTALL, 'git+https://github.com/hyperi-io/hyperi-ci')
+        uses: hyperi-io/hyperi-ci/.github/actions/cli-credentials@main
+        with:
+          client-id: ${{ vars.CI_TOOLS_APP_CLIENT_ID }}
+          private-key: ${{ secrets.CI_TOOLS_APP_PRIVATE_KEY }}
 
       - name: Setup runtime (uv + Python + native deps)
         uses: hyperi-io/hyperi-ci/.github/actions/setup-runtime@main
@@ -397,6 +418,13 @@ jobs:
           ref: ${{ inputs.tag || github.sha }}
           # Keeps the job token away from the code this job runs (issue #402).
           persist-credentials: false
+
+      - name: Let a rehearsal install the hyperi-ci branch CLI
+        if: contains(env.HYPERCI_INSTALL, 'git+https://github.com/hyperi-io/hyperi-ci')
+        uses: hyperi-io/hyperi-ci/.github/actions/cli-credentials@main
+        with:
+          client-id: ${{ vars.CI_TOOLS_APP_CLIENT_ID }}
+          private-key: ${{ secrets.CI_TOOLS_APP_PRIVATE_KEY }}
 
       - name: Setup runtime (uv + Python + native deps)
         uses: hyperi-io/hyperi-ci/.github/actions/setup-runtime@main
@@ -508,6 +536,13 @@ jobs:
           # Keeps the job token away from the code this job runs (issue #402).
           persist-credentials: false
 
+      - name: Let a rehearsal install the hyperi-ci branch CLI
+        if: contains(env.HYPERCI_INSTALL, 'git+https://github.com/hyperi-io/hyperi-ci')
+        uses: hyperi-io/hyperi-ci/.github/actions/cli-credentials@main
+        with:
+          client-id: ${{ vars.CI_TOOLS_APP_CLIENT_ID }}
+          private-key: ${{ secrets.CI_TOOLS_APP_PRIVATE_KEY }}
+
       - name: Setup runtime (uv + Python + native deps)
         uses: hyperi-io/hyperi-ci/.github/actions/setup-runtime@main
         with:
@@ -606,6 +641,13 @@ jobs:
         with:
           enable-cache: false
           ignore-empty-workdir: true
+      - name: Let a rehearsal install the hyperi-ci branch CLI
+        if: contains(env.HYPERCI_INSTALL, 'git+https://github.com/hyperi-io/hyperi-ci')
+        uses: hyperi-io/hyperi-ci/.github/actions/cli-credentials@main
+        with:
+          client-id: ${{ vars.CI_TOOLS_APP_CLIENT_ID }}
+          private-key: ${{ secrets.CI_TOOLS_APP_PRIVATE_KEY }}
+
       - name: Report what actually ran
         env:
           HYPERCI_GATE_RUN_CHECKS: ${{ needs.plan.outputs.run-checks }}

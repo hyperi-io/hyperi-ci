@@ -194,6 +194,13 @@ jobs:
           # A persisted token sits on disk for every later step to read.
           persist-credentials: false
 
+      - name: Let a rehearsal install the hyperi-ci branch CLI
+        if: contains(env.HYPERCI_INSTALL, 'git+https://github.com/hyperi-io/hyperi-ci')
+        uses: hyperi-io/hyperi-ci/.github/actions/cli-credentials@main
+        with:
+          client-id: ${{ vars.CI_TOOLS_APP_CLIENT_ID }}
+          private-key: ${{ secrets.CI_TOOLS_APP_PRIVATE_KEY }}
+
       - name: Resolve container build (app vs library)
         # enabled:false -> no, enabled:true -> yes, auto -> filesystem signal
         # (Dockerfile or rustlib contract). A library allocates no leg runner and
@@ -325,6 +332,13 @@ jobs:
         env:
           PYTHON_VERSION: ${{ inputs.python-version }}
         run: uv python install --no-config "$PYTHON_VERSION"
+
+      - name: Let a rehearsal install the hyperi-ci branch CLI
+        if: contains(env.HYPERCI_INSTALL, 'git+https://github.com/hyperi-io/hyperi-ci')
+        uses: hyperi-io/hyperi-ci/.github/actions/cli-credentials@main
+        with:
+          client-id: ${{ vars.CI_TOOLS_APP_CLIENT_ID }}
+          private-key: ${{ secrets.CI_TOOLS_APP_PRIVATE_KEY }}
 
       - name: Stamp predicted version
         # This job checks out HEAD on its own runner, so the Build job's stamp
@@ -466,6 +480,13 @@ jobs:
         env:
           PYTHON_VERSION: ${{ inputs.python-version }}
         run: uv python install --no-config "$PYTHON_VERSION"
+
+      - name: Let a rehearsal install the hyperi-ci branch CLI
+        if: contains(env.HYPERCI_INSTALL, 'git+https://github.com/hyperi-io/hyperi-ci')
+        uses: hyperi-io/hyperi-ci/.github/actions/cli-credentials@main
+        with:
+          client-id: ${{ vars.CI_TOOLS_APP_CLIENT_ID }}
+          private-key: ${{ secrets.CI_TOOLS_APP_PRIVATE_KEY }}
 
       - name: GHCR login
         uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
