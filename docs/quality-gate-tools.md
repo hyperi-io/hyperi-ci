@@ -39,6 +39,7 @@ What each quality tool covers and where it runs, then the tools that take their 
 | pip-audit, vulture | Python | Python handler |
 | dep-licences (pip-licenses, cargo metadata, license-checker-rseidelsohn) | Python, Rust and npm shipped dependencies against the licence policy, see [dependency-licences.md](dependency-licences.md) | `languages/{python,rust,typescript}/licenses.py` |
 | clippy, rustfmt, cargo-audit/deny, osv-scanner | Rust | `languages/rust/quality.py` |
+| cargo package (`quality.rust.package`, blocking) | Rust crates a release publishes: Prepare release's own `cargo package`, so a dependency crates.io lacks fails the PR | `languages/rust/quality.py` |
 | eslint, oxlint, prettier, Oxfmt, tsc, npm audit, osv-scanner | TypeScript | `languages/typescript/quality.py` |
 | gofmt, govet, golangci-lint, gosec, govulncheck | Go | `languages/golang/quality.py` |
 

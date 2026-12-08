@@ -191,6 +191,25 @@ def _publishes_crate(config: CIConfig, root: Path) -> bool:
     return True
 
 
+def package_cmd(config: CIConfig, root: Path) -> list[str] | None:
+    """Return the ``cargo package`` call for the crates this project publishes.
+
+    Prepare release runs it, and Rust Quality runs it on every push.
+
+    Returns:
+        The command, or None when no crate goes to a registry.
+
+    Raises:
+        CargoMetadataError: See :func:`_metadata`.
+
+    """
+    if not _publishes_crate(config, root):
+        return None
+    workspace = ["--workspace"] if _is_multi_crate(root) else []
+    # --no-verify matches the upload, which builds nothing and runs no build script.
+    return ["cargo", "package", "--allow-dirty", "--no-verify", *workspace]
+
+
 def _stamp_and_check(config: CIConfig) -> int:
     """Stamp Cargo.toml, then compare the public API with the last release.
 
@@ -224,26 +243,16 @@ def prepare(config: CIConfig, out_dir: Path) -> tuple[int, dict[str, Any]]:
     """
     del out_dir
     try:
-        publishes = _publishes_crate(config, Path.cwd())
+        cmd = package_cmd(config, Path.cwd())
     except CargoMetadataError as exc:
         error(f"cargo metadata failed, so the crate cannot be classified: {exc}")
         return 1, {}
-    if not publishes:
+    if cmd is None:
         return 0, {CRATE_FACT: False}
     if _stamp_and_check(config) != 0:
         return 1, {}
-    try:
-        workspace = ["--workspace"] if _is_multi_crate(Path.cwd()) else []
-    except CargoMetadataError as exc:
-        error(f"cargo metadata failed, so the crates cannot be listed: {exc}")
-        return 1, {}
     with group("Package crate"):
-        result = run_cmd(
-            # --no-verify matches the upload: the Build job compiled it already,
-            # and this runner lacks the native build tools a build script needs.
-            ["cargo", "package", "--allow-dirty", "--no-verify", *workspace],
-            check=False,
-        )
+        result = run_cmd(cmd, check=False)
         if result.returncode != 0:
             error("cargo package failed -- nothing is tagged or published")
             return result.returncode, {}

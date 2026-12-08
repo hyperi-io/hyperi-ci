@@ -5,6 +5,7 @@
 # License:   BUSL-1.1 - HYPERI PTY LIMITED
 # Copyright: (c) 2026 HYPERI PTY LIMITED
 
+import json
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -19,6 +20,7 @@ from hyperi_ci.languages.rust.quality import (
     _run_feature_matrix_tests,
     _run_matrix_pass,
     _run_rustdoc,
+    run_package_check,
 )
 
 _TARGETS_RUN_CMD = "hyperi_ci.languages.rust.targets.run_cmd"
@@ -1512,3 +1514,135 @@ class TestFeatureMatrixTestsPass:
         assert _run_feature_matrix_tests(_tests_config(mode)) is passes
 
         assert gate.calls == []
+
+
+_PACKAGE = ["cargo", "package", "--allow-dirty", "--no-verify"]
+
+
+class _Cargo:
+    """Answers ``cargo metadata`` for the release helpers and ``cargo package`` for the gate."""
+
+    def __init__(
+        self,
+        *,
+        bins: tuple[str, ...] = (),
+        members: int = 1,
+        metadata_rc: int = 0,
+        package_rc: int = 0,
+    ) -> None:
+        self.bins = bins
+        self.members = members
+        self.metadata_rc = metadata_rc
+        self.package_rc = package_rc
+        self.packaged: list[list[str]] = []
+
+    def metadata(self, cmd: list[str], **_kw: Any) -> subprocess.CompletedProcess:
+        if self.metadata_rc:
+            return subprocess.CompletedProcess(
+                cmd,
+                self.metadata_rc,
+                stdout="",
+                stderr="error: failed to parse manifest",
+            )
+        packages = [
+            {
+                "name": f"c{i}",
+                "version": "1.0.0",
+                "targets": [{"name": f"c{i}", "kind": ["lib"]}],
+            }
+            for i in range(self.members)
+        ]
+        packages[0]["targets"] += [{"name": b, "kind": ["bin"]} for b in self.bins]
+        return subprocess.CompletedProcess(
+            cmd, 0, stdout=json.dumps({"packages": packages}), stderr=""
+        )
+
+    def package(self, cmd: list[str], **_kw: Any) -> subprocess.CompletedProcess:
+        self.packaged.append(cmd)
+        return subprocess.CompletedProcess(
+            cmd,
+            self.package_rc,
+            stdout="",
+            stderr="error: no matching package named `c-formats` found",
+        )
+
+
+class TestPackageCheck:
+    """Prepare release's ``cargo package``, run in Quality."""
+
+    @pytest.mark.parametrize(
+        ("raw", "cargo", "passes", "packaged"),
+        [
+            pytest.param({}, _Cargo(), True, [_PACKAGE], id="one-crate"),
+            pytest.param(
+                {},
+                _Cargo(members=2),
+                True,
+                [[*_PACKAGE, "--workspace"]],
+                id="workspace",
+            ),
+            pytest.param(
+                {}, _Cargo(package_rc=101), False, [_PACKAGE], id="unpackageable-blocks"
+            ),
+            pytest.param(
+                {"quality": {"rust": {"package": "warn"}}},
+                _Cargo(package_rc=101),
+                True,
+                [_PACKAGE],
+                id="unpackageable-warns",
+            ),
+            pytest.param({}, _Cargo(bins=("app",)), True, [], id="binary-app-skips"),
+            pytest.param(
+                {"release": {"enabled": False}},
+                _Cargo(),
+                True,
+                [],
+                id="release-off-skips",
+            ),
+            pytest.param(
+                {"release": {"destinations": {"cargo": False}}},
+                _Cargo(),
+                True,
+                [],
+                id="no-cargo-destination-skips",
+            ),
+            pytest.param(
+                {"quality": {"rust": {"package": "disabled"}}},
+                _Cargo(),
+                True,
+                [],
+                id="disabled",
+            ),
+            pytest.param(
+                {}, _Cargo(metadata_rc=101), False, [], id="metadata-failure-blocks"
+            ),
+            pytest.param(
+                {"quality": {"rust": {"package": "warn"}}},
+                _Cargo(metadata_rc=101),
+                True,
+                [],
+                id="metadata-failure-warns",
+            ),
+        ],
+    )
+    def test_the_gate(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        raw: dict[str, Any],
+        cargo: _Cargo,
+        passes: bool,
+        packaged: list[list[str]],
+    ) -> None:
+        monkeypatch.setattr("hyperi_ci.languages.rust.release.run_cmd", cargo.metadata)
+        monkeypatch.setattr("hyperi_ci.languages.quality_common.run_cmd", cargo.package)
+        monkeypatch.setattr(
+            "hyperi_ci.languages.quality_common.shutil.which", lambda n: f"/usr/bin/{n}"
+        )
+
+        assert run_package_check(CIConfig(_raw=raw)) is passes
+        assert cargo.packaged == packaged
+
+    def test_the_shipped_default_is_blocking(self) -> None:
+        from hyperi_ci.config import packaged_default
+
+        assert packaged_default("quality.rust.package", None) == "blocking"

@@ -375,7 +375,9 @@ def tools(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> _Tools:
 
 
 def _quality_config(**feature_matrix: Any) -> CIConfig:
-    return CIConfig(_raw={"quality": {"rust": {"feature_matrix": feature_matrix}}})
+    # cargo package reads real cargo metadata, which the stub manifests can't give.
+    rust = {"feature_matrix": feature_matrix, "package": "disabled"}
+    return CIConfig(_raw={"quality": {"rust": rust}})
 
 
 class TestLintReadsTheManifest:
