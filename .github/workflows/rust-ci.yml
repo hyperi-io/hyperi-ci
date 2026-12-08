@@ -738,6 +738,9 @@ jobs:
           HYPERCI_BOLT_OPTIMIZE_ARGS: ${{ inputs.bolt-optimize-args }}
           # The process cannot see the label it was scheduled on. Naming it also turns on the runner-fit record.
           HYPERCI_RUNNER_LABEL: ${{ matrix.runner }}
+          # Runner-fit profiles come from the map's pool that holds that label.
+          HYPERCI_RUNNERS: ${{ vars.HYPERCI_RUNNERS }}
+          HYPERCI_RUNNERS_OVERRIDE: ${{ inputs.runners-override || vars.HYPERCI_RUNNERS_OVERRIDE }}
         run: ${{ env.HYPERCI_INSTALL }} run build
 
       - name: Upload build artifacts
@@ -899,6 +902,9 @@ jobs:
           HYPERCI_PRERELEASE: ${{ needs.plan.outputs.prerelease }}
           HYPERCI_BOLT_OPTIMIZE_ARGS: ${{ inputs.bolt-optimize-args }}
           HYPERCI_RUNNER_LABEL: ${{ matrix.runner }}
+          # Runner-fit profiles come from the map's pool that holds that label.
+          HYPERCI_RUNNERS: ${{ vars.HYPERCI_RUNNERS }}
+          HYPERCI_RUNNERS_OVERRIDE: ${{ inputs.runners-override || vars.HYPERCI_RUNNERS_OVERRIDE }}
         run: ${{ env.HYPERCI_INSTALL }} run build
 
       - name: Hand over to the optimise job
@@ -997,6 +1003,9 @@ jobs:
           HYPERCI_PRERELEASE: ${{ needs.plan.outputs.prerelease }}
           HYPERCI_BOLT_OPTIMIZE_ARGS: ${{ inputs.bolt-optimize-args }}
           HYPERCI_RUNNER_LABEL: ${{ matrix.runner }}
+          # Runner-fit profiles come from the map's pool that holds that label.
+          HYPERCI_RUNNERS: ${{ vars.HYPERCI_RUNNERS }}
+          HYPERCI_RUNNERS_OVERRIDE: ${{ inputs.runners-override || vars.HYPERCI_RUNNERS_OVERRIDE }}
         run: ${{ env.HYPERCI_INSTALL }} run build
 
       - name: Hand over to the BOLT job
@@ -1096,6 +1105,9 @@ jobs:
           HYPERCI_PRERELEASE: ${{ needs.plan.outputs.prerelease }}
           HYPERCI_BOLT_OPTIMIZE_ARGS: ${{ inputs.bolt-optimize-args }}
           HYPERCI_RUNNER_LABEL: ${{ matrix.runner }}
+          # Runner-fit profiles come from the map's pool that holds that label.
+          HYPERCI_RUNNERS: ${{ vars.HYPERCI_RUNNERS }}
+          HYPERCI_RUNNERS_OVERRIDE: ${{ inputs.runners-override || vars.HYPERCI_RUNNERS_OVERRIDE }}
         run: ${{ env.HYPERCI_INSTALL }} run build
 
       - name: Upload build artifacts
