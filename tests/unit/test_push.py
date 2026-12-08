@@ -864,20 +864,6 @@ class TestRebaseAndPush:
     the rebase and push with `-u origin <branch>` instead.
     """
 
-    def test_new_branch_no_upstream_pushes_with_set_upstream(self):
-        from hyperi_ci.push import _rebase_and_push
-
-        with (
-            patch("hyperi_ci.push._has_upstream", return_value=False),
-            patch("hyperi_ci.push.get_current_branch", return_value="feat/x"),
-            patch("hyperi_ci.push._push_with_env", return_value=0) as mock_push,
-        ):
-            assert _rebase_and_push(cwd=None) == 0
-
-        # No rebase attempted; push sets the upstream.
-        mock_push.assert_called_once()
-        assert mock_push.call_args.kwargs["args"] == ["-u", "origin", "feat/x"]
-
     def test_new_branch_unknown_name_errors(self):
         from hyperi_ci.push import _rebase_and_push
 
@@ -894,13 +880,14 @@ class TestRebaseAndPush:
 
         with (
             patch("hyperi_ci.push._has_upstream", return_value=True),
+            patch("hyperi_ci.push.get_current_branch", return_value="feat/x"),
             patch("hyperi_ci.push.run_cmd") as mock_run,
             patch("hyperi_ci.push._push_with_env", return_value=0) as mock_push,
         ):
             assert _rebase_and_push(cwd=None) == 0
 
-        # Rebase ran before the push.
-        assert mock_run.call_args.args[0] == ["git", "pull", "--rebase=merges"]
+        commands = [call.args[0] for call in mock_run.call_args_list]
+        assert ["git", "pull", "--rebase=merges"] in commands
         mock_push.assert_called_once()
 
     def test_has_upstream_true_on_zero_exit(self):
@@ -1214,3 +1201,77 @@ def test_pull_rebase_keeps_a_merge_from_main(tmp_path: Path) -> None:
     assert _pull_rebase(cwd=str(work)) == 0
     assert git("rev-parse", "HEAD", cwd=work) == merged
     assert git("rev-list", "--count", "origin/feature..HEAD", cwd=work) == "2"
+
+
+def _two_remotes(tmp_path: Path) -> Path:
+    """Return a clone of ``origin.git`` with ``ga.git`` added as a second remote."""
+    origin, ga, work = tmp_path / "origin.git", tmp_path / "ga.git", tmp_path / "work"
+    for bare in (origin, ga):
+        git("init", "-q", "--bare", "-b", "main", str(bare), cwd=tmp_path)
+    git("clone", "-q", str(origin), str(work), cwd=tmp_path)
+    git("remote", "add", "ga", str(ga), cwd=work)
+    commit(work, "a")
+    git("push", "-q", "origin", "main", cwd=work)
+    git("push", "-q", "ga", "main", cwd=work)
+    return work
+
+
+def _holds_feature(bare: Path) -> bool:
+    return bool(git("for-each-ref", "refs/heads/feature", cwd=bare))
+
+
+@pytest.mark.parametrize(
+    ("settings", "rc", "lands_in"),
+    [
+        ({}, 0, "origin"),
+        ({"branch.feature.remote": "ga"}, 0, "ga"),
+        ({"remote.pushDefault": "ga"}, 0, "ga"),
+        (
+            {"branch.feature.remote": "origin", "branch.feature.pushRemote": "ga"},
+            0,
+            "ga",
+        ),
+        ({"branch.feature.remote": "."}, 0, "origin"),
+        ({"branch.feature.remote": "nowhere"}, 1, None),
+    ],
+    ids=[
+        "nothing-set",
+        "branch-remote-never-fetched",
+        "push-default",
+        "push-remote-beats-branch-remote",
+        "local-remote",
+        "unknown-remote",
+    ],
+)
+def test_a_first_push_goes_to_the_remote_git_would_use(
+    tmp_path: Path, settings: dict[str, str], rc: int, lands_in: str | None
+) -> None:
+    """A branch with no fetched upstream pushes where git would, not to origin (#1053)."""
+    from hyperi_ci.push import _rebase_and_push
+
+    work = _two_remotes(tmp_path)
+    git("switch", "-q", "-c", "feature", cwd=work)
+    commit(work, "b")
+    for key, value in settings.items():
+        git("config", key, value, cwd=work)
+
+    assert _rebase_and_push(cwd=str(work)) == rc
+    for name in ("origin", "ga"):
+        assert _holds_feature(tmp_path / f"{name}.git") is (name == lands_in)
+    if lands_in == "ga":
+        assert git("config", "--get", "branch.feature.remote", cwd=work) == "ga"
+
+
+def test_a_release_rebase_pulls_from_the_branch_remote(tmp_path: Path) -> None:
+    """``push --release`` rebases main onto the remote it tracks (#1053)."""
+    from hyperi_ci.push import _pull_rebase
+
+    work = _two_remotes(tmp_path)
+    git("config", "branch.main.remote", "ga", cwd=work)
+    other = tmp_path / "other"
+    git("clone", "-q", str(tmp_path / "ga.git"), str(other), cwd=tmp_path)
+    commit(other, "from-ga")
+    git("push", "-q", "origin", "main", cwd=other)
+
+    assert _pull_rebase(branch="main", cwd=str(work)) == 0
+    assert (work / "from-ga").exists()
