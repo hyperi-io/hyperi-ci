@@ -1544,15 +1544,18 @@ class _Cargo:
                 stdout="",
                 stderr="error: failed to parse manifest",
             )
+        bins = [{"name": b, "kind": ["bin"]} for b in self.bins]
         packages = [
             {
                 "name": f"c{i}",
                 "version": "1.0.0",
-                "targets": [{"name": f"c{i}", "kind": ["lib"]}],
+                "targets": [
+                    {"name": f"c{i}", "kind": ["lib"]},
+                    *(bins if i == 0 else []),
+                ],
             }
             for i in range(self.members)
         ]
-        packages[0]["targets"] += [{"name": b, "kind": ["bin"]} for b in self.bins]
         return subprocess.CompletedProcess(
             cmd, 0, stdout=json.dumps({"packages": packages}), stderr=""
         )
