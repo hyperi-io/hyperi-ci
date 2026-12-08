@@ -3,6 +3,14 @@
 Rendered by CI and committed back at the end of a release -- do not edit by
 hand. Release notes also appear on the GitHub Releases page, one per tag.
 
+## [2.17.20](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.19...v2.17.20) (2026-12-08)
+
+### Bug Fixes
+
+* **quality:** run uvx tools on a GIL Python ([bcc4585](https://github.com/hyperi-io/hyperi-ci/commit/bcc4585cdf5f44ec1ccd6197d823a26700e53b88))
+* **runners:** stop private repos using billed Windows and macOS runners ([bd6a985](https://github.com/hyperi-io/hyperi-ci/commit/bd6a985bb1c11fee0c52cdf5ab4c6a0fcc8c0b07)), closes [#1033](https://github.com/hyperi-io/hyperi-ci/issues/1033)
+* **security:** relock the npm tools to cross-spawn 7.1.1 ([77b0859](https://github.com/hyperi-io/hyperi-ci/commit/77b08597d8f6d5641bf37718e30ec90e9b6a8b1a)), closes [#43](https://github.com/hyperi-io/hyperi-ci/issues/43) [#66](https://github.com/hyperi-io/hyperi-ci/issues/66) [#67](https://github.com/hyperi-io/hyperi-ci/issues/67)
+
 ## [2.17.19](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.18...v2.17.19) (2026-12-05)
 
 ### Bug Fixes
