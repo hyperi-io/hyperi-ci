@@ -65,7 +65,7 @@ inputs:
     required: false
     default: ""
   language:
-    description: "The workflow's key under the map's jobs: rust, python, golang, typescript or iac."
+    description: "The workflow's key under the map's jobs: rust, python, golang, typescript or iac. Empty skips the runner map, for a caller whose jobs pick their own runners."
     required: false
     default: ""
   ignored-runner-inputs:
@@ -664,6 +664,7 @@ runs:
       # Fails the Plan on a missing map entry, and on a private repo that could
       # land on a GitHub-hosted label without allow_paid.
       id: runners
+      if: inputs.language != ''
       shell: bash
       env:
         REPO_PRIVATE: ${{ github.event.repository.private }}
