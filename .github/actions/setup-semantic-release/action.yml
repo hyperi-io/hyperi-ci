@@ -52,10 +52,13 @@ runs:
       run: |
         mkdir -p semantic-release
         cp "$GITHUB_ACTION_PATH/package.json" "$GITHUB_ACTION_PATH/package-lock.json" semantic-release/
+        # Beside node_modules, because ESM imports ignore NODE_PATH.
+        cp "$GITHUB_ACTION_PATH/first-release-notes.mjs" semantic-release/
         cd semantic-release
         npm ci --ignore-scripts --no-audit --no-fund
         echo "$PWD/node_modules/.bin" >> "$GITHUB_PATH"
         echo "NODE_PATH=$PWD/node_modules" >> "$GITHUB_ENV"
+        echo "HYPERCI_FIRST_RELEASE_NOTES=$PWD/first-release-notes.mjs" >> "$GITHUB_ENV"
 
     - name: Provide the release config (central only, never the repo's)
       shell: bash

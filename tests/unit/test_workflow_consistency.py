@@ -1955,6 +1955,18 @@ class TestFirstReleaseAndOrphanGuards:
             "tag-less branch must be tag-head; the else branch must be "
             "the real semantic-release run"
         )
+        # tag-head renders nothing, so the first release's notes come from the
+        # script setup-semantic-release puts beside the locked plugins.
+        idx_notes = run.index('node "$HYPERCI_FIRST_RELEASE_NOTES" "$RELEASE_VERSION"')
+        assert idx_tag_head < idx_notes < idx_else
+        setup = (ACTIONS_DIR / "setup-semantic-release" / "action.yml").read_text(
+            encoding="utf-8"
+        )
+        assert (
+            'cp "$GITHUB_ACTION_PATH/first-release-notes.mjs" semantic-release/'
+            in setup
+        )
+        assert "HYPERCI_FIRST_RELEASE_NOTES=$PWD/first-release-notes.mjs" in setup
         # tag-head goes through `gh api` and needs GH_TOKEN, but semantic-release
         # must see one token variable or it vets auth URLs with a push dry-run.
         assert 'GH_TOKEN="$GITHUB_TOKEN"' in run[idx_if:idx_tag_head], (

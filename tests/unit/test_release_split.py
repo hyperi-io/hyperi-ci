@@ -109,6 +109,9 @@ ALLOWED_RUN_LINES = {
         rf"{_INSTALL} publish-charts",
         # The global binary with the central config only: no npx, no repo config.
         r'semantic-release --repository-url "https://github\.com/\$\{GITHUB_REPOSITORY\}"',
+        # The central config's locked plugins only, as above.
+        rf'node "\$HYPERCI_FIRST_RELEASE_NOTES" "{_VERSION}" '
+        r'"https://github\.com/\$\{GITHUB_REPOSITORY\}"',
         # The tag guard reads GitHub's view of the tag and only echoes.
         r'tag="v\$\{RELEASE_VERSION\}"',
         r"if ! ref=\$\(gh api \"repos/\$\{GITHUB_REPOSITORY\}/git/ref/tags/\$\{tag\}\" --jq '\.object\.type \+ \" \" \+ \.object\.sha'\)",
