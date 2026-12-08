@@ -3,6 +3,12 @@
 Rendered by CI and committed back at the end of a release -- do not edit by
 hand. Release notes also appear on the GitHub Releases page, one per tag.
 
+## [2.17.22](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.21...v2.17.22) (2026-12-08)
+
+### Bug Fixes
+
+* **ci:** pick every runner from one JSON org map ([a396266](https://github.com/hyperi-io/hyperi-ci/commit/a396266fac84f8282ccebab04428ebb68291cbd7)), closes [#1036](https://github.com/hyperi-io/hyperi-ci/issues/1036) [#1036](https://github.com/hyperi-io/hyperi-ci/issues/1036)
+
 ## [2.17.21](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.20...v2.17.21) (2026-12-08)
 
 ### Bug Fixes
