@@ -15,11 +15,12 @@ command takes ``--workspace``, or cargo would test the root package alone.
 import os
 import re
 import shutil
-from collections.abc import Mapping
-from contextlib import nullcontext
+from collections.abc import Generator, Mapping
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 
+from hyperi_ci import static_libs
 from hyperi_ci.common import (
     announce,
     echo_chunk,
@@ -538,6 +539,48 @@ def _run_coverage(
     return None
 
 
+def _static_link_env(root: Path) -> dict[str, str] | None:
+    """Return the static_libs link variables when the tests build rdkafka-sys.
+
+    Tests then link the same librdkafka and OpenSSL as a release build, not
+    the host's. Off Linux, or without rdkafka-sys, nothing is set. A library
+    that ignores Cargo.lock gets one generated, as ``cargo test`` would.
+
+    Returns:
+        The variables to set, empty when none apply, or None when the
+        prefix could not be fetched.
+
+    """
+    triple = static_libs.target_triple()
+    if triple is None:
+        return {}
+    if (root / "Cargo.toml").is_file() and not (root / "Cargo.lock").is_file():
+        run_cmd(["cargo", "generate-lockfile"], check=False, cwd=root)
+    if not static_libs.links_rdkafka(root):
+        return {}
+    prefix = static_libs.fetch(triple)
+    if prefix is None:
+        error("rdkafka-sys is in Cargo.lock and the static_libs prefix is unavailable")
+        return None
+    info(f"  rdkafka-sys links the static_libs prefix at {prefix}")
+    return static_libs.link_env(prefix)
+
+
+@contextmanager
+def _env_set(updates: Mapping[str, str]) -> Generator[None]:
+    """Set ``updates`` in ``os.environ`` and restore the previous values on exit."""
+    saved = {key: os.environ.get(key) for key in updates}
+    os.environ.update(updates)
+    try:
+        yield
+    finally:
+        for key, old in saved.items():
+            if old is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = old
+
+
 def run(config: CIConfig, extra_env: dict[str, str] | None = None) -> int:
     """Run Rust tests.
 
@@ -590,22 +633,27 @@ def run(config: CIConfig, extra_env: dict[str, str] | None = None) -> int:
     coverage = config.setting("test.coverage") and rust_tier == "all"
     coverage_jobs = coverage_jobs_env(config) if coverage else {}
 
+    link_env = _static_link_env(Path.cwd())
+    if link_env is None:
+        return 1
+
     threads = capped_nextest_threads(config) if runner == "nextest" else nullcontext()
-    with threads:
-        rc = _run_feature_sets(
-            feature_sets,
-            rust_tier=rust_tier,
-            coverage=bool(coverage),
-            runner=runner,
-            test_tier=test_tier,
-            selection=selection,
-            workspace=workspace,
-            watch=watch,
-            coverage_jobs=coverage_jobs,
-        )
-    if rc != 0:
-        return rc
-    return bindings.test_bindings(config, Path.cwd(), native_target())
+    with _env_set(link_env):
+        with threads:
+            rc = _run_feature_sets(
+                feature_sets,
+                rust_tier=rust_tier,
+                coverage=bool(coverage),
+                runner=runner,
+                test_tier=test_tier,
+                selection=selection,
+                workspace=workspace,
+                watch=watch,
+                coverage_jobs=coverage_jobs,
+            )
+        if rc != 0:
+            return rc
+        return bindings.test_bindings(config, Path.cwd(), native_target())
 
 
 def _run_feature_sets(

@@ -5,21 +5,26 @@
 # License:   BUSL-1.1 - HYPERI PTY LIMITED
 # Copyright: (c) 2026 HYPERI PTY LIMITED
 
+import os
 import subprocess
+from contextlib import nullcontext
 from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock
 
 import pytest
 
+from hyperi_ci import static_libs
 from hyperi_ci.config import CIConfig
 from hyperi_ci.languages.rust.test import (
     CLIPPY_IN_TEST_ENV,
     _build_test_cmd,
+    _env_set,
     _has_nextest,
     _note_coverage_runner,
     _resolve_runner,
     _run_coverage,
+    _static_link_env,
     run,
 )
 
@@ -150,6 +155,126 @@ class TestStageFailsClosed:
         monkeypatch.setattr(f"{MODULE}.run_cmd", _never)
         monkeypatch.setattr(f"{MODULE}.stream_cmd", _never)
         assert run(_make_config(nextest=True)) == 1
+
+
+class TestRdkafkaLinksTheStaticPrefix:
+    """Tests that build rdkafka-sys link the release build's prefix on Linux."""
+
+    _TRIPLE = "x86_64-unknown-linux-gnu"
+    _PREFIX = Path("/p")
+    _RDKAFKA = '[[package]]\nname = "rdkafka-sys"\n'
+    _LINKED = {
+        "PKG_CONFIG_PATH": "/p/lib/pkgconfig",
+        "RDKAFKA_STATIC": "1",
+        "OPENSSL_STATIC": "1",
+        "OPENSSL_DIR": "/p",
+    }
+
+    def _setup(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        root: Path,
+        *,
+        lock: str | None,
+        triple: str | None,
+        fetched: bool,
+        generated: str | None = None,
+    ) -> list[list[str]]:
+        """Stage a checkout. ``generated`` is what ``cargo generate-lockfile`` writes."""
+        (root / "Cargo.toml").write_text("[package]\n", encoding="utf-8")
+        if lock is not None:
+            (root / "Cargo.lock").write_text(lock, encoding="utf-8")
+        cargo_calls: list[list[str]] = []
+
+        def _cargo(cmd: list[str], **_kw: object) -> subprocess.CompletedProcess[str]:
+            cargo_calls.append(cmd)
+            if generated is None:
+                return subprocess.CompletedProcess(cmd, 101, "", "no registry")
+            (root / "Cargo.lock").write_text(generated, encoding="utf-8")
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+
+        monkeypatch.setattr(f"{MODULE}.run_cmd", _cargo)
+        monkeypatch.setattr(static_libs, "target_triple", lambda: triple)
+        prefix = self._PREFIX if fetched else None
+        monkeypatch.setattr(static_libs, "fetch", lambda _t: prefix)
+        monkeypatch.delenv("PKG_CONFIG_PATH", raising=False)
+        return cargo_calls
+
+    @pytest.mark.parametrize(
+        ("lock", "generated", "triple", "fetched", "want"),
+        [
+            pytest.param(_RDKAFKA, None, _TRIPLE, True, _LINKED, id="linux-rdkafka"),
+            pytest.param(_RDKAFKA, None, None, True, {}, id="not-linux"),
+            pytest.param(
+                'name = "rdkafka"\n', None, _TRIPLE, True, {}, id="no-rdkafka-sys"
+            ),
+            pytest.param(
+                None, _RDKAFKA, _TRIPLE, True, _LINKED, id="ignored-lock-generated"
+            ),
+            pytest.param(
+                None, 'name = "serde"\n', _TRIPLE, True, {}, id="generated-no-rdkafka"
+            ),
+            pytest.param(None, None, _TRIPLE, True, {}, id="generate-fails"),
+            pytest.param(None, None, None, True, {}, id="not-linux-no-lock"),
+            pytest.param(_RDKAFKA, None, _TRIPLE, False, None, id="no-prefix"),
+        ],
+    )
+    def test_the_link_env(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path: Path,
+        lock: str | None,
+        generated: str | None,
+        triple: str | None,
+        fetched: bool,
+        want: dict[str, str] | None,
+    ) -> None:
+        cargo_calls = self._setup(
+            monkeypatch,
+            tmp_path,
+            lock=lock,
+            triple=triple,
+            fetched=fetched,
+            generated=generated,
+        )
+        assert _static_link_env(tmp_path) == want
+        lock_needed = lock is None and triple is not None
+        assert cargo_calls == ([["cargo", "generate-lockfile"]] if lock_needed else [])
+
+    @pytest.mark.usefixtures("_have_nextest")
+    def test_a_missing_prefix_fails_before_any_test_runs(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        def _never(*args: object, **kwargs: object) -> None:
+            raise AssertionError("no test command should run")
+
+        self._setup(
+            monkeypatch,
+            tmp_path,
+            lock='name = "rdkafka-sys"\n',
+            triple=self._TRIPLE,
+            fetched=False,
+        )
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setattr(f"{MODULE}.run_cmd", _never)
+        monkeypatch.setattr(f"{MODULE}.stream_cmd", _never)
+        assert run(_make_config()) == 1
+
+    @pytest.mark.parametrize("raises", [False, True], ids=["returns", "raises"])
+    def test_env_set_restores_what_was_there(
+        self, monkeypatch: pytest.MonkeyPatch, raises: bool
+    ) -> None:
+        monkeypatch.setenv("PKG_CONFIG_PATH", "/usr/lib/pkgconfig")
+        monkeypatch.delenv("RDKAFKA_STATIC", raising=False)
+        updates = {"PKG_CONFIG_PATH": "/p/lib/pkgconfig", "RDKAFKA_STATIC": "1"}
+        with pytest.raises(RuntimeError) if raises else nullcontext():
+            with _env_set(updates):
+                assert os.environ["PKG_CONFIG_PATH"] == "/p/lib/pkgconfig"
+                assert os.environ["RDKAFKA_STATIC"] == "1"
+                if raises:
+                    raise RuntimeError("test body failed")
+        assert os.environ["PKG_CONFIG_PATH"] == "/usr/lib/pkgconfig"
+        assert "RDKAFKA_STATIC" not in os.environ
 
 
 class TestNonLinuxLegLintsFirst:

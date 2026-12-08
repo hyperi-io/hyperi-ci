@@ -385,6 +385,14 @@ def fetch(triple: str, cache_dir: Path = CACHE_DIR) -> Path | None:
     return prefix
 
 
+def links_rdkafka(root: Path) -> bool:
+    """Return True when ``root``'s Cargo.lock builds rdkafka-sys."""
+    lock = root / "Cargo.lock"
+    return lock.is_file() and 'name = "rdkafka-sys"' in lock.read_text(
+        encoding="utf-8", errors="replace"
+    )
+
+
 def link_env(prefix: Path) -> dict[str, str]:
     """Return the variables that make a Rust build link ``prefix`` statically.
 
