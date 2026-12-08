@@ -17,7 +17,9 @@ shipped. This script points a throwaway fixture branch at the CANDIDATE:
    workflows to ``@<branch>``,
 3. sets the fixture's ``HYPERCI_INSTALL_OVERRIDE`` repo variable to
    ``uvx --from git+https://github.com/hyperi-io/hyperi-ci@<branch>
-   hyperi-ci`` so the branch's CLI runs too (not the released one),
+   hyperi-ci`` so the branch's CLI runs too (not the released one). Each
+   job clones the private repo with the CI tools App token that the
+   ``cli-credentials`` composite sets up,
 4. pushes the branch and opens a DRAFT pull request -- the pull_request
    run exercises the branch's workflows + CLI through quality / test /
    build / container (a dev push lands in the prunable ``branch-*``

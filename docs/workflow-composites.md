@@ -25,6 +25,7 @@ complete form.** Shared pieces must help the SME, never hobble them.
 | OSV vulnerability scan | YES | `actions/setup-osv-scanner` composite |
 | semantic-release toolchain + default config | YES | `actions/setup-semantic-release` composite |
 | Stop a semantic-release release before it publishes once its branch moved | YES | `actions/release-branch-guard` composite, called twice in `_release-tail.yml` |
+| Clone credential for a rehearsal's branch CLI install (private hyperi-ci) | YES | `actions/cli-credentials` composite, before the first `HYPERCI_INSTALL` step of every job. It mints the CI tools App token for hyperi-ci alone and does nothing outside a rehearsal |
 | Release tail (container + tag + publish) | YES | `_release-tail.yml` reusable workflow |
 | Version stamping (VERSION file) | YES | CLI `stamp-version` (central), see below |
 | Build commands, cache keys, per-call `run_gate_tool` options | NO | Inline per language in `<lang>-ci.yml` + handlers |

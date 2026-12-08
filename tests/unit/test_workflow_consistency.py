@@ -113,6 +113,70 @@ class TestSetupRuntimeInstall:
         assert call["with"]["force-python-install"] == "true"
 
 
+_CLI_CREDENTIALS = "hyperi-io/hyperi-ci/.github/actions/cli-credentials@main"
+
+# Jobs that run only when a release publishes, which a rehearsal never does.
+# prepare holds no secret at all (test_release_split.py).
+_PUBLISH_ONLY_JOBS = {
+    "_release-tail.yml:prepare",
+    "_release-tail.yml:prepare-failed",
+    "_release-tail.yml:tag-and-release",
+    "linux-repo.yml:publish",
+}
+
+
+def _jobs_running_the_cli() -> list:
+    """Every job with a step that reads HYPERCI_INSTALL, found by content."""
+    found = []
+    for path in sorted(WORKFLOW_DIR.glob("*.yml")):
+        for job_name, job in (_load_workflow(path.name).get("jobs") or {}).items():
+            steps = job.get("steps") or []
+            if any("HYPERCI_INSTALL" in str(s) for s in steps):
+                found.append(pytest.param(steps, id=f"{path.name}:{job_name}"))
+    return found
+
+
+def _rehearsed_jobs() -> list:
+    return [p for p in _jobs_running_the_cli() if p.id not in _PUBLISH_ONLY_JOBS]
+
+
+class TestRehearsalCliCredentials:
+    """A rehearsal installs the CLI from a branch of the private hyperi-ci repo.
+
+    The job token can't clone it (issue #1037), so every job a rehearsal runs
+    sets up the CI tools App credential before its first CLI install.
+    """
+
+    def test_discovery_finds_jobs(self) -> None:
+        assert len(_rehearsed_jobs()) > 30
+
+    def test_every_publish_only_job_exists(self) -> None:
+        ids = {p.id for p in _jobs_running_the_cli()}
+        assert _PUBLISH_ONLY_JOBS <= ids, _PUBLISH_ONLY_JOBS - ids
+
+    @pytest.mark.parametrize("steps", _rehearsed_jobs())
+    def test_the_credential_step_comes_first(self, steps: list[dict]) -> None:
+        first = next(s for s in steps if "HYPERCI_INSTALL" in str(s))
+        assert first.get("uses") == _CLI_CREDENTIALS, (
+            f"{first.get('name')!r} reads HYPERCI_INSTALL before cli-credentials"
+        )
+        assert first["if"] == (
+            "contains(env.HYPERCI_INSTALL, 'git+https://github.com/hyperi-io/hyperi-ci')"
+        )
+        assert first["with"] == {
+            "client-id": "${{ vars.CI_TOOLS_APP_CLIENT_ID }}",
+            "private-key": "${{ secrets.CI_TOOLS_APP_PRIVATE_KEY }}",
+        }
+
+    def test_the_token_reaches_hyperi_ci_alone(self) -> None:
+        path = ACTIONS_DIR / "cli-credentials" / "action.yml"
+        action = yaml.safe_load(path.read_text(encoding="utf-8"))
+        mint = action["runs"]["steps"][0]["with"]
+        assert mint["repositories"] == "hyperi-ci"
+        permissions = {k: v for k, v in mint.items() if k.startswith("permission-")}
+        assert permissions == {"permission-contents": "read"}
+
+
 def _truthy(value: object) -> bool:
     """A `with:` value that is not literally off: true, "true" or an expression."""
     return str(value).strip().lower() != "false"

@@ -74,5 +74,12 @@ jobs:
         uses: hyperi-io/hyperi-ci/.github/actions/setup-uv@main
         with:
           enable-cache: false
+      - name: Let a rehearsal install the hyperi-ci branch CLI
+        if: contains(env.HYPERCI_INSTALL, 'git+https://github.com/hyperi-io/hyperi-ci')
+        uses: hyperi-io/hyperi-ci/.github/actions/cli-credentials@main
+        with:
+          client-id: ${{ vars.CI_TOOLS_APP_CLIENT_ID }}
+          private-key: ${{ secrets.CI_TOOLS_APP_PRIVATE_KEY }}
+
       - name: Lint IaC
         run: ${{ env.HYPERCI_INSTALL }} lint-iac .
