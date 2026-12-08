@@ -3,6 +3,14 @@
 Rendered by CI and committed back at the end of a release -- do not edit by
 hand. Release notes also appear on the GitHub Releases page, one per tag.
 
+## [2.17.21](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.20...v2.17.21) (2026-12-08)
+
+### Bug Fixes
+
+* **ci:** stop setup-uv caching the shared ARC uv cache ([72140bf](https://github.com/hyperi-io/hyperi-ci/commit/72140bf216d6aa83a2ef0b05e726c51826bc658b)), closes [#1042](https://github.com/hyperi-io/hyperi-ci/issues/1042)
+* **rust:** run cargo package in Rust Quality ([26d9986](https://github.com/hyperi-io/hyperi-ci/commit/26d99861bf7050034641068c1b161c5e736e2458))
+* **rust:** tests link the static rdkafka prefix ([22f7c32](https://github.com/hyperi-io/hyperi-ci/commit/22f7c322fe24f1db7c8dc20a3239cd84125e2ad0))
+
 ## [2.17.20](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.19...v2.17.20) (2026-12-08)
 
 ### Bug Fixes
