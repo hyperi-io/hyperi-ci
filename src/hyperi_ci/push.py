@@ -291,6 +291,7 @@ def _publish_push(
     if rc := _bump_gate(cwd=cwd, forced_bump=bump):
         return rc
 
+    _announce_remote(_push_remote(branch, cwd=cwd), cwd=cwd)
     rc = _push_with_env(cwd=cwd)
     if rc != 0:
         return rc
@@ -613,9 +614,55 @@ def _check_push_target(*, cwd: str | None) -> int:
         f"push whose upstream is named differently. git would reject this "
         f"after the gates, so it is rejected now."
     )
-    info(f"  Point it at its own branch:  git push -u origin {branch}")
-    info(f"  Or retarget the upstream:    git branch --set-upstream-to=origin/{branch}")
+    pushes_to = _push_remote(branch, cwd=cwd)
+    pulls_from = _fetch_remote(branch, cwd=cwd)
+    info(f"  Point it at its own branch:  git push -u {pushes_to} {branch}")
+    info(
+        "  Or retarget the upstream:    "
+        f"git branch --set-upstream-to={pulls_from}/{branch}"
+    )
     return 1
+
+
+def _git_setting(key: str, *, cwd: str | None) -> str:
+    """Return one ``git config`` value, or "" when it is unset."""
+    result = run_cmd(
+        ["git", "config", "--get", key], capture=True, check=False, cwd=cwd
+    )
+    return result.stdout.strip() if result.returncode == 0 else ""
+
+
+def _fetch_remote(branch: str, *, cwd: str | None) -> str:
+    """Return the remote ``branch`` pulls from: ``branch.<name>.remote``, else origin.
+
+    ``.`` names the local repo, which has nothing to fetch, so it counts as unset.
+    """
+    remote = _git_setting(f"branch.{branch}.remote", cwd=cwd)
+    return remote if remote and remote != "." else "origin"
+
+
+def _push_remote(branch: str, *, cwd: str | None) -> str:
+    """Return the remote a bare ``git push`` of ``branch`` goes to.
+
+    git's own order: ``branch.<name>.pushRemote``, ``remote.pushDefault``,
+    ``branch.<name>.remote``, then origin.
+    """
+    for key in (f"branch.{branch}.pushRemote", "remote.pushDefault"):
+        if remote := _git_setting(key, cwd=cwd):
+            return remote
+    return _fetch_remote(branch, cwd=cwd)
+
+
+def _announce_remote(remote: str, *, cwd: str | None) -> None:
+    """Log the remote and URL a push is about to go to."""
+    result = run_cmd(
+        ["git", "remote", "get-url", "--push", remote],
+        capture=True,
+        check=False,
+        cwd=cwd,
+    )
+    url = result.stdout.strip() if result.returncode == 0 else "no URL configured"
+    info(f"Pushing to {remote} ({url})")
 
 
 def _check_not_ci_commit(*, cwd: str | None) -> int:
@@ -782,18 +829,21 @@ def _has_upstream(*, cwd: str | None) -> bool:
 
 
 def _pull_rebase(*, branch: str | None = None, cwd: str | None = None) -> int:
-    """Run ``git pull --rebase=merges`` (optionally against ``origin <branch>``).
+    """Run ``git pull --rebase=merges``, against ``<remote> <branch>`` when named.
 
-    A plain rebase flattens a local merge from main, replaying every commit it
-    brought in onto the branch's upstream as a new copy.
+    The remote is the branch's configured one, else origin. A plain rebase
+    flattens a local merge from main, replaying every commit it brought in onto
+    the branch's upstream as a new copy.
     """
     rebase_cmd = ["git", "pull", "--rebase=merges"]
     fetch_cmd = ["git", "fetch", "--quiet"]
+    ref = "@{u}"
     if branch:
-        rebase_cmd.extend(["origin", branch])
-        fetch_cmd.extend(["origin", branch])
+        remote = _fetch_remote(branch, cwd=cwd)
+        rebase_cmd.extend([remote, branch])
+        fetch_cmd.extend([remote, branch])
+        ref = f"{remote}/{branch}"
 
-    ref = f"origin/{branch}" if branch else "@{u}"
     run_cmd(fetch_cmd, check=False, cwd=cwd)
     if _rewrites(ref, cwd=cwd):
         error(
@@ -832,21 +882,26 @@ def _rewrites(ref: str, *, cwd: str | None) -> bool:
 def _rebase_and_push(*, cwd: str | None = None) -> int:
     """Pull --rebase then push with HYPERCI_PUSH=1.
 
-    A new branch has no upstream and ``git pull --rebase`` aborts with "no
-    tracking information" (issue #38), so the rebase is skipped and the push
-    uses ``-u origin <branch>`` to set tracking.
+    A branch with no resolvable ``@{u}`` -- never pushed, or its remote set but
+    never fetched -- would make ``git pull --rebase`` abort with "no tracking
+    information" (issue #38). The rebase is skipped and the push sets tracking
+    with ``-u`` to the remote git would push to (issue #1053).
     """
+    current = get_current_branch(cwd=cwd)
     if not _has_upstream(cwd=cwd):
-        current = get_current_branch(cwd=cwd)
         if not current:
             error("Cannot determine current branch to push")
             return 1
+        remote = _push_remote(current, cwd=cwd)
         info(f"No upstream for '{current}' -- first push, setting upstream")
-        return _push_with_env(args=["-u", "origin", current], cwd=cwd)
+        _announce_remote(remote, cwd=cwd)
+        return _push_with_env(args=["-u", remote, current], cwd=cwd)
 
     if rc := _pull_rebase(cwd=cwd):
         return rc
 
+    if current:
+        _announce_remote(_push_remote(current, cwd=cwd), cwd=cwd)
     return _push_with_env(cwd=cwd)
 
 
