@@ -147,6 +147,9 @@ outputs:
   has-os-legs:
     description: "'true' iff build.rust.targets lists a Windows or macOS target"
     value: ${{ steps.targets.outputs.has-os-legs }}
+  crate-only:
+    description: "'true' iff the Rust repo declares no bin target and no maturin binding, so a release builds plain with no PGO or BOLT jobs. 'false' for any other language"
+    value: ${{ steps.shape.outputs.crate-only }}
   runner-mode:
     description: "free or self-hosted -- the mode every later job of the run routes by"
     value: ${{ steps.mode.outputs.runner-mode }}
@@ -638,6 +641,14 @@ runs:
       env:
         CONFIG_PYTHON: ${{ steps.reader.outputs.python }}
       run: $CONFIG_PYTHON "$GITHUB_ACTION_PATH/rust_targets.py"
+
+    - name: Read what the Rust repo ships
+      # rust-ci.yml skips the PGO and BOLT jobs for a crate that ships source alone (#1038).
+      id: shape
+      shell: bash
+      env:
+        CONFIG_PYTHON: ${{ steps.reader.outputs.python }}
+      run: $CONFIG_PYTHON "$GITHUB_ACTION_PATH/crate_shape.py"
 
     - name: Resolve the runner mode
       id: mode

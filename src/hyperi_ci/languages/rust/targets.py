@@ -7,10 +7,10 @@
 """Cargo workspace metadata and the library-only test, shared so stages agree."""
 
 import json
-import tomllib
 from pathlib import Path
 
 from hyperi_ci.common import run_cmd
+from hyperi_ci.crate_shape import declares_binaries
 
 
 def cargo_metadata(project_dir: Path | None = None) -> dict | None:
@@ -46,8 +46,8 @@ def cargo_metadata(project_dir: Path | None = None) -> dict | None:
 def rust_is_library(project_dir: Path) -> bool:
     """Return True when no workspace member declares a bin target.
 
-    A feature-gated bin still counts. Without cargo, only the root crate's
-    ``src/main.rs``, ``src/bin/*.rs`` and ``[[bin]]`` are checked.
+    A feature-gated bin still counts. Without cargo the manifests are read
+    directly (:func:`hyperi_ci.crate_shape.declares_binaries`).
 
     Args:
         project_dir: Project root holding ``Cargo.toml``.
@@ -68,16 +68,4 @@ def rust_is_library(project_dir: Path) -> bool:
                 if "bin" in target.get("kind", []):
                     return False
         return True
-
-    if (project_dir / "src" / "main.rs").exists():
-        return False
-    bin_dir = project_dir / "src" / "bin"
-    if bin_dir.is_dir() and any(p.suffix == ".rs" for p in bin_dir.iterdir()):
-        return False
-    try:
-        manifest = tomllib.loads(cargo_toml.read_text(encoding="utf-8"))
-    except Exception:
-        return False
-    if manifest.get("bin"):
-        return False
-    return True
+    return not declares_binaries(project_dir)

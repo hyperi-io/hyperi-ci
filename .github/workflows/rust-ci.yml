@@ -232,10 +232,10 @@ jobs:
       full-required-for-release: ${{ steps.predict.outputs.full-required-for-release }}
       prerelease: ${{ steps.predict.outputs.prerelease }}
       # run-build split in two. The phased build is PGO + BOLT as three jobs: a GA
-      # release, or a dispatch asking for the tier. Everything else, a
-      # prerelease included, builds plain.
-      run-plain-build: ${{ steps.predict.outputs.run-build == 'true' && !((steps.predict.outputs.will-release == 'true' && steps.predict.outputs.prerelease != 'true') || inputs.optimize-tier == 'release') }}
-      run-phased-build: ${{ steps.predict.outputs.run-build == 'true' && ((steps.predict.outputs.will-release == 'true' && steps.predict.outputs.prerelease != 'true') || inputs.optimize-tier == 'release') }}
+      # release, or a dispatch asking for the tier, of a repo shipping a binary or
+      # a maturin binding. Everything else, a prerelease included, builds plain.
+      run-plain-build: ${{ steps.predict.outputs.run-build == 'true' && !(((steps.predict.outputs.will-release == 'true' && steps.predict.outputs.prerelease != 'true') || inputs.optimize-tier == 'release') && steps.predict.outputs.crate-only != 'true') }}
+      run-phased-build: ${{ steps.predict.outputs.run-build == 'true' && ((steps.predict.outputs.will-release == 'true' && steps.predict.outputs.prerelease != 'true') || inputs.optimize-tier == 'release') && steps.predict.outputs.crate-only != 'true' }}
       # The arm64 parity leg alone. predict-version also sets run-arm64-check on
       # a release push, which already builds both arches.
       run-arm64-parity: ${{ steps.predict.outputs.run-arm64-check == 'true' && steps.predict.outputs.run-build != 'true' }}
