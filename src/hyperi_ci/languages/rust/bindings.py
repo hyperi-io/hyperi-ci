@@ -19,7 +19,6 @@ Windows and macOS legs build natively.
 
 import re
 import tempfile
-import tomllib
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -28,6 +27,7 @@ from packaging.version import InvalidVersion, Version
 
 from hyperi_ci.common import error, group, info, run_cmd, success, warn
 from hyperi_ci.config import CIConfig
+from hyperi_ci.crate_shape import maturin_pyproject
 from hyperi_ci.languages.rust import cpu_floor
 from hyperi_ci.stamp import StampError, replace_toml_table_version, repo_paths
 from hyperi_ci.versions import tool_version
@@ -76,11 +76,8 @@ class WheelSpec:
 
 def _maturin_binding(pyproject: Path) -> Binding | None:
     """Return the binding ``pyproject`` declares, or None unless maturin builds it."""
-    try:
-        data = tomllib.loads(pyproject.read_text(encoding="utf-8"))
-    except (OSError, tomllib.TOMLDecodeError):
-        return None
-    if data.get("build-system", {}).get("build-backend") != "maturin":
+    data = maturin_pyproject(pyproject)
+    if data is None:
         return None
     requires = data.get("project", {}).get("requires-python", "")
     return Binding(pyproject.parent, requires if isinstance(requires, str) else "")

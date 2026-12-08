@@ -1023,6 +1023,32 @@ class TestAPython3WithoutPyYAML:
         assert "no CI leg builds" not in stdout
 
     @pytest.mark.parametrize(
+        ("files", "expected"),
+        [
+            ({}, "true"),
+            ({"src/main.rs": ""}, "false"),
+            (
+                {"py/pyproject.toml": '[build-system]\nbuild-backend = "maturin"\n'},
+                "false",
+            ),
+        ],
+        ids=["crate", "binary", "binding"],
+    )
+    def test_the_crate_shape_is_read(
+        self,
+        released_head: Path,
+        bare_python3: Path,
+        files: dict[str, str],
+        expected: str,
+    ) -> None:
+        _rust_repo(released_head, "build:\n  enabled: true\n")
+        for name, text in files.items():
+            (released_head / name).parent.mkdir(parents=True, exist_ok=True)
+            (released_head / name).write_text(text, encoding="utf-8")
+        outputs, _ = self._step("shape", {}, released_head, bare_python3)
+        assert outputs == {"crate-only": expected}
+
+    @pytest.mark.parametrize(
         ("targets", "expected"),
         [([_AMD64], "false"), ([_AMD64, _ARM64], "true")],
     )
