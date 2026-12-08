@@ -850,9 +850,10 @@ def _pull_rebase(*, branch: str | None = None, cwd: str | None = None) -> int:
             f"HEAD rewrites {ref}: every commit only {ref} has is in HEAD as a "
             "rebased or amended copy."
         )
-        error("A pull would drop those copies as already upstream and push nothing.")
+        error("A pull would replay HEAD onto the commits it replaces.")
+        lease = _lease(ref, cwd=cwd)
         info(
-            "On a feature branch, push it with `git push --force-with-lease`, "
+            f"On a feature branch, push it with `git push --force-with-lease{lease}`, "
             "or merge origin/main instead of rebasing onto it."
         )
         return 1
@@ -865,18 +866,51 @@ def _pull_rebase(*, branch: str | None = None, cwd: str | None = None) -> int:
     return 0
 
 
-def _rewrites(ref: str, *, cwd: str | None) -> bool:
-    """Return True when every commit only ``ref`` has is patch-equal to one in HEAD."""
+def _lease(ref: str, *, cwd: str | None) -> str:
+    """Return ``=<branch>:<sha of ref>`` for a lease on what ``ref`` holds now."""
+    branch = get_current_branch(cwd=cwd)
     result = run_cmd(
-        ["git", "rev-list", "--cherry-mark", "--right-only", f"HEAD...{ref}"],
+        ["git", "rev-parse", "--verify", "--quiet", ref],
+        capture=True,
+        check=False,
+        cwd=cwd,
+    )
+    sha = result.stdout.strip()
+    return f"={branch}:{sha}" if branch and result.returncode == 0 and sha else ""
+
+
+def _side(ref: str, side: str, *, cwd: str | None) -> list[tuple[str, str]] | None:
+    """Return (cherry mark, author and author date) for each commit on one side."""
+    result = run_cmd(
+        [
+            "git",
+            "log",
+            "--cherry-mark",
+            f"--{side}-only",
+            "--format=%m%x09%ae %at",
+            f"HEAD...{ref}",
+        ],
         capture=True,
         check=False,
         cwd=cwd,
     )
     if result.returncode != 0:
+        return None
+    return [(line[:1], line.partition("\t")[2]) for line in result.stdout.splitlines()]
+
+
+def _rewrites(ref: str, *, cwd: str | None) -> bool:
+    """Return True when every commit only ``ref`` has is rewritten in HEAD.
+
+    A rebased copy is patch-equal. An amended one keeps its author and author
+    date but not its patch.
+    """
+    upstream = _side(ref, "right", cwd=cwd)
+    local = _side(ref, "left", cwd=cwd)
+    if not upstream or local is None:
         return False
-    marks = [line[:1] for line in result.stdout.split()]
-    return bool(marks) and all(mark == "=" for mark in marks)
+    authored = {key for _, key in local}
+    return all(mark == "=" or key in authored for mark, key in upstream)
 
 
 def _rebase_and_push(*, cwd: str | None = None) -> int:
