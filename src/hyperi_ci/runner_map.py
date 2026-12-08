@@ -13,7 +13,7 @@ is merged over it key by key::
     {
       "private": {"linux-x64": {"light": "...", "small": "...", "large": "..."},
                   "linux-arm64": {...}, "windows-x64": {...},
-                  "macos-arm64": {...}, "macos-x64": {...}},
+                  "macos-arm64": {...}},
       "public":  {...the same platforms...},
       "floor":   {"linux-x64": {...}, "linux-arm64": {...}},
       "jobs":    {"default": "light",
@@ -61,7 +61,6 @@ JOB_PLATFORMS = {
 #: Rust targets built outside Linux, by the platform key that runs them.
 TARGET_PLATFORMS = {
     "x86_64-pc-windows-msvc": "windows-x64",
-    "x86_64-apple-darwin": "macos-x64",
     "aarch64-apple-darwin": "macos-arm64",
 }
 

@@ -39,8 +39,12 @@ TARGET_OS_ARCH = {
     "x86_64-unknown-linux-gnu": ("linux", "amd64"),
     "aarch64-unknown-linux-gnu": ("linux", "arm64"),
     "x86_64-pc-windows-msvc": ("windows", "amd64"),
-    "x86_64-apple-darwin": ("darwin", "amd64"),
     "aarch64-apple-darwin": ("darwin", "arm64"),
+}
+
+#: Targets CI refuses, with the rule that retired each.
+RETIRED_TARGETS = {
+    "x86_64-apple-darwin": "macOS builds are arm64 only: list aarch64-apple-darwin",
 }
 
 
@@ -79,8 +83,17 @@ def os_test_runners(legs: Sequence[dict[str, str]]) -> list[str]:
 
 
 def unbuilt_targets(targets: Sequence[str]) -> list[str]:
-    """Return the listed targets CI has no leg for."""
-    return [target for target in targets if target not in TARGET_OS_ARCH]
+    """Return the listed targets CI has no leg for, retired ones left out."""
+    return [
+        target
+        for target in targets
+        if target not in TARGET_OS_ARCH and target not in RETIRED_TARGETS
+    ]
+
+
+def retired_targets(targets: Sequence[str]) -> list[str]:
+    """Return ``<target>: <rule>`` for each listed target CI refuses."""
+    return [f"{t}: {RETIRED_TARGETS[t]}" for t in targets if t in RETIRED_TARGETS]
 
 
 def declared_targets(config: dict[str, Any]) -> list[str]:

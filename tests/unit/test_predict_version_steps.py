@@ -80,14 +80,12 @@ _MAP = {
         "linux-arm64": _sizes("ns-arm"),
         "windows-x64": _sizes("ns-win"),
         "macos-arm64": _sizes("ns-mac"),
-        "macos-x64": _sizes("ns-mac"),
     },
     "public": {
         "linux-x64": {s: "ubuntu-24.04" for s in ("small", "medium", "large")},
         "linux-arm64": {s: "ubuntu-24.04-arm" for s in ("small", "medium", "large")},
         "windows-x64": {s: "windows-2025" for s in ("small", "medium", "large")},
         "macos-arm64": {s: "macos-26" for s in ("small", "medium", "large")},
-        "macos-x64": {s: "macos-26-intel" for s in ("small", "medium", "large")},
     },
     "jobs": {"default": "small", "rust": {"build": "large"}},
 }
@@ -1000,6 +998,30 @@ class TestAPython3WithoutPyYAML:
         }
         assert "::warning title=rust targets::no CI leg builds riscv" in stdout
 
+    def test_intel_macos_fails_the_plan(
+        self, released_head: Path, bare_python3: Path
+    ) -> None:
+        listed = [_AMD64, "x86_64-apple-darwin", "aarch64-apple-darwin"]
+        _rust_repo(
+            released_head,
+            "build:\n  rust:\n    targets:\n"
+            + "".join(f"      - {t}\n" for t in listed),
+        )
+        outputs, stdout = _run_step(
+            "targets",
+            {},
+            released_head,
+            env=self.ENV,
+            path_first=bare_python3,
+            returncode=1,
+        )
+        assert outputs["os-targets"] == "aarch64-apple-darwin"
+        assert (
+            "::error title=rust targets::x86_64-apple-darwin: macOS builds are "
+            "arm64 only: list aarch64-apple-darwin" in stdout
+        )
+        assert "no CI leg builds" not in stdout
+
     @pytest.mark.parametrize(
         ("targets", "expected"),
         [([_AMD64], "false"), ([_AMD64, _ARM64], "true")],
@@ -1304,9 +1326,9 @@ class TestTheRunnersStep:
             (json.dumps(_MAP), "", "free", "runner-mode free takes GitHub's runners"),
             (
                 json.dumps(_MAP),
-                '{"private": {"macos-x64": {"small": "macos-15"}}}',
+                '{"private": {"macos-arm64": {"small": "macos-15"}}}',
                 "self-hosted",
-                "GitHub bills private.macos-x64.small",
+                "GitHub bills private.macos-arm64.small",
             ),
         ],
     )
@@ -1342,7 +1364,10 @@ class TestTheRunnersStep:
     def test_a_billed_private_entry_does_not_fail_a_public_repo(
         self, tmp_path: Path
     ) -> None:
-        billed = {**_MAP, "private": {**_MAP["private"], "macos-x64": _sizes("macos")}}
+        billed = {
+            **_MAP,
+            "private": {**_MAP["private"], "macos-arm64": _sizes("macos")},
+        }
         _runners(runner_map=json.dumps(billed), private="false", repo=tmp_path)
 
     def test_a_runner_input_is_named_and_ignored(self, tmp_path: Path) -> None:

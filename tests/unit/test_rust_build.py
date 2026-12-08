@@ -600,13 +600,6 @@ class TestPackagingPerOs:
                 b"\xcf\xfa\xed\xfe",
                 True,
             ),
-            (
-                "x86_64-apple-darwin",
-                "app",
-                "app-darwin-amd64",
-                b"\xca\xfe\xba\xbe",
-                True,
-            ),
             ("x86_64-unknown-linux-gnu", "app", "app-linux-amd64", b"\x7fELF", True),
             (
                 "x86_64-pc-windows-msvc",

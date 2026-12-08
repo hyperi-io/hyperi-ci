@@ -103,7 +103,7 @@ fleet:
     dir: scenarios/ci-test-rust-os
     language: rust
     workflow: rust-ci.yml
-    covers: Windows (msvc) and both macOS legs, cfg-gated OS crates, two binaries
+    covers: Windows (msvc) and arm64 macOS legs, cfg-gated OS crates, two binaries
 
   - name: ci-test-rust-simple
     repo: hyperi-ci-test

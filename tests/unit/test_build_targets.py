@@ -17,6 +17,7 @@ from hyperi_ci.build_targets import (
     os_targets,
     os_test_runners,
     read_rust_targets,
+    retired_targets,
     unbuilt_targets,
 )
 
@@ -72,41 +73,46 @@ _MAC_ARM = "aarch64-apple-darwin"
 _MAC_INTEL = "x86_64-apple-darwin"
 
 
-_LABELS = {"windows-x64": "ns-win", "macos-arm64": "ns-mac", "macos-x64": "ns-mac"}
+_LABELS = {"windows-x64": "ns-win", "macos-arm64": "ns-mac"}
 
 
 @pytest.mark.parametrize(
-    ("targets", "legs", "unbuilt"),
+    ("targets", "legs", "unbuilt", "retired"),
     [
-        ([], [], []),
-        ([_AMD64, _ARM64], [], []),
+        ([], [], [], []),
+        ([_AMD64, _ARM64], [], [], []),
         (
             [_WINDOWS, _AMD64, _WINDOWS],
             [(_WINDOWS, "ns-win", "windows-amd64")],
             [],
+            [],
         ),
+        ([_MAC_ARM], [(_MAC_ARM, "ns-mac", "darwin-arm64")], [], []),
         (
             [_MAC_ARM, _MAC_INTEL],
-            [
-                (_MAC_ARM, "ns-mac", "darwin-arm64"),
-                (_MAC_INTEL, "ns-mac", "darwin-amd64"),
-            ],
+            [(_MAC_ARM, "ns-mac", "darwin-arm64")],
             [],
+            [f"{_MAC_INTEL}: macOS builds are arm64 only: list {_MAC_ARM}"],
         ),
         (
             ["aarch64-pc-windows-msvc", "x86_64-unknown-linux-musl"],
             [],
             ["aarch64-pc-windows-msvc", "x86_64-unknown-linux-musl"],
+            [],
         ),
     ],
 )
-def test_os_legs_cover_windows_and_macos_only(
-    targets: list[str], legs: list[tuple[str, str, str]], unbuilt: list[str]
+def test_os_legs_cover_windows_and_arm64_macos_only(
+    targets: list[str],
+    legs: list[tuple[str, str, str]],
+    unbuilt: list[str],
+    retired: list[str],
 ) -> None:
     expected = [{"target": t, "runner": r, "os_arch": o} for t, r, o in legs]
     assert os_targets(targets) == [leg[0] for leg in legs]
     assert os_legs(targets, _LABELS) == expected
     assert unbuilt_targets(targets) == unbuilt
+    assert retired_targets(targets) == retired
 
 
 def test_a_target_with_no_resolved_label_fails() -> None:
@@ -115,8 +121,9 @@ def test_a_target_with_no_resolved_label_fails() -> None:
 
 
 def test_two_targets_on_one_runner_get_one_test_leg() -> None:
-    legs = os_legs([_WINDOWS, _MAC_ARM, _MAC_INTEL], _LABELS)
-    assert os_test_runners(legs) == ["ns-win", "ns-mac"]
+    labels = {"windows-x64": "ns-shared", "macos-arm64": "ns-shared"}
+    legs = os_legs([_WINDOWS, _MAC_ARM], labels)
+    assert os_test_runners(legs) == ["ns-shared"]
 
 
 class TestReadRustTargets:
