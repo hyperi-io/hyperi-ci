@@ -56,16 +56,32 @@ inputs:
     description: "The project's directory inside the repo, read for .hyperi-ci.yaml and the language manifests. Empty (default) is the repo root."
     required: false
     default: ""
+  runners:
+    description: "The org runner map, vars.HYPERCI_RUNNERS (JSON). Every job's runner label comes from it."
+    required: false
+    default: ""
+  runners-override:
+    description: "vars.HYPERCI_RUNNERS_OVERRIDE (JSON), merged over the map. The only place allow_paid counts."
+    required: false
+    default: ""
+  language:
+    description: "The workflow's key under the map's jobs: rust, python, golang, typescript or iac."
+    required: false
+    default: ""
+  ignored-runner-inputs:
+    description: "Space-separated names of runner inputs the caller set, which the map replaces. Each is warned about."
+    required: false
+    default: ""
   windows-runner:
-    description: "Runner label for the Rust Windows leg (GH_RUNNER_WINDOWS). Empty keeps windows-2025, which fails the Plan on a private repo."
+    description: "Ignored. The runner map picks the Windows leg's runner. Kept so a caller pinned to an older workflow still starts."
     required: false
     default: ""
   macos-runner:
-    description: "Runner label for the Rust aarch64-apple-darwin leg (GH_RUNNER_MACOS). Empty keeps macos-26, which fails the Plan on a private repo."
+    description: "Ignored. The runner map picks the macOS leg's runner. Kept so a caller pinned to an older workflow still starts."
     required: false
     default: ""
   macos-intel-runner:
-    description: "Runner label for the Rust x86_64-apple-darwin leg (GH_RUNNER_MACOS_INTEL). Empty keeps macos-26-intel, which fails the Plan on a private repo."
+    description: "Ignored, as macos-runner is. Kept so a caller pinned to an older workflow still starts."
     required: false
     default: ""
   python-version:
@@ -120,11 +136,14 @@ outputs:
     description: "build.rust.targets from the project config, space-separated. Empty means every target, and is what a project without Cargo.toml gets"
     value: ${{ steps.targets.outputs.rust-targets }}
   os-build-matrix:
-    description: "JSON matrix of the Windows and macOS build legs build.rust.targets lists, each on its GitHub-hosted runner. {\"include\": []} when it lists none"
-    value: ${{ steps.targets.outputs.os-build-matrix }}
+    description: "JSON matrix of the Windows and macOS build legs build.rust.targets lists, each on its runner from the map. {\"include\": []} when it lists none"
+    value: ${{ steps.runners.outputs.os-build-matrix }}
   os-test-include:
     description: "JSON matrix include entries adding one Test leg per Windows or macOS runner the build legs use. [] when there are none"
-    value: ${{ steps.targets.outputs.os-test-include }}
+    value: ${{ steps.runners.outputs.os-test-include }}
+  runners:
+    description: "JSON object of job key (default, quality, test, build, build-arm64, check-arm64, container-arm64, and a platform key per OS target) to runner label"
+    value: ${{ steps.runners.outputs.runners }}
   has-os-legs:
     description: "'true' iff build.rust.targets lists a Windows or macOS target"
     value: ${{ steps.targets.outputs.has-os-legs }}
@@ -618,10 +637,6 @@ runs:
       shell: bash
       env:
         CONFIG_PYTHON: ${{ steps.reader.outputs.python }}
-        GH_RUNNER_WINDOWS: ${{ inputs.windows-runner }}
-        GH_RUNNER_MACOS: ${{ inputs.macos-runner }}
-        GH_RUNNER_MACOS_INTEL: ${{ inputs.macos-intel-runner }}
-        REPO_PRIVATE: ${{ github.event.repository.private }}
       run: $CONFIG_PYTHON "$GITHUB_ACTION_PATH/rust_targets.py"
 
     - name: Resolve the runner mode
@@ -633,3 +648,18 @@ runs:
         FORK_PR: ${{ github.event.pull_request.head.repo.fork }}
         GITHUB_TOKEN: ${{ inputs.github-token }}
       run: python3 "$GITHUB_ACTION_PATH/runner_mode.py"
+
+    - name: Resolve every job's runner from the map
+      # Fails the Plan on a missing map entry, and on a private repo that could
+      # land on a GitHub-hosted label without allow_paid.
+      id: runners
+      shell: bash
+      env:
+        REPO_PRIVATE: ${{ github.event.repository.private }}
+        RUNNERS: ${{ inputs.runners }}
+        RUNNERS_OVERRIDE: ${{ inputs.runners-override }}
+        RUNNER_MODE: ${{ steps.mode.outputs.runner-mode }}
+        RUNNER_LANGUAGE: ${{ inputs.language }}
+        OS_TARGETS: ${{ steps.targets.outputs.os-targets }}
+        IGNORED_INPUTS: ${{ inputs.ignored-runner-inputs }}
+      run: python3 "$GITHUB_ACTION_PATH/runner_labels.py"

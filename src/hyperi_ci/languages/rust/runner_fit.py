@@ -16,12 +16,14 @@ advises. It never fails a Build and never changes a runner.
 import json
 import os
 import platform
+import re
 import time
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, TypeGuard
 
+from hyperi_ci import runner_map as runner_map_module
 from hyperi_ci.common import append_step_summary, info, is_linux, warn
 from hyperi_ci.config import CIConfig
 from hyperi_ci.cpu import cpu_budget, cpu_model
@@ -34,6 +36,8 @@ LABEL_ENV = "HYPERCI_RUNNER_LABEL"
 JOBS_ENV = "CARGO_BUILD_JOBS"
 
 _ARCHES = ("amd64", "arm64")
+_MAP_ARCHES = {"linux-x64": "amd64", "linux-arm64": "arm64"}
+_LABEL_SIZE = re.compile(r"-(\d+)x(\d+)$")
 
 
 @dataclass(frozen=True, slots=True)
@@ -207,19 +211,96 @@ def _profile(raw: object) -> RunnerProfile | None:
     return None
 
 
-def parse_settings(raw: object) -> FitSettings | None:
+def map_profiles(
+    runner_map: Mapping[str, Any], runner_label: str | None
+) -> tuple[RunnerProfile, ...]:
+    """Return the Linux profiles of the map pool that holds ``runner_label``.
+
+    A label's CPUs and memory come from its ``-<cpus>x<gib>`` suffix, which ARC
+    and Namespace labels carry. A label without one, such as GitHub's
+    ``ubuntu-26.04``, is left out.
+
+    Args:
+        runner_map: The merged runner map.
+        runner_label: The label the build ran on. The private pool when no
+            pool holds it.
+
+    Returns:
+        The profiles, cheapest first.
+
+    """
+    pools = {
+        name: entries
+        for name, entries in runner_map.items()
+        if name != "jobs" and isinstance(entries, Mapping)
+    }
+
+    def labels(entries: Mapping[str, Any], platform: str) -> list[str]:
+        sizes = entries.get(platform)
+        if not isinstance(sizes, Mapping):
+            return []
+        return [v for v in sizes.values() if isinstance(v, str)]
+
+    held = next(
+        (
+            entries
+            for entries in pools.values()
+            if any(runner_label in labels(entries, p) for p in _MAP_ARCHES)
+        ),
+        pools.get("private", {}),
+    )
+    found: dict[str, RunnerProfile] = {}
+    for key, arch in _MAP_ARCHES.items():
+        for name in labels(held, key):
+            if size := _LABEL_SIZE.search(name):
+                cpus, memory = int(size[1]), float(size[2])
+                found[name] = RunnerProfile(name, arch, cpus, memory)
+    return tuple(sorted(found.values(), key=lambda p: (p.cpus, p.memory_gib)))
+
+
+def _environ_profiles(
+    environ: Mapping[str, str], runner_label: str | None
+) -> tuple[RunnerProfile, ...]:
+    """Return :func:`map_profiles` for the map in the environment, or none."""
+    org_text = environ.get(runner_map_module.MAP_VARIABLE, "")
+    if not org_text.strip():
+        return ()
+    override = environ.get(runner_map_module.OVERRIDE_VARIABLE, "")
+    try:
+        merged, _ = runner_map_module.load(org_text, override)
+    except runner_map_module.RunnerMapError as exc:
+        warn(f"  runner fit: {exc}")
+        return ()
+    return map_profiles(merged, runner_label)
+
+
+def parse_settings(
+    raw: object, defaults: tuple[RunnerProfile, ...] = ()
+) -> FitSettings | None:
     """Return the tunables from ``build.rust.runner_fit``, or None when unusable.
 
     A malformed block warns and returns None, so the verdict is ``unknown``
     and the Build carries on.
+
+    Args:
+        raw: The ``build.rust.runner_fit`` block.
+        defaults: Profiles for a block that sets no ``profiles``, from the
+            runner map.
+
+    Returns:
+        The tunables, or None when unusable.
+
     """
     problem = "is not a mapping"
     if isinstance(raw, Mapping):
         headroom, jobs = raw.get("min_headroom"), raw.get("min_jobs")
         drift, listed = raw.get("per_job_drift"), raw.get("profiles")
-        profiles = (
-            [_profile(item) for item in listed] if isinstance(listed, list) else []
-        )
+        if listed is None:
+            profiles: list[RunnerProfile | None] = list(defaults)
+        elif isinstance(listed, list):
+            profiles = [_profile(item) for item in listed]
+        else:
+            profiles = []
         usable = tuple(p for p in profiles if p is not None)
         if not (_number(headroom) and 0 <= headroom < 1):
             problem = f"min_headroom {headroom!r} is not a number from 0 to under 1"
@@ -227,6 +308,8 @@ def parse_settings(raw: object) -> FitSettings | None:
             problem = f"min_jobs {jobs!r} is not a count of 1 or more"
         elif not (_number(drift) and drift >= 0):
             problem = f"per_job_drift {drift!r} is not a number of 0 or more"
+        elif listed is None and not usable:
+            problem = f"no profiles in {runner_map_module.MAP_VARIABLE} or the block"
         elif not usable or len(usable) != len(profiles):
             problem = "profiles needs a list of {label, arch, cpus, memory_gib}"
         else:
@@ -419,7 +502,10 @@ def build_record(
         max_peak_gib=max_peak,
         limit_gib=limit.gib if limit is not None else None,
         memory_per_job_gib=planned,
-        settings=parse_settings(config.setting("build.rust.runner_fit")),
+        settings=parse_settings(
+            config.setting("build.rust.runner_fit"),
+            _environ_profiles(environ, label),
+        ),
         jobs=jobs,
     )
     return {

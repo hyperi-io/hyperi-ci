@@ -44,11 +44,6 @@ on:
         type: string
         required: true
         description: "'true' if this run should push to registries (from caller's setup output)"
-      runner-mode:
-        type: string
-        required: false
-        default: ""
-        description: "The caller's runner-mode input: 'free' forces ubuntu-latest. Empty falls back to the GH_RUNNER_MODE variable."
       next-version:
         type: string
         default: ""
@@ -111,10 +106,18 @@ on:
         type: string
         default: ""
         description: "The project's directory inside the repo. Empty (default) is the repo root."
+      runners:
+        type: string
+        default: ""
+        description: "Every job's runner label as JSON, from the caller's plan (predict-version's `runners` output). Empty from a caller pinned to an older language workflow, which passes runner-mode and runner-default instead."
+      runner-mode:
+        type: string
+        default: ""
+        description: "Read only when runners is empty. 'free' takes the runner map's public pool, else the private pool."
       runner-default:
         type: string
         default: ""
-        description: "Runner for the jobs that otherwise read GH_RUNNER_DEFAULT (plan, gate, release tail), ahead of the variable. For a repo whose projects need different runners, such as the runner-image canary's scenarios."
+        description: "Read only when runners is empty, ahead of the runner map, unless runner-mode is 'free'."
 
 env:
   # The HYPERCI_INSTALL_OVERRIDE repo variable replaces the CLI install command: a
@@ -159,7 +162,7 @@ jobs:
         github.event_name == 'workflow_dispatch' ||
         github.event_name == 'pull_request'
       )
-    runs-on: ${{ inputs.runner-mode == 'free' && 'ubuntu-latest' || inputs.runner-default || vars.GH_RUNNER_DEFAULT || 'ubuntu-latest' }}
+    runs-on: ${{ fromJSON(inputs.runners || '{}').default || (inputs.runner-mode != 'free' && inputs.runner-default || fromJSON(vars.HYPERCI_RUNNERS || '{}')[inputs.runner-mode == 'free' && 'public' || 'private']['linux-x64'][fromJSON(vars.HYPERCI_RUNNERS || '{}').jobs.default]) }}
     defaults:
       run:
         working-directory: ${{ inputs.project-dir || '.' }}
@@ -263,7 +266,7 @@ jobs:
     if: github.event.pull_request.head.repo.fork != true && needs.container-plan.outputs.ships-container == 'true' && needs.container-plan.outputs.reuse != 'true'
     # arm64 builds on GitHub's native arm64 runner in every mode, never under
     # emulation on x64. ARC has no arm64 nodes.
-    runs-on: ${{ matrix.platform == 'linux/arm64' && 'ubuntu-26.04-arm' || (inputs.runner-mode == 'free' && 'ubuntu-latest' || inputs.runner-default || vars.GH_RUNNER_DEFAULT || 'ubuntu-latest') }}
+    runs-on: ${{ matrix.platform == 'linux/arm64' && (fromJSON(inputs.runners || '{}')['container-arm64'] || fromJSON(vars.HYPERCI_RUNNERS || '{}')[inputs.runner-mode == 'free' && 'public' || 'private']['linux-arm64'][fromJSON(vars.HYPERCI_RUNNERS || '{}').jobs.default]) || fromJSON(inputs.runners || '{}').default || (inputs.runner-mode != 'free' && inputs.runner-default || fromJSON(vars.HYPERCI_RUNNERS || '{}')[inputs.runner-mode == 'free' && 'public' || 'private']['linux-x64'][fromJSON(vars.HYPERCI_RUNNERS || '{}').jobs.default]) }}
     defaults:
       run:
         working-directory: ${{ inputs.project-dir || '.' }}
@@ -426,7 +429,7 @@ jobs:
           && needs.container-plan.outputs.push == 'true'
           && (needs.container-build.result == 'success'
               || needs.container-plan.outputs.reuse == 'true') }}
-    runs-on: ${{ inputs.runner-mode == 'free' && 'ubuntu-latest' || inputs.runner-default || vars.GH_RUNNER_DEFAULT || 'ubuntu-latest' }}
+    runs-on: ${{ fromJSON(inputs.runners || '{}').default || (inputs.runner-mode != 'free' && inputs.runner-default || fromJSON(vars.HYPERCI_RUNNERS || '{}')[inputs.runner-mode == 'free' && 'public' || 'private']['linux-x64'][fromJSON(vars.HYPERCI_RUNNERS || '{}').jobs.default]) }}
     defaults:
       run:
         working-directory: ${{ inputs.project-dir || '.' }}
@@ -517,7 +520,7 @@ jobs:
     # no secret and a read-only token, and Tag & Release only uploads what it
     # leaves (issue #409).
     if: inputs.will-publish == 'true'
-    runs-on: ${{ inputs.runner-mode == 'free' && 'ubuntu-latest' || inputs.runner-default || vars.GH_RUNNER_DEFAULT || 'ubuntu-latest' }}
+    runs-on: ${{ fromJSON(inputs.runners || '{}').default || (inputs.runner-mode != 'free' && inputs.runner-default || fromJSON(vars.HYPERCI_RUNNERS || '{}')[inputs.runner-mode == 'free' && 'public' || 'private']['linux-x64'][fromJSON(vars.HYPERCI_RUNNERS || '{}').jobs.default]) }}
     defaults:
       run:
         working-directory: ${{ inputs.project-dir || '.' }}
@@ -635,7 +638,7 @@ jobs:
     # notice never fires. Its own job, because prepare holds no write token.
     needs: [prepare]
     if: failure() && needs.prepare.result == 'failure'
-    runs-on: ${{ inputs.runner-mode == 'free' && 'ubuntu-latest' || inputs.runner-default || vars.GH_RUNNER_DEFAULT || 'ubuntu-latest' }}
+    runs-on: ${{ fromJSON(inputs.runners || '{}').default || (inputs.runner-mode != 'free' && inputs.runner-default || fromJSON(vars.HYPERCI_RUNNERS || '{}')[inputs.runner-mode == 'free' && 'public' || 'private']['linux-x64'][fromJSON(vars.HYPERCI_RUNNERS || '{}').jobs.default]) }}
     permissions:
       contents: read
       issues: write
@@ -687,7 +690,7 @@ jobs:
     # ARC, like the rest of the tail. The image lacks the aws CLI needed for R2, so
     # hyperi-ci installs AWS's signed v2 bundle on demand
     # (native_deps.ensure_aws_cli).
-    runs-on: ${{ inputs.runner-mode == 'free' && 'ubuntu-latest' || inputs.runner-default || vars.GH_RUNNER_DEFAULT || 'ubuntu-latest' }}
+    runs-on: ${{ fromJSON(inputs.runners || '{}').default || (inputs.runner-mode != 'free' && inputs.runner-default || fromJSON(vars.HYPERCI_RUNNERS || '{}')[inputs.runner-mode == 'free' && 'public' || 'private']['linux-x64'][fromJSON(vars.HYPERCI_RUNNERS || '{}').jobs.default]) }}
     defaults:
       run:
         working-directory: ${{ inputs.project-dir || '.' }}

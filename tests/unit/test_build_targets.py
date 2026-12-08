@@ -13,8 +13,8 @@ import pytest
 from hyperi_ci.build_targets import (
     ci_targets,
     declared_targets,
-    hosted_legs,
     os_legs,
+    os_targets,
     os_test_runners,
     read_rust_targets,
     unbuilt_targets,
@@ -72,6 +72,9 @@ _MAC_ARM = "aarch64-apple-darwin"
 _MAC_INTEL = "x86_64-apple-darwin"
 
 
+_LABELS = {"windows-x64": "ns-win", "macos-arm64": "ns-mac", "macos-x64": "ns-mac"}
+
+
 @pytest.mark.parametrize(
     ("targets", "legs", "unbuilt"),
     [
@@ -79,14 +82,14 @@ _MAC_INTEL = "x86_64-apple-darwin"
         ([_AMD64, _ARM64], [], []),
         (
             [_WINDOWS, _AMD64, _WINDOWS],
-            [(_WINDOWS, "windows-2025", "windows-amd64")],
+            [(_WINDOWS, "ns-win", "windows-amd64")],
             [],
         ),
         (
             [_MAC_ARM, _MAC_INTEL],
             [
-                (_MAC_ARM, "macos-26", "darwin-arm64"),
-                (_MAC_INTEL, "macos-26-intel", "darwin-amd64"),
+                (_MAC_ARM, "ns-mac", "darwin-arm64"),
+                (_MAC_INTEL, "ns-mac", "darwin-amd64"),
             ],
             [],
         ),
@@ -101,56 +104,19 @@ def test_os_legs_cover_windows_and_macos_only(
     targets: list[str], legs: list[tuple[str, str, str]], unbuilt: list[str]
 ) -> None:
     expected = [{"target": t, "runner": r, "os_arch": o} for t, r, o in legs]
-    assert os_legs(targets) == expected
+    assert os_targets(targets) == [leg[0] for leg in legs]
+    assert os_legs(targets, _LABELS) == expected
     assert unbuilt_targets(targets) == unbuilt
 
 
-@pytest.mark.parametrize(
-    ("chosen", "runners", "unset"),
-    [
-        (
-            {},
-            ["windows-2025", "macos-26", "macos-26-intel"],
-            ["GH_RUNNER_WINDOWS", "GH_RUNNER_MACOS", "GH_RUNNER_MACOS_INTEL"],
-        ),
-        (
-            {_WINDOWS: " ", _MAC_ARM: ""},
-            ["windows-2025", "macos-26", "macos-26-intel"],
-            ["GH_RUNNER_WINDOWS", "GH_RUNNER_MACOS", "GH_RUNNER_MACOS_INTEL"],
-        ),
-        (
-            {_WINDOWS: "nscloud-windows", _MAC_ARM: "ns-mac"},
-            ["nscloud-windows", "ns-mac", "macos-26-intel"],
-            ["GH_RUNNER_MACOS_INTEL"],
-        ),
-        (
-            {_WINDOWS: "nscloud-windows", _MAC_ARM: "ns-mac", _MAC_INTEL: "ns-mac"},
-            ["nscloud-windows", "ns-mac", "ns-mac"],
-            [],
-        ),
-        (
-            {_WINDOWS: "windows-latest", _MAC_ARM: "macos-15", _MAC_INTEL: "ns"},
-            ["windows-latest", "macos-15", "ns"],
-            ["GH_RUNNER_WINDOWS", "GH_RUNNER_MACOS"],
-        ),
-        (
-            {"riscv": "anything"},
-            ["windows-2025", "macos-26", "macos-26-intel"],
-            ["GH_RUNNER_WINDOWS", "GH_RUNNER_MACOS", "GH_RUNNER_MACOS_INTEL"],
-        ),
-    ],
-)
-def test_each_os_leg_takes_its_own_runner_variable(
-    chosen: dict[str, str], runners: list[str], unset: list[str]
-) -> None:
-    legs = os_legs([_WINDOWS, _MAC_ARM, _MAC_INTEL], chosen)
-    assert [leg["runner"] for leg in legs] == runners
-    assert hosted_legs(legs) == unset
+def test_a_target_with_no_resolved_label_fails() -> None:
+    with pytest.raises(KeyError, match="windows-x64"):
+        os_legs([_WINDOWS], {"macos-arm64": "ns-mac"})
 
 
 def test_two_targets_on_one_runner_get_one_test_leg() -> None:
-    legs = os_legs([_WINDOWS, _MAC_ARM, _MAC_INTEL], {_MAC_ARM: "ns", _MAC_INTEL: "ns"})
-    assert os_test_runners(legs) == ["windows-2025", "ns"]
+    legs = os_legs([_WINDOWS, _MAC_ARM, _MAC_INTEL], _LABELS)
+    assert os_test_runners(legs) == ["ns-win", "ns-mac"]
 
 
 class TestReadRustTargets:

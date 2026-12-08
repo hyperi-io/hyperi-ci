@@ -5,7 +5,7 @@
 # License:   BUSL-1.1 - HYPERI PTY LIMITED
 # Copyright: (c) 2026 HYPERI PTY LIMITED
 #
-# Each arch builds on its own hosted runner, never emulated. A PR builds only.
+# Each arch builds on its own native runner, never emulated. A PR builds only.
 # A push to main or a dispatch also publishes a `static-libs-*` release, unless
 # that tag already exists. The tag digests every pin and recipe, so an unchanged
 # build publishes nothing.
@@ -40,14 +40,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # 24.04 pinned, not -latest: the archives must match the glibc the Rust
-        # apps build against. While private, x64 builds on ARC, whose image is
-        # also noble, off billed hosted runners.
+        # The map's floor pool: the oldest distro the suite supports, so the
+        # archives need no newer glibc than any host that links them.
         include:
           - arch: x64
-            runner: ${{ github.event.repository.private && 'arc-native-8x16' || 'ubuntu-24.04' }}
+            runner: ${{ fromJSON(vars.HYPERCI_RUNNERS || '{}').floor['linux-x64'].medium }}
           - arch: arm64
-            runner: ubuntu-24.04-arm
+            runner: ${{ fromJSON(vars.HYPERCI_RUNNERS || '{}').floor['linux-arm64'].medium }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     steps:
@@ -70,7 +69,7 @@ jobs:
     name: Publish
     needs: build
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
-    runs-on: ${{ github.event.repository.private && vars.GH_RUNNER_DEFAULT || 'ubuntu-latest' }}
+    runs-on: ${{ fromJSON(vars.HYPERCI_RUNNERS || '{}')[github.event.repository.private && 'private' || 'public']['linux-x64'][fromJSON(vars.HYPERCI_RUNNERS || '{}').jobs.default] }}
     permissions:
       contents: write
     steps:

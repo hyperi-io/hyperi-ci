@@ -233,21 +233,33 @@ class TestVerdict:
 
 
 class TestSettings:
-    def test_shipped_defaults_parse(self) -> None:
-        parsed = parse_settings(CIConfig(_raw={}).setting("build.rust.runner_fit"))
+    def test_shipped_defaults_take_the_map_profiles(self) -> None:
+        shipped = CIConfig(_raw={}).setting("build.rust.runner_fit")
+        assert "profiles" not in shipped
+        parsed = parse_settings(shipped, runner_fit.map_profiles(RUNNER_MAP, ARC))
         assert parsed is not None
         assert (parsed.min_headroom, parsed.min_jobs) == (0.2, 2)
-        # Cheapest first per arch, so the first profile that holds a build is the pick.
-        for arch in ("amd64", "arm64"):
-            sizes = [p.memory_gib for p in parsed.profiles if p.arch == arch]
-            assert sizes and sizes == sorted(sizes), arch
-        # Self-hosted x64 runs on ARC, and arm64 only ever on GitHub's runner.
-        labels = {p.arch: [] for p in parsed.profiles}
-        for p in parsed.profiles:
-            labels[p.arch].append(p.label)
-        assert all(label.startswith("arc-") for label in labels["amd64"])
-        assert labels["arm64"] == ["ubuntu-26.04-arm"]
-        assert not any("namespace" in p.label for p in parsed.profiles)
+        assert ARC in [p.label for p in parsed.profiles]
+
+    def test_no_map_and_no_profiles_is_unusable(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        said: list[str] = []
+        monkeypatch.setattr(runner_fit, "warn", said.append)
+        shipped = CIConfig(_raw={}).setting("build.rust.runner_fit")
+        assert parse_settings(shipped) is None
+        assert "HYPERCI_RUNNERS" in said[0]
+
+    def test_a_profiles_list_beats_the_map(self) -> None:
+        raw = {
+            **CIConfig(_raw={}).setting("build.rust.runner_fit"),
+            "profiles": [
+                {"label": "big", "arch": "amd64", "cpus": 64, "memory_gib": 128}
+            ],
+        }
+        parsed = parse_settings(raw, runner_fit.map_profiles(RUNNER_MAP, ARC))
+        assert parsed is not None
+        assert [p.label for p in parsed.profiles] == ["big"]
 
     @pytest.mark.parametrize(
         "raw",
@@ -393,13 +405,104 @@ def test_normalise_arch(machine: str, arch: str) -> None:
     assert runner_fit.normalise_arch(machine) == arch
 
 
+RUNNER_MAP = {
+    "private": {
+        "linux-x64": {
+            "light": "arc-vanilla-4x8",
+            "medium": "arc-native-8x16",
+            "large": ARC,
+        },
+        "linux-arm64": {"large": "nscloud-ubuntu-24.04-arm64-16x32"},
+        "macos-arm64": {"large": "nscloud-macos-tahoe-arm64-6x14"},
+    },
+    "public": {"linux-x64": {"large": "ubuntu-26.04"}},
+    "floor": {"linux-x64": {"medium": "arc-floor-8x16"}},
+    "jobs": {"default": "light"},
+}
 ENV = {
     "GITHUB_REPOSITORY": "hyperi-io/dfe-loader",
     "GITHUB_RUN_ID": "123",
     "GITHUB_RUN_ATTEMPT": "2",
     "HYPERCI_RUNNER_LABEL": ARC,
     "CARGO_BUILD_JOBS": "2",
+    "HYPERCI_RUNNERS": json.dumps(RUNNER_MAP),
 }
+
+
+class TestMapProfiles:
+    """Profiles come from the map pool holding the build's label, by label suffix."""
+
+    @pytest.mark.parametrize(
+        ("label", "expected"),
+        [
+            pytest.param(
+                ARC,
+                [
+                    ("arc-vanilla-4x8", "amd64", 4, 8.0),
+                    ("arc-native-8x16", "amd64", 8, 16.0),
+                    (ARC, "amd64", 16, 32.0),
+                    ("nscloud-ubuntu-24.04-arm64-16x32", "arm64", 16, 32.0),
+                ],
+                id="private-label-cheapest-first-macos-left-out",
+            ),
+            pytest.param(
+                "arc-floor-8x16",
+                [("arc-floor-8x16", "amd64", 8, 16.0)],
+                id="floor-pool",
+            ),
+            pytest.param("ubuntu-26.04", [], id="public-labels-carry-no-size"),
+            pytest.param(None, 4, id="unknown-label-takes-private"),
+            pytest.param("runner-7", 4, id="label-in-no-pool-takes-private"),
+        ],
+    )
+    def test_pool_and_sizes(self, label: str | None, expected: object) -> None:
+        got = runner_fit.map_profiles(RUNNER_MAP, label)
+        if isinstance(expected, int):
+            assert len(got) == expected
+        else:
+            assert [(p.label, p.arch, p.cpus, p.memory_gib) for p in got] == expected
+
+    @pytest.mark.parametrize(
+        ("environ", "count", "warned"),
+        [
+            pytest.param({}, 0, False, id="no-map"),
+            pytest.param({"HYPERCI_RUNNERS": "  "}, 0, False, id="blank-map"),
+            pytest.param({"HYPERCI_RUNNERS": "{nope"}, 0, True, id="bad-json"),
+            pytest.param(
+                {
+                    "HYPERCI_RUNNERS": json.dumps(RUNNER_MAP),
+                    "HYPERCI_RUNNERS_OVERRIDE": json.dumps(
+                        {"private": {"linux-x64": {"huge": "arc-native-32x64"}}}
+                    ),
+                },
+                5,
+                False,
+                id="override-adds-a-size",
+            ),
+            pytest.param(
+                {
+                    "HYPERCI_RUNNERS": json.dumps(RUNNER_MAP),
+                    "HYPERCI_RUNNERS_OVERRIDE": "[1]",
+                },
+                0,
+                True,
+                id="override-not-a-mapping",
+            ),
+        ],
+    )
+    def test_from_the_environment(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        environ: dict[str, str],
+        count: int,
+        warned: bool,
+    ) -> None:
+        said: list[str] = []
+        monkeypatch.setattr(runner_fit, "warn", said.append)
+        assert len(runner_fit._environ_profiles(environ, ARC)) == count
+        assert bool(said) is warned
+
+
 LIMIT = MemoryLimit(32 * GIB, "cgroup v2 /sys/fs/cgroup/memory.max")
 
 

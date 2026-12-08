@@ -1,70 +1,80 @@
 # Runners and the build environment
 
-CI runs on GitHub-hosted runners or self-hosted ARC runners (Actions Runner Controller on the DevEx RKE2 cluster). What the ARC image holds and how apt dependencies reach it is [runner-image.md](runner-image.md). Rebuilding it and redeploying the scale sets is [arc-operations.md](arc-operations.md).
+CI runs on three providers: GitHub-hosted runners, self-hosted ARC runners (Actions Runner Controller on the DevEx RKE2 cluster) and Namespace. What the ARC image holds and how apt dependencies reach it is [runner-image.md](runner-image.md). Rebuilding it and redeploying the scale sets is [arc-operations.md](arc-operations.md).
 
 ## Runner policy
 
-- A public repo runs every job on GitHub's free runners: `ubuntu-latest` and `ubuntu-26.04-arm`, 4 CPUs and 15.6 GiB each.
-- A private repo runs x64 on ARC, which is never billed. Setting `GH_RUNNER_MODE=free` on the repo moves it to GitHub-hosted runners, billed at 2 vCPU and 8 GB.
-- A pull request from a fork always runs free, whatever `runner-mode` says, so outside code never reaches ARC.
-- arm64 always runs on `ubuntu-26.04-arm`. ARC has no arm64 nodes, and an arm64 build never runs under emulation on an x64 runner. The container stage refuses one in CI.
+- A private repo never runs on a billed GitHub runner. Linux x64 runs on ARC, and what ARC can't run (Linux arm64, Windows, macOS) runs on Namespace.
+- A public repo runs on GitHub's free runners, and on Namespace only for what GitHub doesn't run free.
+- A billed GitHub runner on a private repo needs `"allow_paid": true` in that repo's override. Without it Plan fails before any billed job starts.
+- A pull request from a fork always takes the public pool, so outside code never reaches ARC or Namespace.
+- arm64 never runs under emulation on an x64 runner. The container stage refuses one in CI.
 - Every build ships x64 and arm64 by default: binaries, packages and GHCR images (`release.container.platforms` lists `linux/amd64` and `linux/arm64`). Single-arch is a project exception.
-- A public repo whose build outgrows a free runner, or the 6-hour job limit, moves to ARC with `runner-mode: self-hosted`. Every ARC set but the two 4-CPU ones scales to zero, so the big runners hold no RAM until a job asks for one.
-- The default is right for nearly every repo, so a new repo sets nothing. No org-wide `GH_RUNNER_MODE` is set. A `runner-mode`, a `runner-*` input or a `runs-on` label in a repo marks an exception, with its reason on the same line. The org's `GH_RUNNER_*` variables pick the ARC size per language in self-hosted mode and are not exceptions.
-
-hyperi-ci's own workflows follow the same rule. Their x64 jobs run on `GH_RUNNER_DEFAULT` (`GH_RUNNER_PYTHON` for CI) while the repo is private, and on `ubuntu-latest` while it's public.
+- The org map sizes each job for its work, never larger. A private repo may pick a larger size through its override where that saves time, because a bigger runner finishing sooner usually costs about the same.
 
 Taking every caller private together, and back, is [lockdown.md](lockdown.md).
 
 The org has 60 concurrent GitHub-hosted jobs on its plan, shared by every repo. Each Rust Build's runner-fit record (below) says whether its runner is the right size.
 
-## Runner modes
+## The runner map
 
-| Mode | Runners | Cache | Toolchain |
-|---|---|---|---|
-| `self-hosted` | ARC runners on the DevEx RKE2 cluster for x64, `ubuntu-26.04-arm` for arm64 | persistent NFS sccache/ccache | pre-baked in the runner image |
-| `free` | GitHub-hosted `ubuntu-latest` and `ubuntu-26.04-arm` | none between runs | installed per job by `setup-runtime` |
+Every runner label lives in one JSON org variable, `HYPERCI_RUNNERS`. hyperi-ci's workflows hold none, so moving a job to another provider is a variable change, not a release. It is JSON because GitHub evaluates `runs-on` before any of our code runs, and an expression can read JSON with `fromJSON`.
 
-Plan resolves the mode once, in `predict-version`'s `runner_mode.py`, and every later job reads its `runner-mode` output. The caller's `runner-mode` input wins, then `GH_RUNNER_MODE`. With neither set, a public repo runs free and a private or internal one self-hosted. Visibility comes from the event payload, else the repositories API. A repo whose visibility cannot be read runs self-hosted. Plan and Commit messages start before the mode exists, so they read the payload's visibility themselves, and a payload with no repository lands them on `GH_RUNNER_DEFAULT`.
+```json
+{
+  "private": {
+    "linux-x64": {"light": "arc-vanilla-4x8", "small": "arc-native-4x8", "medium": "arc-native-8x16", "large": "arc-native-16x32"},
+    "linux-arm64": {"light": "nscloud-ubuntu-24.04-arm64-4x8", "...": "..."},
+    "windows-x64": {"...": "..."}, "macos-arm64": {"...": "..."}, "macos-x64": {"...": "..."}
+  },
+  "public": {"linux-x64": {"light": "ubuntu-26.04", "...": "..."}, "...": "..."},
+  "floor": {"linux-x64": {"medium": "arc-native-8x16"}, "linux-arm64": {"medium": "nscloud-ubuntu-24.04-arm64-8x16"}},
+  "jobs": {
+    "default": "light",
+    "rust": {"quality": "medium", "test": "medium", "build": "large", "build-arm64": "large", "check-arm64": "large"},
+    "python": {"quality": "small", "test": "small", "build": "small"}
+  }
+}
+```
+
+- A pool maps a platform to sizes, and a size to a label. `private` and `public` serve CI runs.
+- A size is any name `jobs` uses. A job takes `jobs.<language>.<job>`, else `jobs.default`, and every platform the job runs on must carry that size or Plan fails naming the missing entry.
+- The language keys are `rust`, `python`, `golang` and `typescript`. IaC runs one job at `jobs.default`.
+- `floor` is the oldest distro the suite supports. `static-libs.yml` builds there, so its archives link on any host.
+- A private run fails while any pool but `public` holds a GitHub-hosted label (`ubuntu-*`, `windows-*`, `macos-*`), because any workflow may read any entry.
+
+```bash
+gh variable get HYPERCI_RUNNERS --org hyperi-io
+gh variable set HYPERCI_RUNNERS --org hyperi-io < runners.json
+```
+
+## Which pool
+
+The pool is `public` when the run's mode is `free` or the run is a fork PR, else `private`. Plan resolves the mode once, in `predict-version`'s `runner_mode.py`: the caller's `runner-mode` input, then `GH_RUNNER_MODE`, then visibility, a public repo free and a private or internal one self-hosted. Visibility comes from the event payload, else the repositories API, and a repo whose visibility can't be read runs self-hosted.
+
+Plan's `runner_labels.py` then resolves every job's label and hands them on as Plan's `runners` output, which the release tail takes as its `runners` input. Plan, Commit messages and Gate's fallback start before that output exists, so their `runs-on` reads the map itself: `<pool>.linux-x64.<jobs.default>`. With the map unset their `runs-on` is empty, and GitHub fails the job at startup without billing it.
+
+| Job key | Platform | Jobs |
+|---|---|---|
+| `default` | `linux-x64` | Plan, Commit messages, Gate, release tail, amd64 container leg |
+| `quality`, `test`, `build` | `linux-x64` | Quality, Linux Test, x64 Build |
+| `build-arm64` | `linux-arm64` | arm64 build leg |
+| `check-arm64` | `linux-arm64` | arm64 parity build, which skips PGO and BOLT |
+| `container-arm64` | `linux-arm64` | arm64 container leg, built natively |
+| `windows-x64`, `macos-arm64`, `macos-x64` | the same | Windows and macOS build and test legs, at the `build` size |
+
+## Overrides
+
+- The repo variable `HYPERCI_RUNNERS_OVERRIDE` is merged over the org map key by key, so it names only what changes: `gh variable set HYPERCI_RUNNERS_OVERRIDE --repo hyperi-io/<repo> --body '{"jobs":{"rust":{"test":"large"}}}'`.
+- `"allow_paid": true` counts only in the override.
+- A caller's `runners-override` input beats the repo variable. The runner-image canary uses it to send one run to a label under test.
+- The `runner-default`, `runner-quality`, `runner-test`, `runner-build`, `runner-build-arm64`, `runner-arm64-check` and `test-matrix` inputs are ignored, and Plan warns naming each one set. The `GH_RUNNER_*` label variables are no longer read. `GH_RUNNER_MODE` still sets the mode.
+
+## Free mode
 
 In `free` mode each Rust Quality, Test and Build job adds a swap file in `$RUNNER_TEMP` before cargo runs. It brings swap up to twice the runner's RAM, at most 32 GiB and at most a quarter of the free disk, so a build that outgrows 15.6 GiB runs slower instead of being killed. The `cargo jobs:` log line and the runner-fit record carry the swap size. Other modes never add swap.
 
 A job fits its runner when it has no OOM kills and its full memory stall is under about 1% of its time. Both are on every phase line. `memory.peak` is no guide, because it counts page cache, which a Rust build fills to the limit.
-
-Resolution, highest wins:
-
-```mermaid
-flowchart TD
-    A["inputs.runner-mode (ci.yml)"] -->|set| R{"mode == free?"}
-    B["vars.GH_RUNNER_MODE"] -->|else| R
-    V["repo visibility: public = free"] -->|else| R
-    R -->|yes| F["ubuntu-latest"]
-    R -->|no| J["inputs.runner-JOB"]
-    J -->|unset| L["vars.GH_RUNNER_LANG"]
-    L -->|unset| D["vars.GH_RUNNER_DEFAULT"]
-    D -->|unset| U["ubuntu-latest"]
-```
-
-**The org variables are the SSoT for runner selection.** GitHub evaluates `runs-on` before any of our code runs, so no file in this repo can be consulted at selection time. Change a runner with `gh variable set`, not a commit:
-
-```bash
-gh variable list --org hyperi-io          # what is set now
-gh variable set GH_RUNNER_RUST --org hyperi-io --body arc-native-16x32
-```
-
-A repo overrides the org default with a repo-level variable of the same name, or per job with the `runner-quality` / `runner-test` / `runner-build` / `runner-build-arm64` workflow inputs, which only self-hosted mode reads.
-
-The chain each job takes:
-
-| Job | Chain | Why |
-|---|---|---|
-| Quality, Test, Build | `free` -> `runner-<job>` input (or `test-matrix` for Test) -> `GH_RUNNER_<LANG>` -> `GH_RUNNER_DEFAULT` -> `ubuntu-latest` | needs the language toolchain |
-| Rust Quality | `free` -> `runner-quality` input -> `GH_RUNNER_RUST_QUALITY` -> `GH_RUNNER_RUST` -> `GH_RUNNER_DEFAULT` -> `ubuntu-latest` | fits `arc-native-8x16`, leaving 16x32 to Build |
-| Rust Test | `free` -> `test-matrix` or `runner-test` input -> `GH_RUNNER_RUST_TEST` -> `GH_RUNNER_RUST` -> `GH_RUNNER_DEFAULT` -> `ubuntu-latest` | fits the free runner's 16 GB, so `arc-native-8x16`, leaving 16x32 to Build |
-| Plan, Commit messages | explicit `free`, or no explicit mode and a public payload -> `ubuntu-latest`, else `GH_RUNNER_DEFAULT` | start before Plan resolves the mode. Need only git, python3 and uv |
-| Gate, release tail (x64) | `free` -> `GH_RUNNER_DEFAULT` -> `ubuntu-latest` | need only uv. The tail takes Plan's mode as its `runner-mode` input |
-| arm64 build legs and parity build | `free` -> `ubuntu-26.04-arm`, else `runner-build-arm64` input -> `ubuntu-26.04-arm` | the parity build skips PGO and BOLT, so it takes the same runner |
-| arm64 container leg | `ubuntu-26.04-arm` | arm64 images build natively, never under emulation on x64 |
 
 Plan reads `.hyperi-ci.yaml` inside the `predict-version` composite, which runs every config reader under `uv run --with pyyaml` (version: `tools.pyyaml` in `versions.yaml`). No image needs PyYAML or yq. A config that exists and cannot be read raises a `::warning::` naming the file, and its settings take their defaults.
 
@@ -114,6 +124,8 @@ cargo starts one rustc per CPU whatever the memory. So every Rust stage caps `CA
 
 The limit comes from the tightest cgroup v2 `memory.max` or `memory.high` (past `memory.high` the kernel throttles the cgroup), then cgroup v1 `memory.limit_in_bytes`, then total RAM, and the stage log names the source. `build.rust.jobs: <n>` fixes the count. `CARGO_BUILD_JOBS` already in the environment is never touched, and a cargo-config `[build] jobs` is left alone unless `build.rust.jobs` is set.
 
+## Runner-fit record
+
 Every Rust Build writes `runner-fit.json` at the project root and a table to the job summary. `rust-ci.yml` uploads it as `runner-fit-<os_arch>`, 30 days, apart from `dist/`. It is written only when the workflow names the runner through `HYPERCI_RUNNER_LABEL`, so a local build leaves no file. A failed Build writes one too.
 
 It holds the arch, runner label, CPU model, CPU budget, memory limit and its source, the cargo jobs, the phases (name, seconds, memory peak) and the total. Per-job peak is the highest memory peak divided by the cargo jobs.
@@ -121,7 +133,8 @@ It holds the arch, runner label, CPU model, CPU budget, memory limit and its sou
 The verdict advises and never changes a runner or fails a Build. The `build.rust.runner_fit` tunables set it:
 
 - `status` is `tight` when the peak leaves less than `min_headroom` of the limit free, `fits` otherwise, and `unknown` when the peak or the limit is missing or the `build.rust.runner_fit` block is malformed.
-- `recommended` is the first profile in `profiles` order, for this arch, with a CPU for each cargo job the build ran (at least `min_jobs`) and the memory for that many jobs at the per-job peak with `min_headroom` free. A build that used every CPU is never told to move to fewer. Order the profiles cheapest first.
+- `recommended` is the cheapest profile, for this arch, with a CPU for each cargo job the build ran (at least `min_jobs`) and the memory for that many jobs at the per-job peak with `min_headroom` free. A build that used every CPU is never told to move to fewer.
+- The profiles are the Linux labels in the map pool that holds the build's own label, sized from their `-<cpus>x<gib>` suffix. A label with no suffix, such as `ubuntu-26.04`, is left out. A `profiles` list of `{label, arch, cpus, memory_gib}`, cheapest first, replaces them.
 - `move` is true when that differs from the runner used, and `move_reason` says how.
 - A per-job peak more than `per_job_drift` off `build.rust.memory_per_job_gib`, as a fraction (0.25 is 25%), adds a note naming both.
 
@@ -136,10 +149,10 @@ hyperi-ci runner report hyperi-io/dfe-loader --run 123 --json
 
 Multi-arch builds use a native runner per architecture:
 
-| Arch | Runner | Source var |
-|---|---|---|
-| x86_64 (amd64) | `ubuntu-latest` in free mode, else ARC | `GH_RUNNER_RUST` / `GH_RUNNER_DEFAULT`, `runner-build` input |
-| aarch64 (arm64) | GitHub `ubuntu-26.04-arm` | `runner-build-arm64` input in self-hosted mode |
+| Arch | Map entry |
+|---|---|
+| x86_64 (amd64) | `<pool>.linux-x64`, job key `build` |
+| aarch64 (arm64) | `<pool>.linux-arm64`, job key `build-arm64` |
 
 Each leg builds its own arch, so no build cross-compiles (see [No cross-compilation](#no-cross-compilation)).
 
@@ -158,15 +171,15 @@ The arm64-only row is the parity check (`run-arm64-check`). A merge that WILL sh
 
 ### Windows and macOS
 
-A Rust project ships Windows or macOS binaries by listing the target in `build.rust.targets`, beside its Linux legs. Each leg runs on the label in its variable, else the GitHub-hosted default (`src/hyperi_ci/build_targets.py`).
+A Rust project ships Windows or macOS binaries by listing the target in `build.rust.targets`, beside its Linux legs. Each leg runs on its platform's map entry at the `build` size (`src/hyperi_ci/build_targets.py`).
 
-| Target | Variable | Default | Shipped as |
-|---|---|---|---|
-| `x86_64-pc-windows-msvc` | `GH_RUNNER_WINDOWS` | `windows-2025` | `<bin>-windows-amd64.exe` |
-| `aarch64-apple-darwin` | `GH_RUNNER_MACOS` | `macos-26` | `<bin>-darwin-arm64` |
-| `x86_64-apple-darwin` | `GH_RUNNER_MACOS_INTEL` | `macos-26-intel` | `<bin>-darwin-amd64` |
+| Target | Map platform | Shipped as |
+|---|---|---|
+| `x86_64-pc-windows-msvc` | `windows-x64` | `<bin>-windows-amd64.exe` |
+| `aarch64-apple-darwin` | `macos-arm64` | `<bin>-darwin-arm64` |
+| `x86_64-apple-darwin` | `macos-x64` | `<bin>-darwin-amd64` |
 
-On a private repo a leg left on a GitHub-hosted default fails the Plan, naming its variable, so no billed runner starts. Namespace has no Intel macs, so point `GH_RUNNER_MACOS_INTEL` at the arm64 label to cross-build there.
+Namespace has no Intel macs, so the private `macos-x64` entry names the arm64 label and the leg cross-builds there.
 
 - The `build-os` job builds them plain on every run, GA releases included. PGO and BOLT run on Linux only.
 - jemalloc does not build for msvc, so a Windows leg takes `mimalloc` when the repo declares that feature, else the system allocator ([languages/rust.md](../languages/rust.md)).

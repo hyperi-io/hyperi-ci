@@ -38,17 +38,6 @@ LANGUAGE_WORKFLOWS = ("rust-ci.yml", "python-ci.yml", "ts-ci.yml", "go-ci.yml")
 CHECKS_GATE = "needs.plan.outputs.run-checks == 'true'"
 BUILD_GATE = "needs.plan.outputs.run-build == 'true'"
 
-# GitHub has no `-latest` arm64 label, so the hosted one is pinned once, in
-# the runner_fit table, and every workflow is held to it.
-_DEFAULTS = WORKFLOW_DIR.parents[1] / "src" / "hyperi_ci" / "config" / "defaults.yaml"
-ARM64_RUNNER = next(
-    profile["label"]
-    for profile in yaml.safe_load(_DEFAULTS.read_text(encoding="utf-8"))["build"][
-        "rust"
-    ]["runner_fit"]["profiles"]
-    if profile["arch"] == "arm64"
-)
-
 # Jobs that must exist in every language workflow with the listed gates.
 EXPECTED_JOBS: dict[str, str] = {
     "quality": CHECKS_GATE,
@@ -2108,69 +2097,76 @@ def test_release_tail_uses_shared_workflow(workflow_name: str) -> None:
     )
 
 
+def _sizes(prefix: str) -> dict[str, str]:
+    return {size: f"{prefix}-{size}" for size in ("small", "medium", "large")}
+
+
+#: A runner map in the shape the org variable HYPERCI_RUNNERS holds.
+_RUNNER_MAP = {
+    "private": {
+        "linux-x64": _sizes("arc"),
+        "linux-arm64": _sizes("ns-arm"),
+        "windows-x64": _sizes("ns-win"),
+        "macos-arm64": _sizes("ns-mac"),
+        "macos-x64": _sizes("ns-mac"),
+    },
+    "public": {
+        "linux-x64": _sizes("gh"),
+        "linux-arm64": _sizes("gh-arm"),
+        "windows-x64": _sizes("gh-win"),
+        "macos-arm64": _sizes("gh-mac"),
+        "macos-x64": _sizes("gh-mac"),
+    },
+    "jobs": {"default": "small", "python": {"test": "medium"}},
+}
+
+_MAP = "fromJSON(vars.HYPERCI_RUNNERS || '{}')"
+_PLAN_RUNNERS = "fromJSON(needs.plan.outputs.runners || '{}')"
+
+
 class TestRunnerSelection:
-    """The `runs-on` expressions are duplicated per language, so they drift.
+    """Every runner label comes from the runner map, none from a workflow.
 
-    Runner NAMES are not asserted here and must not be: they live in the
-    `GH_RUNNER_*` org variables, because GitHub evaluates `runs-on` before any of
-    our code runs (issue #99). What is duplicated, and therefore guarded, is the
-    mode check and the fallback chain.
-
-    Plan resolves the mode once (predict-version's runner_mode.py): the caller's
-    input, then GH_RUNNER_MODE, then the repo's visibility. Every later job reads
-    Plan's output. Plan and Commit messages run before that, so they read the
-    payload's visibility themselves. A fork PR runs free, whatever the mode.
+    Plan resolves each job's label once (predict-version's runner_labels.py)
+    and exports them as JSON. Plan and Commit messages run before that, so
+    they index the map themselves. A free run, a public repo with no mode set,
+    and a fork PR take the public pool.
     """
 
-    TAIL = "inputs.runner-default || vars.GH_RUNNER_DEFAULT || 'ubuntu-latest' }}"
     EXPLICIT = "(inputs.runner-mode || vars.GH_RUNNER_MODE)"
-    PRE_PLAN_CHAIN = (
-        "${{ (github.event.pull_request.head.repo.fork || "
+    POOL = (
+        "(github.event.pull_request.head.repo.fork || "
         "(inputs.runner-mode || vars.GH_RUNNER_MODE) == 'free' || "
         "!(inputs.runner-mode || vars.GH_RUNNER_MODE) && "
-        "github.event.repository.visibility == 'public') && 'ubuntu-latest' || "
-        "inputs.runner-default || vars.GH_RUNNER_DEFAULT || 'ubuntu-latest' }}"
+        "github.event.repository.visibility == 'public') && 'public' || 'private'"
     )
-    FREE_AFTER_PLAN = "needs.plan.outputs.runner-mode == 'free' && "
-    GATE_CHAIN = (
-        "${{ needs.plan.outputs.runner-mode == 'free' && 'ubuntu-latest' || "
-        "inputs.runner-default || vars.GH_RUNNER_DEFAULT || 'ubuntu-latest' }}"
+    OVERRIDE = (
+        "fromJSON(inputs.runners-override || vars.HYPERCI_RUNNERS_OVERRIDE || '{}')"
     )
-    RETIRED = (
-        "renovate/",
-        "GH_RUNNER_RENOVATE",
-        "GH_RUNNER_PUBLISH",
-        "GH_RUNNER_ARM64",
-        # Still declared on rust-ci.yml so an old caller starts, but read nowhere.
-        "inputs.runner-arm64-check",
+    SIZE = f"({OVERRIDE}.jobs.default || {_MAP}.jobs.default)"
+    PRE_PLAN = (
+        f"{OVERRIDE}[{POOL}]['linux-x64'][{SIZE}] || "
+        f"{_MAP}[{POOL}]['linux-x64'][{SIZE}]"
     )
-    LANG_VAR = {
-        "rust-ci.yml": "GH_RUNNER_RUST",
-        "python-ci.yml": "GH_RUNNER_PYTHON",
-        "go-ci.yml": "GH_RUNNER_GOLANG",
-        "ts-ci.yml": "GH_RUNNER_TYPESCRIPT",
+    PRE_PLAN_CHAIN = f"${{{{ {PRE_PLAN} }}}}"
+    GATE_CHAIN = f"${{{{ {_PLAN_RUNNERS}.default || {PRE_PLAN} }}}}"
+    LANGUAGE = {
+        "rust-ci.yml": "rust",
+        "python-ci.yml": "python",
+        "go-ci.yml": "golang",
+        "ts-ci.yml": "typescript",
     }
     PRE_PLAN_JOBS = ("plan", "commit-check")
-
-    @staticmethod
-    def _toolchain_runs_on(workflow_name: str) -> list[tuple[str, str]]:
-        """Every (job, runner expression) that needs the language toolchain."""
-        found = []
-        for name, job in _load_workflow(workflow_name)["jobs"].items():
-            if name in ("plan", "commit-check", "gate") or "uses" in job:
-                continue
-            runs_on = str(job.get("runs-on", ""))
-            if runs_on == "${{ matrix.os }}":
-                runs_on = str(job["strategy"]["matrix"]["os"])
-            if "GH_RUNNER" in runs_on:
-                found.append((name, runs_on))
-        return found
+    # A hard-coded runner label inside an expression. The map's own platform
+    # keys, such as 'macos-arm64', are not labels.
+    LABEL = re.compile(
+        r"'(?!(?:windows|macos)-(?:x64|arm64)')"
+        r"(?:ubuntu|windows|macos|arc|nscloud|namespace)-[\w.-]*'"
+    )
 
     @pytest.mark.parametrize("workflow_name", LANGUAGE_WORKFLOWS)
     @pytest.mark.parametrize("job", PRE_PLAN_JOBS)
-    def test_jobs_before_plan_read_the_payload(
-        self, workflow_name: str, job: str
-    ) -> None:
+    def test_jobs_before_plan_index_the_map(self, workflow_name: str, job: str) -> None:
         runs_on = str(_load_workflow(workflow_name)["jobs"][job]["runs-on"])
         assert runs_on == self.PRE_PLAN_CHAIN, (
             f"{workflow_name}.{job}: runs-on must be the pre-Plan chain.\n"
@@ -2180,40 +2176,45 @@ class TestRunnerSelection:
     @pytest.mark.parametrize(
         ("context", "runner"),
         [
-            ({"github.event.repository.visibility": "public"}, "ubuntu-latest"),
-            ({"github.event.repository.visibility": "private"}, "arc"),
-            ({"github.event.repository.visibility": "internal"}, "arc"),
-            ({}, "arc"),
-            ({"vars.GH_RUNNER_MODE": "free"}, "ubuntu-latest"),
-            ({"inputs.runner-mode": "free"}, "ubuntu-latest"),
+            ({"github.event.repository.visibility": "public"}, "gh-small"),
+            ({"github.event.repository.visibility": "private"}, "arc-small"),
+            ({"github.event.repository.visibility": "internal"}, "arc-small"),
+            ({}, "arc-small"),
+            ({"github.event.pull_request.head.repo.fork": True}, "gh-small"),
+            ({"vars.GH_RUNNER_MODE": "free"}, "gh-small"),
+            ({"inputs.runner-mode": "free"}, "gh-small"),
             (
                 {
                     "vars.GH_RUNNER_MODE": "self-hosted",
                     "github.event.repository.visibility": "public",
                 },
-                "arc",
+                "arc-small",
+            ),
+            (
+                {"inputs.runner-mode": "self-hosted", "vars.GH_RUNNER_MODE": "free"},
+                "arc-small",
+            ),
+            (
+                {"vars.HYPERCI_RUNNERS_OVERRIDE": '{"jobs": {"default": "large"}}'},
+                "arc-large",
             ),
             (
                 {
-                    "inputs.runner-mode": "self-hosted",
-                    "vars.GH_RUNNER_MODE": "free",
+                    "inputs.runners-override": json.dumps(
+                        {"private": {"linux-x64": {"small": "arc-canary"}}}
+                    ),
+                    "vars.HYPERCI_RUNNERS_OVERRIDE": '{"jobs": {"default": "large"}}',
                 },
-                "arc",
-            ),
-            # The runner-image canary names each scenario's scale set this way.
-            (
-                {
-                    "inputs.runner-mode": "self-hosted",
-                    "inputs.runner-default": "arc-native-16cpu-canary",
-                },
-                "arc-native-16cpu-canary",
+                "arc-canary",
             ),
             (
                 {
                     "inputs.runner-mode": "free",
-                    "inputs.runner-default": "arc-native-16cpu-canary",
+                    "inputs.runners-override": json.dumps(
+                        {"private": {"linux-x64": {"small": "arc-canary"}}}
+                    ),
                 },
-                "ubuntu-latest",
+                "gh-small",
             ),
         ],
         ids=[
@@ -2221,12 +2222,14 @@ class TestRunnerSelection:
             "private",
             "internal",
             "no-payload-repo",
+            "fork-pr",
             "var-free",
             "input-free",
             "var-self-hosted-beats-public",
             "input-beats-var",
-            "runner-default-beats-var",
-            "free-ignores-runner-default",
+            "repo-override-size",
+            "call-override-beats-repo-override",
+            "free-ignores-a-private-override",
         ],
     )
     def test_the_pre_plan_chain_routes(
@@ -2234,49 +2237,77 @@ class TestRunnerSelection:
     ) -> None:
         # A payload with no repository must never pick a billed runner.
         rendered = _gh_render(
-            self.PRE_PLAN_CHAIN, {"vars.GH_RUNNER_DEFAULT": "arc", **context}
+            self.PRE_PLAN_CHAIN,
+            {"vars.HYPERCI_RUNNERS": json.dumps(_RUNNER_MAP), **context},
         )
         assert rendered == runner
 
+    def test_no_map_leaves_runs_on_empty(self) -> None:
+        # GitHub then fails the job at startup, unbilled, rather than guess.
+        assert _gh_render(self.PRE_PLAN_CHAIN, {}) is None
+
     @pytest.mark.parametrize("workflow_name", [*LANGUAGE_WORKFLOWS, "iac-ci.yml"])
-    def test_runner_default_is_declared_and_reaches_the_tail(
-        self, workflow_name: str
-    ) -> None:
-        # The release tail's jobs read GH_RUNNER_DEFAULT too, so a caller's
-        # runner-default that stopped at the language workflow would miss them.
-        wf = _load_workflow(workflow_name)
-        assert wf[True]["workflow_call"]["inputs"]["runner-default"]["default"] == ""
-        tail = wf["jobs"].get("release-tail")
-        if tail is not None:
-            assert tail["with"]["runner-default"] == "${{ inputs.runner-default }}"
+    def test_the_call_override_is_declared(self, workflow_name: str) -> None:
+        inputs = _load_workflow(workflow_name)[True]["workflow_call"]["inputs"]
+        assert inputs["runners-override"]["default"] == ""
 
     @pytest.mark.parametrize("workflow_name", LANGUAGE_WORKFLOWS)
-    def test_the_gate_reads_plans_mode(self, workflow_name: str) -> None:
+    def test_plan_hands_the_map_to_the_composite(self, workflow_name: str) -> None:
+        plan = _load_workflow(workflow_name)["jobs"]["plan"]
+        predict = next(s for s in plan["steps"] if s.get("id") == "predict")
+        assert predict["with"]["runners"] == "${{ vars.HYPERCI_RUNNERS }}"
+        assert predict["with"]["runners-override"] == (
+            "${{ inputs.runners-override || vars.HYPERCI_RUNNERS_OVERRIDE }}"
+        )
+        assert predict["with"]["language"] == self.LANGUAGE[workflow_name]
+        assert plan["outputs"]["runners"] == "${{ steps.predict.outputs.runners }}"
+
+    @pytest.mark.parametrize("workflow_name", LANGUAGE_WORKFLOWS)
+    def test_every_legacy_runner_input_is_named_when_set(
+        self, workflow_name: str
+    ) -> None:
+        wf = _load_workflow(workflow_name)
+        legacy = [
+            name
+            for name in wf[True]["workflow_call"]["inputs"]
+            if (name.startswith("runner-") and name != "runner-mode")
+            or name == "test-matrix"
+        ]
+        plan = wf["jobs"]["plan"]
+        predict = next(s for s in plan["steps"] if s.get("id") == "predict")
+        template = predict["with"]["ignored-runner-inputs"]
+        rendered = _gh_render(template, {f"inputs.{name}": "x" for name in legacy})
+        assert sorted(str(rendered).split()) == sorted(legacy)
+        assert not str(_gh_render(template, {})).split()
+
+    @pytest.mark.parametrize("workflow_name", LANGUAGE_WORKFLOWS)
+    def test_the_gate_reads_plans_labels_else_the_map(self, workflow_name: str) -> None:
         runs_on = str(_load_workflow(workflow_name)["jobs"]["gate"]["runs-on"])
         assert runs_on == self.GATE_CHAIN
+        context = {"vars.HYPERCI_RUNNERS": json.dumps(_RUNNER_MAP)}
+        planned = {"needs.plan.outputs.runners": '{"default": "planned"}'}
+        assert _gh_render(runs_on, {**context, **planned}) == "planned"
+        # Plan failed before writing its labels.
+        assert _gh_render(runs_on, context) == "arc-small"
 
     @pytest.mark.parametrize("workflow_name", LANGUAGE_WORKFLOWS)
-    def test_toolchain_jobs_read_plans_mode_and_their_own_variable(
-        self, workflow_name: str
+    @pytest.mark.parametrize("job", ("quality", "test", "build"))
+    def test_toolchain_jobs_read_plans_label(
+        self, workflow_name: str, job: str
     ) -> None:
-        # A python job resolving through GH_RUNNER_RUST lands on the wrong image,
-        # and the symptom is a missing toolchain, not a wrong-runner error.
-        mine = self.LANG_VAR[workflow_name]
-        theirs = {v for k, v in self.LANG_VAR.items() if k != workflow_name}
-        jobs = self._toolchain_runs_on(workflow_name)
-        assert jobs, f"{workflow_name}: no toolchain job resolves through GH_RUNNER_*"
-        for job, runs_on in jobs:
-            assert self.FREE_AFTER_PLAN in runs_on, (job, runs_on)
-            assert self.EXPLICIT not in runs_on, (job, runs_on)
-            assert f"vars.{mine}" in runs_on, (job, runs_on)
-            assert not any(f"vars.{other}" in runs_on for other in theirs)
-            assert (
-                "inputs.runner-default || vars.GH_RUNNER_DEFAULT || 'ubuntu-latest'"
-                in runs_on
-            )
+        spec = _load_workflow(workflow_name)["jobs"][job]
+        runs_on = str(spec["runs-on"])
+        if runs_on == "${{ matrix.runner }}":
+            pytest.skip("the build matrix is checked by its env below")
+        if runs_on == "${{ matrix.os }}":
+            runs_on = str(spec["strategy"]["matrix"]["os"])
+        rendered = _gh_render(
+            runs_on, {"needs.plan.outputs.runners": json.dumps({job: "planned"})}
+        )
+        assert rendered in ("planned", ["planned"]), runs_on
 
     @pytest.mark.parametrize("workflow_name", LANGUAGE_WORKFLOWS)
-    def test_build_matrix_runners_read_the_resolved_mode(
+    def test_build_matrix_runners_read_the_resolved_labels(
         self, workflow_name: str
     ) -> None:
         # Build legs take their runner from a step env, which runs-on checks miss.
@@ -2284,42 +2315,31 @@ class TestRunnerSelection:
         for job in _load_workflow(workflow_name)["jobs"].values():
             for step in job.get("steps", []):
                 for key, value in (step.get("env") or {}).items():
-                    if not key.endswith("_RUNNER"):
-                        continue
-                    seen += 1
-                    text = str(value)
-                    hosted = (
-                        f"'{ARM64_RUNNER}'" if "ARM64" in key else "'ubuntu-latest'"
-                    )
-                    assert (
-                        f"steps.predict.outputs.runner-mode == 'free' && {hosted}"
-                        in text
-                    )
-                    if "ARM64" in key:
-                        assert text.endswith(f"'{ARM64_RUNNER}' }}}}"), text
-                        assert "GH_RUNNER" not in text, text
+                    if key.endswith("_RUNNER"):
+                        seen += 1
+                        assert str(value).startswith(
+                            "${{ fromJSON(steps.predict.outputs.runners)"
+                        ), (key, value)
         if workflow_name in ("rust-ci.yml", "go-ci.yml"):
             assert seen, f"{workflow_name}: no build matrix runner found"
 
     @pytest.mark.parametrize(
-        "path",
-        sorted(p for p in WORKFLOW_DIR.glob("*.yml") if p.name != "static-libs.yml"),
-        ids=lambda p: p.name,
+        "path", sorted(WORKFLOW_DIR.glob("*.yml")), ids=lambda p: p.name
     )
-    def test_every_hosted_arm64_label_is_the_runner_table_one(self, path: Path) -> None:
-        # static-libs.yml pins its own older image: its archives set the glibc floor.
-        labels = set(re.findall(r"ubuntu-\d\d\.\d\d-arm\b", path.read_text("utf-8")))
-        assert labels <= {ARM64_RUNNER}, f"{path.name}: {sorted(labels)}"
-
-    @pytest.mark.parametrize(
-        "workflow_name", (*LANGUAGE_WORKFLOWS, "_release-tail.yml", "iac-ci.yml")
-    )
-    def test_retired_routes_are_gone(self, workflow_name: str) -> None:
-        lines = (WORKFLOW_DIR / workflow_name).read_text(encoding="utf-8").splitlines()
-        live = [line for line in lines if not line.lstrip().startswith("#")]
-        for retired in self.RETIRED:
-            hits = [line.strip() for line in live if retired in line]
-            assert not hits, f"{workflow_name}: {retired} is retired: {hits}"
+    def test_no_workflow_names_a_runner_label(self, path: Path) -> None:
+        live = [
+            line.strip()
+            for line in path.read_text(encoding="utf-8").splitlines()
+            if not line.lstrip().startswith("#")
+        ]
+        found = [
+            line
+            for line in live
+            if self.LABEL.search(line)
+            or (line.startswith("runs-on:") and "${{" not in line)
+            or re.search(r"GH_RUNNER_(?!MODE\b)", line)
+        ]
+        assert not found, f"{path.name}: {found}"
 
     @pytest.mark.parametrize(
         "workflow_name", (*LANGUAGE_WORKFLOWS, "_release-tail.yml", "iac-ci.yml")
@@ -2348,60 +2368,91 @@ class TestRunnerSelection:
             )
 
 
-class TestReleaseTailRunnerMode:
-    """issue #442: the tail read `vars.GH_RUNNER_MODE` alone, so a caller's
-    `runner-mode: free` stopped at the language workflow and the release jobs
-    still landed on ARC. The tail now takes Plan's resolved mode as its input.
+class TestReleaseTailRunners:
+    """The tail runs on the caller Plan's labels, else on the legacy pair via the map.
+
+    A consumer pinned to an older language workflow still calls the tail at
+    @main, passing runner-mode and runner-default but no runners.
     """
 
     TAIL = "_release-tail.yml"
-    FORWARD = "${{ needs.plan.outputs.runner-mode }}"
-    CHAIN = (
-        "${{ inputs.runner-mode == 'free' && 'ubuntu-latest' || "
-        "inputs.runner-default || vars.GH_RUNNER_DEFAULT || 'ubuntu-latest' }}"
+    X64_JOBS = (
+        "container-plan",
+        "container",
+        "prepare",
+        "prepare-failed",
+        "tag-and-release",
     )
+    NEW_RUNNERS = json.dumps({"default": "x64", "container-arm64": "native-arm64"})
 
-    def test_the_tail_declares_an_optional_runner_mode_input(self) -> None:
-        # A required input fails every caller that predates it at startup.
-        wf = _load_workflow(self.TAIL)
-        on = wf.get("on") or wf.get(True, {})
-        spec = on["workflow_call"]["inputs"].get("runner-mode")
-        assert spec is not None, f"{self.TAIL}: workflow_call has no runner-mode"
-        assert spec.get("type") == "string"
-        assert spec.get("required", False) is False
-        assert spec.get("default") == ""
+    def _render(self, job: str, context: dict[str, str]) -> object:
+        runs_on = str(_load_workflow(self.TAIL)["jobs"][job]["runs-on"])
+        return _gh_render(
+            runs_on, {"vars.HYPERCI_RUNNERS": json.dumps(_RUNNER_MAP), **context}
+        )
+
+    def test_the_legacy_inputs_stay_and_runners_is_optional(self) -> None:
+        inputs = _load_workflow(self.TAIL)[True]["workflow_call"]["inputs"]
+        assert inputs["runners"].get("required", False) is False
+        assert {"runner-mode", "runner-default"} <= inputs.keys()
+
+    @pytest.mark.parametrize("job", X64_JOBS)
+    @pytest.mark.parametrize(
+        ("context", "runner"),
+        [
+            ({"inputs.runners": json.dumps({"default": "x64"})}, "x64"),
+            (
+                {"inputs.runner-mode": "self-hosted", "inputs.runner-default": "pin"},
+                "pin",
+            ),
+            (
+                {"inputs.runner-mode": "free", "inputs.runner-default": "ubuntu-x"},
+                "gh-small",
+            ),
+            ({"inputs.runner-mode": "self-hosted"}, "arc-small"),
+        ],
+        ids=["plan-labels", "legacy-label", "legacy-free", "legacy-map"],
+    )
+    def test_every_x64_tail_job_resolves(
+        self, job: str, context: dict[str, str], runner: str
+    ) -> None:
+        assert self._render(job, context) == runner
 
     @pytest.mark.parametrize(
-        "job",
-        ("container-plan", "container", "prepare", "prepare-failed", "tag-and-release"),
+        ("context", "runner"),
+        [
+            (
+                {"matrix.platform": "linux/arm64", "inputs.runners": NEW_RUNNERS},
+                "native-arm64",
+            ),
+            ({"matrix.platform": "linux/amd64", "inputs.runners": NEW_RUNNERS}, "x64"),
+            (
+                {
+                    "matrix.platform": "linux/arm64",
+                    "inputs.runner-mode": "self-hosted",
+                    "inputs.runner-default": "pin",
+                },
+                "ns-arm-small",
+            ),
+        ],
+        ids=["arm64", "amd64", "legacy-arm64"],
     )
-    def test_every_x64_tail_job_reads_the_callers_mode(self, job: str) -> None:
-        runs_on = str(_load_workflow(self.TAIL)["jobs"][job]["runs-on"])
-        assert runs_on == self.CHAIN, f"{self.TAIL}.{job}: {runs_on}"
-
-    def test_the_arm64_container_leg_runs_on_a_native_arm64_runner(self) -> None:
-        """issue #709: an arm64 image builds on arm64, never under QEMU on x64."""
-        runs_on = str(_load_workflow(self.TAIL)["jobs"]["container-build"]["runs-on"])
-        assert runs_on.startswith(
-            f"${{{{ matrix.platform == 'linux/arm64' && '{ARM64_RUNNER}' || ("
-        ), runs_on
-        assert self.CHAIN.removeprefix("${{ ").removesuffix(" }}") in runs_on
-
-    @pytest.mark.parametrize("workflow_name", LANGUAGE_WORKFLOWS)
-    def test_the_language_workflow_forwards_the_resolved_mode(
-        self, workflow_name: str
+    def test_the_arm64_container_leg_runs_on_a_native_arm64_runner(
+        self, context: dict[str, str], runner: str
     ) -> None:
-        wf = _load_workflow(workflow_name)
-        on = wf.get("on") or wf.get(True, {})
-        assert "runner-mode" in on["workflow_call"]["inputs"]
+        """issue #709: an arm64 image builds on arm64, never under QEMU on x64."""
+        assert self._render("container-build", context) == runner
+
+    @pytest.mark.parametrize("workflow_name", [*LANGUAGE_WORKFLOWS, "ci.yml"])
+    def test_every_caller_passes_plans_labels(self, workflow_name: str) -> None:
         calls = [
-            (name, job)
-            for name, job in wf["jobs"].items()
+            job
+            for job in _load_workflow(workflow_name)["jobs"].values()
             if self.TAIL in str(job.get("uses", ""))
         ]
         assert calls, f"{workflow_name}: no job calls {self.TAIL}"
-        for name, job in calls:
-            assert job.get("with", {}).get("runner-mode") == self.FORWARD, name
+        for job in calls:
+            assert job["with"]["runners"] == "${{ needs.plan.outputs.runners }}"
 
 
 def test_every_workflow_pins_the_cli_interpreter() -> None:
@@ -3240,7 +3291,7 @@ class TestIacWorkflow:
     """iac-ci.yml lints an IaC-only repo and does nothing else.
 
     It takes no secrets and builds, tags and publishes nothing, so a caller can
-    run it on a fork PR, and its one job follows the default runner chain.
+    run it on a fork PR, and its one job follows the pre-Plan chain.
     """
 
     @staticmethod
@@ -3252,7 +3303,7 @@ class TestIacWorkflow:
         assert list(jobs) == ["iac"], list(jobs)
         return jobs["iac"]
 
-    def test_the_job_follows_the_default_runner_chain(self) -> None:
+    def test_the_job_follows_the_pre_plan_chain(self) -> None:
         assert self._job()["runs-on"] == TestRunnerSelection.PRE_PLAN_CHAIN
 
     def test_it_declares_no_secrets_and_reads_only_contents(self) -> None:
@@ -3338,9 +3389,16 @@ RELEASE_GROUP = (
 CANCEL_IN_PROGRESS = "${{ !(" + RELEASE_RUN + ") }}"
 
 _TOKEN = re.compile(
-    r"\s*(?:(?P<str>'(?:[^']|'')*')|(?P<op>\|\||&&|==|!=|!|\(|\)|,)"
-    r"|(?P<name>[A-Za-z_][\w.-]*))"
+    r"\s*(?:(?P<str>'(?:[^']|'')*')|(?P<op>\|\||&&|==|!=|!|\(|\)|\[|\]|,)"
+    r"|(?P<name>[A-Za-z_][\w.-]*)|(?P<prop>(?:\.[A-Za-z_][\w-]*)+))"
 )
+
+
+def _gh_index(value: object, key: object) -> object:
+    """Look up a property as GitHub does: anything missing reads as null."""
+    if isinstance(value, dict):
+        return value.get(_gh_str(key))
+    return None
 
 
 def _gh_number(value: object) -> float:
@@ -3388,12 +3446,24 @@ def _gh_eval(expression: str, context: dict[str, object]) -> object:
         pos += 1
         return tokens[pos - 1]
 
+    def postfix(value: object) -> object:
+        while peek() == "[" or (peek() or "").startswith("."):
+            token = take()
+            if token == "[":
+                key = either()
+                assert take() == "]"
+                value = _gh_index(value, key)
+            else:
+                for part in token[1:].split("."):
+                    value = _gh_index(value, part)
+        return value
+
     def primary() -> object:
         token = take()
         if token == "(":
             value = either()
             assert take() == ")"
-            return value
+            return postfix(value)
         if token.startswith("'"):
             return token[1:-1].replace("''", "'")
         if token in ("true", "false"):
@@ -3413,9 +3483,11 @@ def _gh_eval(expression: str, context: dict[str, object]) -> object:
                 text = _gh_str(args[0])
                 for i, arg in enumerate(args[1:]):
                     text = text.replace(f"{{{i}}}", _gh_str(arg))
-                return text
+                return postfix(text)
+            if token.lower() == "fromjson":
+                return postfix(json.loads(_gh_str(args[0])))
             raise AssertionError(f"function this model cannot run: {token}")
-        return context.get(token)
+        return postfix(context.get(token))
 
     def compare() -> object:
         left = primary()

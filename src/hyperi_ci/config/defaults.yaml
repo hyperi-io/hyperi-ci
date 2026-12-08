@@ -56,10 +56,9 @@ project:
 # an undeclared repo is never read as public OSS.
 classification: ""
 
-# Runner selection is NOT configured here. The reusable workflows resolve it
-# from the GH_RUNNER_* org variables and their own `runner-*` inputs; ARC vs
-# free is a workflow-level decision. A `runners:` block in .hyperi-ci.yaml is
-# read by nothing.
+# Runner selection is NOT configured here. The reusable workflows read it from
+# the HYPERCI_RUNNERS org variable (docs/runtime/runners.md). A `runners:` block
+# in .hyperi-ci.yaml is read by nothing.
 
 # Quality Checks
 quality:
@@ -461,12 +460,9 @@ build:
       min_headroom: 0.2
       min_jobs: 2
       per_job_drift: 0.25
-      # Cheapest first, as the live runner sets size them.
-      profiles:
-        - {label: arc-native-4x8, arch: amd64, cpus: 4, memory_gib: 8}
-        - {label: arc-native-8x16, arch: amd64, cpus: 8, memory_gib: 16}
-        - {label: arc-native-16x32, arch: amd64, cpus: 16, memory_gib: 32}
-        - {label: ubuntu-26.04-arm, arch: arm64, cpus: 4, memory_gib: 15.6}
+      # Profiles come from the HYPERCI_RUNNERS pool that holds the build's
+      # label. A `profiles` list of {label, arch, cpus, memory_gib}, cheapest
+      # first, replaces them.
     # LLVM major for bolt-NN / lld-NN / clang-NN, shimmed ahead of the runner's
     # own unversioned ld.lld and clang. HYPERCI_LLVM_VERSION beats this key, and
     # versions.yaml `runtimes.llvm` is the default, so no value is set here.

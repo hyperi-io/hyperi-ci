@@ -65,10 +65,31 @@ _UV_CACHE = (
 #: The composite's own input default, which versions.yaml keeps in step.
 _INPUTS = {
     "inputs.pyyaml-version": tool_version("pyyaml"),
-    "inputs.windows-runner": "",
-    "inputs.macos-runner": "",
-    "inputs.macos-intel-runner": "",
     "github.event.repository.private": "false",
+}
+
+
+def _sizes(prefix: str) -> dict[str, str]:
+    return {size: f"{prefix}-{size}" for size in ("small", "medium", "large")}
+
+
+#: A runner map in the shape the org variable holds.
+_MAP = {
+    "private": {
+        "linux-x64": _sizes("arc"),
+        "linux-arm64": _sizes("ns-arm"),
+        "windows-x64": _sizes("ns-win"),
+        "macos-arm64": _sizes("ns-mac"),
+        "macos-x64": _sizes("ns-mac"),
+    },
+    "public": {
+        "linux-x64": {s: "ubuntu-24.04" for s in ("small", "medium", "large")},
+        "linux-arm64": {s: "ubuntu-24.04-arm" for s in ("small", "medium", "large")},
+        "windows-x64": {s: "windows-2025" for s in ("small", "medium", "large")},
+        "macos-arm64": {s: "macos-26" for s in ("small", "medium", "large")},
+        "macos-x64": {s: "macos-26-intel" for s in ("small", "medium", "large")},
+    },
+    "jobs": {"default": "small", "rust": {"build": "large"}},
 }
 
 #: The interpreter the reader step hands every config-reading step.
@@ -965,22 +986,6 @@ class TestAPython3WithoutPyYAML:
     def test_the_rust_targets_are_read(
         self, released_head: Path, bare_python3: Path
     ) -> None:
-        _rust_repo(
-            released_head,
-            f"build:\n  rust:\n    targets:\n      - {_AMD64}\n",
-        )
-        outputs, stdout = self._step("targets", {}, released_head, bare_python3)
-        assert outputs == {
-            "rust-targets": _AMD64,
-            "os-build-matrix": '{"include": []}',
-            "os-test-include": "[]",
-            "has-os-legs": "false",
-        }
-        assert f"::notice title=rust targets::{_AMD64}" in stdout
-
-    def test_windows_and_macos_targets_get_hosted_legs(
-        self, released_head: Path, bare_python3: Path
-    ) -> None:
         listed = [_AMD64, "x86_64-pc-windows-msvc", "aarch64-apple-darwin", "riscv"]
         _rust_repo(
             released_head,
@@ -988,81 +993,12 @@ class TestAPython3WithoutPyYAML:
             + "".join(f"      - {t}\n" for t in listed),
         )
         outputs, stdout = self._step("targets", {}, released_head, bare_python3)
-        assert json.loads(outputs["os-build-matrix"]) == {
-            "include": [
-                {
-                    "target": "x86_64-pc-windows-msvc",
-                    "runner": "windows-2025",
-                    "os_arch": "windows-amd64",
-                },
-                {
-                    "target": "aarch64-apple-darwin",
-                    "runner": "macos-26",
-                    "os_arch": "darwin-arm64",
-                },
-            ]
+        assert outputs == {
+            "rust-targets": " ".join(listed),
+            "os-targets": "x86_64-pc-windows-msvc aarch64-apple-darwin",
+            "has-os-legs": "true",
         }
-        assert json.loads(outputs["os-test-include"]) == [
-            {"os": "windows-2025"},
-            {"os": "macos-26"},
-        ]
-        assert outputs["has-os-legs"] == "true"
         assert "::warning title=rust targets::no CI leg builds riscv" in stdout
-
-    @pytest.mark.parametrize(
-        ("runners", "failed", "named"),
-        [
-            ({}, True, "GH_RUNNER_WINDOWS and GH_RUNNER_MACOS"),
-            ({"inputs.windows-runner": "nscloud-windows"}, True, "GH_RUNNER_MACOS"),
-            (
-                {
-                    "inputs.windows-runner": "windows-latest",
-                    "inputs.macos-runner": "ns",
-                },
-                True,
-                "GH_RUNNER_WINDOWS",
-            ),
-            (
-                {
-                    "inputs.windows-runner": "nscloud-windows",
-                    "inputs.macos-runner": "ns",
-                },
-                False,
-                "",
-            ),
-        ],
-    )
-    def test_a_private_repo_refuses_hosted_os_legs(
-        self,
-        released_head: Path,
-        bare_python3: Path,
-        runners: dict[str, str],
-        failed: bool,
-        named: str,
-    ) -> None:
-        listed = ["x86_64-pc-windows-msvc", "aarch64-apple-darwin"]
-        _rust_repo(
-            released_head,
-            "build:\n  rust:\n    targets:\n"
-            + "".join(f"      - {t}\n" for t in listed),
-        )
-        outputs, stdout = _run_step(
-            "targets",
-            {"github.event.repository.private": "true", **runners},
-            released_head,
-            env=self.ENV,
-            path_first=bare_python3,
-            returncode=1 if failed else 0,
-        )
-        refused = "::error title=GitHub-hosted runner on a private repo::"
-        assert (refused in stdout) is failed
-        if failed:
-            assert f"Set {named} to an ARC or Namespace label" in stdout
-        else:
-            assert json.loads(outputs["os-test-include"]) == [
-                {"os": "nscloud-windows"},
-                {"os": "ns"},
-            ]
 
     @pytest.mark.parametrize(
         ("targets", "expected"),
@@ -1190,12 +1126,7 @@ class TestUvCannotSupplyPyYAML:
         outputs, stdout = _run_step(
             "targets", {}, released_head, env=broken_uv, path_first=bare_python3
         )
-        assert outputs == {
-            "rust-targets": "",
-            "os-build-matrix": '{"include": []}',
-            "os-test-include": "[]",
-            "has-os-legs": "false",
-        }
+        assert outputs == {"rust-targets": "", "os-targets": "", "has-os-legs": "false"}
         assert "::warning title=rust targets::.hyperi-ci.yaml could not be read" in (
             stdout
         )
@@ -1293,6 +1224,134 @@ class TestTheRustTargetsStep:
         targets, stdout = _targets(released_head)
         assert targets == ""
         assert "build.rust.targets must be a list" in stdout
+
+
+def _runners(
+    *,
+    runner_map: str = json.dumps(_MAP),
+    override: str = "",
+    mode: str = "self-hosted",
+    private: str = "true",
+    os_targets: str = "",
+    ignored: str = "",
+    repo: Path,
+    returncode: int = 0,
+) -> tuple[dict[str, str], str]:
+    return _run_step(
+        "runners",
+        {
+            "github.event.repository.private": private,
+            "inputs.runners": runner_map,
+            "inputs.runners-override": override,
+            "steps.mode.outputs.runner-mode": mode,
+            "inputs.language": "rust",
+            "steps.targets.outputs.os-targets": os_targets,
+            "inputs.ignored-runner-inputs": ignored,
+        },
+        repo,
+        returncode=returncode,
+    )
+
+
+class TestTheRunnersStep:
+    """Every job's runner comes from the map, and a private repo never pays."""
+
+    def test_a_private_run_takes_the_private_pool(self, tmp_path: Path) -> None:
+        outputs, stdout = _runners(
+            os_targets="x86_64-pc-windows-msvc aarch64-apple-darwin", repo=tmp_path
+        )
+        runners = json.loads(outputs["runners"])
+        assert runners["default"] == "arc-small"
+        assert runners["build"] == "arc-large"
+        assert runners["build-arm64"] == "ns-arm-small"
+        assert json.loads(outputs["os-build-matrix"]) == {
+            "include": [
+                {
+                    "target": "x86_64-pc-windows-msvc",
+                    "runner": "ns-win-large",
+                    "os_arch": "windows-amd64",
+                },
+                {
+                    "target": "aarch64-apple-darwin",
+                    "runner": "ns-mac-large",
+                    "os_arch": "darwin-arm64",
+                },
+            ]
+        }
+        assert json.loads(outputs["os-test-include"]) == [
+            {"os": "ns-win-large"},
+            {"os": "ns-mac-large"},
+        ]
+        assert "::notice title=runners (private)::" in stdout
+
+    def test_a_free_public_run_takes_the_public_pool(self, tmp_path: Path) -> None:
+        outputs, _ = _runners(mode="free", private="false", repo=tmp_path)
+        assert json.loads(outputs["runners"])["default"] == "ubuntu-24.04"
+        assert json.loads(outputs["os-build-matrix"]) == {"include": []}
+        assert outputs["os-test-include"] == "[]"
+
+    @pytest.mark.parametrize(
+        ("runner_map", "override", "mode", "error"),
+        [
+            ("", "", "self-hosted", "HYPERCI_RUNNERS is not set"),
+            ("{", "", "self-hosted", "HYPERCI_RUNNERS is not valid JSON"),
+            (
+                json.dumps({**_MAP, "private": {}}),
+                "",
+                "self-hosted",
+                "HYPERCI_RUNNERS has no private.linux-x64.small",
+            ),
+            (json.dumps(_MAP), "", "free", "runner-mode free takes GitHub's runners"),
+            (
+                json.dumps(_MAP),
+                '{"private": {"macos-x64": {"small": "macos-15"}}}',
+                "self-hosted",
+                "GitHub bills private.macos-x64.small",
+            ),
+        ],
+    )
+    def test_a_private_repo_fails_on_a_bad_or_billed_map(
+        self, tmp_path: Path, runner_map: str, override: str, mode: str, error: str
+    ) -> None:
+        outputs, stdout = _runners(
+            runner_map=runner_map,
+            override=override,
+            mode=mode,
+            repo=tmp_path,
+            returncode=1,
+        )
+        assert error in stdout
+        assert stdout.count("::error") == 1
+
+    @pytest.mark.parametrize(
+        ("override", "mode"),
+        [
+            ('{"allow_paid": true}', "free"),
+            (
+                '{"allow_paid": true, "private": {"linux-x64": {"small": "ubuntu-24.04"}}}',
+                "self-hosted",
+            ),
+        ],
+    )
+    def test_allow_paid_in_the_override_lets_a_private_repo_pay(
+        self, tmp_path: Path, override: str, mode: str
+    ) -> None:
+        outputs, _ = _runners(override=override, mode=mode, repo=tmp_path)
+        assert json.loads(outputs["runners"])["default"] == "ubuntu-24.04"
+
+    def test_a_billed_private_entry_does_not_fail_a_public_repo(
+        self, tmp_path: Path
+    ) -> None:
+        billed = {**_MAP, "private": {**_MAP["private"], "macos-x64": _sizes("macos")}}
+        _runners(runner_map=json.dumps(billed), private="false", repo=tmp_path)
+
+    def test_a_runner_input_is_named_and_ignored(self, tmp_path: Path) -> None:
+        outputs, stdout = _runners(ignored=" runner-build  test-matrix ", repo=tmp_path)
+        assert json.loads(outputs["runners"])["build"] == "arc-large"
+        assert (
+            "::warning title=runner inputs ignored::runner-build test-matrix no longer"
+            in stdout
+        )
 
 
 class TestAChoreMergeThatEditsCode:

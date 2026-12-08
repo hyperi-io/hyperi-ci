@@ -189,7 +189,9 @@ def inherit_member_licences(
 
     """
     workspace = tomlkit.parse(cargo).get("workspace")
-    shared = workspace.get("package") if workspace is not None else None
+    if workspace is None:
+        return []
+    shared = workspace.get("package")
     if shared is None:
         return []
     key = next((k for k in ("license", "license-file") if k in shared), None)

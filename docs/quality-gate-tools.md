@@ -245,7 +245,7 @@ compose-config resolves every file alone first. A file named `docker-compose.<x>
 ## Where lint-iac runs
 
 - **Inside `hyperi-ci run quality`**, for a language repo. Every dimension runs except dockerfile (hadolint already runs in the stage) and checkov. One umbrella mode, `quality.iac`, decides whether a gate failure fails the stage. It ships `warn`, which caps every tool at `warn`: findings show as warnings and the stage passes. `blocking` runs each tool at its own mode from the table, so a blocking tool's failure fails the stage. `disabled` skips lint-iac.
-- **In `iac-ci.yml`**, for a repo with no language pipeline. It runs `hyperi-ci lint-iac .` with every dimension, checkov included, on the `GH_RUNNER_DEFAULT` runner. It takes no secrets and builds, tags and publishes nothing. `quality.iac` does not apply there.
+- **In `iac-ci.yml`**, for a repo with no language pipeline. It runs `hyperi-ci lint-iac .` with every dimension, checkov included, on the runner map's `jobs.default` runner ([runtime/runners.md](runtime/runners.md#the-runner-map)). It takes no secrets and builds, tags and publishes nothing. `quality.iac` does not apply there.
 
 ```yaml
 # .github/workflows/ci.yml in an IaC-only repo
