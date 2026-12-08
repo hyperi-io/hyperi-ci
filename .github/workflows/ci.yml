@@ -133,8 +133,7 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
         with:
-          enable-cache: true
-          save-cache: false
+          enable-cache: false
       - name: Set up Python
         run: uv python install 3.15
       - name: Install dependencies
@@ -160,10 +159,8 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
         with:
-          # The one job per run that saves the uv cache. Every other job restores only,
-          # because parallel savers on one key warn "Unable to reserve cache".
-          enable-cache: true
-          save-cache: true
+          # Off in every job: on ARC, UV_CACHE_DIR is the NFS cache all pods share, and setup-uv archives it whole.
+          enable-cache: false
 
       - name: Set up Python
         run: uv python install 3.15
@@ -225,8 +222,7 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
         with:
-          enable-cache: true
-          save-cache: false
+          enable-cache: false
 
       - name: Set up Python
         run: uv python install 3.15
@@ -288,8 +284,7 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
         with:
-          enable-cache: true
-          save-cache: false
+          enable-cache: false
 
       - name: Set up Python
         run: uv python install 3.15
@@ -359,8 +354,7 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
         with:
-          enable-cache: true
-          save-cache: false
+          enable-cache: false
 
       - name: Set up Python
         run: uv python install 3.15
@@ -430,8 +424,7 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
         with:
-          enable-cache: true
-          save-cache: false
+          enable-cache: false
       - name: Set up Python
         run: uv python install 3.15
       - name: Install dependencies
