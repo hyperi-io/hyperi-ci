@@ -7,9 +7,10 @@
 """What a Rust repo ships, read from its files without cargo.
 
 The Rust Plan skips the PGO and BOLT jobs for a repo that ships neither a
-binary nor a maturin binding (issue #1038). Plan has no cargo, and the
-predict-version composite loads this module by path where hyperi-ci is not
-installed, so it imports nothing heavier than :mod:`hyperi_ci.project_config`.
+binary nor a maturin binding (issue #1038), or has no PGO workload (#1050).
+Plan has no cargo, and the predict-version composite loads this module by path
+where hyperi-ci is not installed, so it imports nothing heavier than
+:mod:`hyperi_ci.project_config`.
 """
 
 # KEEP: predict-version loads this file by path on the runner's python3, which
@@ -24,6 +25,11 @@ from hyperi_ci.project_config import setting
 
 BINDINGS_ENABLED_KEY = "build.python_bindings.enabled"
 BINDINGS_PATHS_KEY = "build.python_bindings.paths"
+PGO_KEY = "build.rust.optimize.pgo"
+
+# Every Rust app on the fleet that profiles keeps its workload at this path, so
+# a release can find one without the project naming it.
+CONVENTIONAL_WORKLOAD_SCRIPT = "scripts/pgo-workload.sh"
 
 
 def _load_toml(path: Path) -> dict[str, Any] | None:
@@ -127,3 +133,39 @@ def crate_only(root: Path) -> bool:
     if not (root / "Cargo.toml").is_file():
         return False
     return not declares_binaries(root) and not ships_bindings(root)
+
+
+def pgo_skip_reason(root: Path) -> str:
+    """Return why a release of this repo runs no PGO, or empty when it does.
+
+    Reads ``build.rust.optimize.pgo`` the way
+    :func:`hyperi_ci.languages.rust.optimize.resolve_optimization_profile`
+    does: PGO defaults on when a workload exists, and a workload is
+    ``workload_cmd`` or the conventional script.
+
+    Args:
+        root: The repo root.
+
+    Returns:
+        A short reason for a notice, or ``""``.
+
+    """
+    pgo, _ = setting(root, PGO_KEY)
+    pgo = pgo if isinstance(pgo, dict) else {}
+    workload = (
+        pgo.get("workload_cmd") or (root / CONVENTIONAL_WORKLOAD_SCRIPT).is_file()
+    )
+    if not workload:
+        return f"no PGO workload ({CONVENTIONAL_WORKLOAD_SCRIPT} or {PGO_KEY}.workload_cmd)"
+    if not pgo.get("enabled", True):
+        return f"{PGO_KEY}.enabled is false"
+    return ""
+
+
+def plain_release_reason(root: Path) -> str:
+    """Return why a release of this Rust repo builds plain, or empty for phased."""
+    if not (root / "Cargo.toml").is_file():
+        return ""
+    if crate_only(root):
+        return "no bin target and no maturin binding"
+    return pgo_skip_reason(root)

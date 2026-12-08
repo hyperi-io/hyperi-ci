@@ -1537,18 +1537,18 @@ class TestArm64Parity:
         parity = wf["jobs"]["plan"]["outputs"]["run-arm64-parity"]
         assert "steps.predict.outputs.run-build != 'true'" in parity
 
-    def test_a_crate_only_release_builds_plain(self) -> None:
-        # issue #1038: a crate ships source, so its release runs one plain leg
-        # per arch instead of PGO and BOLT jobs that only do setup.
+    def test_a_release_with_no_pgo_builds_plain(self) -> None:
+        # A crate (#1038) or a repo with no PGO workload (#1050) releases on one
+        # plain leg per arch, not PGO and BOLT jobs that each build plain.
         outputs = _load_workflow("rust-ci.yml")["jobs"]["plan"]["outputs"]
-        skip = "steps.predict.outputs.crate-only != 'true'"
+        skip = "steps.predict.outputs.plain-release != 'true'"
         assert outputs["run-phased-build"].rstrip(" }").endswith(f"&& {skip}")
         assert f"&& {skip})" in outputs["run-plain-build"]
         action = yaml.safe_load(
             (ACTIONS_DIR / "predict-version" / "action.yml").read_text(encoding="utf-8")
         )
-        assert action["outputs"]["crate-only"]["value"] == (
-            "${{ steps.shape.outputs.crate-only }}"
+        assert action["outputs"]["plain-release"]["value"] == (
+            "${{ steps.shape.outputs.plain-release }}"
         )
         assert (ACTIONS_DIR / "predict-version" / "crate_shape.py").is_file()
 

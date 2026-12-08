@@ -163,7 +163,7 @@ build:
         enabled: false
 ```
 
-Library crates (no `[[bin]]`) skip this whole path. Consumers choose their own build profile when compiling from crates.io source. hyperi-ci detects library-only crates and applies no allocator/LTO overrides or PGO. A repo with no bin target and no maturin binding releases with one plain build leg per arch, never the PGO and BOLT jobs.
+Library crates (no `[[bin]]`) skip this whole path. Consumers choose their own build profile when compiling from crates.io source. hyperi-ci detects library-only crates and applies no allocator/LTO overrides or PGO. A repo with no bin target and no maturin binding releases with one plain build leg per arch, never the PGO and BOLT jobs. So does a repo with no PGO workload (no `scripts/pgo-workload.sh` and no `pgo.workload_cmd`) or with `pgo.enabled: false`.
 
 ## See also
 

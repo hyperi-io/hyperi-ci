@@ -4,13 +4,19 @@
 #
 # License:   BUSL-1.1 - HYPERI PTY LIMITED
 # Copyright: (c) 2026 HYPERI PTY LIMITED
-"""Which Rust repos ship source alone, so a release skips PGO and BOLT (#1038)."""
+"""Which Rust releases run no PGO, so they skip the PGO and BOLT jobs (#1038, #1050)."""
 
 from pathlib import Path
 
 import pytest
 
-from hyperi_ci.crate_shape import crate_only, declares_binaries, ships_bindings
+from hyperi_ci.crate_shape import (
+    CONVENTIONAL_WORKLOAD_SCRIPT,
+    crate_only,
+    declares_binaries,
+    plain_release_reason,
+    ships_bindings,
+)
 
 _LIB = '[package]\nname = "lib"\nversion = "0.1.0"\n'
 _MATURIN = '[build-system]\nbuild-backend = "maturin"\n'
@@ -165,3 +171,53 @@ def test_crate_only_needs_neither(
     tmp_path: Path, files: dict[str, str], expected: bool
 ) -> None:
     assert crate_only(_tree(tmp_path, files)) is expected
+
+
+_SCRIPT = {CONVENTIONAL_WORKLOAD_SCRIPT: "#!/bin/bash\n"}
+_BIN = {"Cargo.toml": _LIB, "src/main.rs": ""}
+
+
+def _pgo(body: str) -> dict[str, str]:
+    return {".hyperi-ci.yaml": f"build:\n  rust:\n    optimize:\n      pgo:\n{body}"}
+
+
+@pytest.mark.parametrize(
+    ("files", "reason"),
+    [
+        (_BIN | _SCRIPT, ""),
+        (_BIN | _pgo("        workload_cmd: ./bench\n"), ""),
+        (_BIN | _pgo("        enabled: true\n        workload_cmd: ./bench\n"), ""),
+        ({"Cargo.toml": _LIB, "py/pyproject.toml": _MATURIN} | _SCRIPT, ""),
+        (_BIN, "no PGO workload"),
+        (_BIN | _pgo("        enabled: true\n"), "no PGO workload"),
+        (_BIN | _pgo('        workload_cmd: ""\n'), "no PGO workload"),
+        (_BIN | _SCRIPT | _pgo("        enabled: false\n"), "enabled is false"),
+        (
+            _BIN
+            | {".hyperi-ci.yaml": "build:\n  rust:\n    optimize:\n      pgo: on\n"},
+            "no PGO workload",
+        ),
+        ({"Cargo.toml": _LIB} | _SCRIPT, "no bin target and no maturin binding"),
+        ({"pyproject.toml": _MATURIN} | _SCRIPT, ""),
+        ({}, ""),
+    ],
+    ids=[
+        "script",
+        "workload-cmd",
+        "enabled-with-cmd",
+        "binding-with-script",
+        "no-workload",
+        "enabled-without-workload",
+        "empty-workload-cmd",
+        "turned-off",
+        "pgo-not-a-mapping",
+        "crate",
+        "not-rust",
+        "empty",
+    ],
+)
+def test_a_release_builds_plain_when_it_runs_no_pgo(
+    tmp_path: Path, files: dict[str, str], reason: str
+) -> None:
+    found = plain_release_reason(_tree(tmp_path, files))
+    assert (found == "") if not reason else (reason in found)
