@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Any
 
 from hyperi_ci.common import info, warn
+from hyperi_ci.crate_shape import CONVENTIONAL_WORKLOAD_SCRIPT
 
 # jemalloc at every channel, so an alpha binary profiles like a release one.
 # Fat LTO costs 5-10 min per CI run, so it starts at beta.
@@ -141,9 +142,6 @@ def cargo_feature_args(
     return ["--features", ",".join(merged)] if merged else []
 
 
-# Every Rust app on the fleet that profiles keeps its workload at this path, so
-# a release can find one without the project naming it.
-CONVENTIONAL_WORKLOAD_SCRIPT = "scripts/pgo-workload.sh"
 CONVENTIONAL_WORKLOAD_CMD = f"bash {CONVENTIONAL_WORKLOAD_SCRIPT}"
 
 

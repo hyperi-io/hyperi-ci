@@ -52,6 +52,7 @@ Which Build jobs a Rust run gets:
 | PR, push to main, validate-only dispatch | yes | - | - | - |
 | Prerelease (alpha, beta), release candidate `X.Y.Z-rc.N` | yes, no PGO or BOLT | - | - | - |
 | GA release, `hyperi-ci promote`, hotfix, or dispatch with `optimize-tier: release` | - | yes | yes | yes |
+| Any of those with no PGO workload, or no bin target and no maturin binding | yes, no PGO or BOLT | - | - | - |
 
 `HYPERCI_BUILD_PHASE` runs one stage per job: `pgo-profile` (instrument and workload run 1), `pgo-optimize`, then `bolt`. Each job hands the next one its profiles and binaries through `.hyperi-ci/phase/<triple>/`. The BOLT job starts on a fresh runner, so `workload_setup_cmd` runs again there, and a setup that is not safe to repeat breaks it. Unset, the whole pipeline runs in one job.
 

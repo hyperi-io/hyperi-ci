@@ -1026,13 +1026,18 @@ class TestAPython3WithoutPyYAML:
         ("files", "expected"),
         [
             ({}, "true"),
-            ({"src/main.rs": ""}, "false"),
+            ({"src/main.rs": ""}, "true"),
+            ({"src/main.rs": "", "scripts/pgo-workload.sh": ""}, "false"),
             (
-                {"py/pyproject.toml": '[build-system]\nbuild-backend = "maturin"\n'},
+                {
+                    "py/pyproject.toml": '[build-system]\nbuild-backend = "maturin"\n',
+                    "scripts/pgo-workload.sh": "",
+                },
                 "false",
             ),
+            ({"Cargo.toml": "[package\n", "scripts/pgo-workload.sh": ""}, "false"),
         ],
-        ids=["crate", "binary", "binding"],
+        ids=["crate", "no-workload", "binary", "binding", "unreadable"],
     )
     def test_the_crate_shape_is_read(
         self,
@@ -1046,7 +1051,7 @@ class TestAPython3WithoutPyYAML:
             (released_head / name).parent.mkdir(parents=True, exist_ok=True)
             (released_head / name).write_text(text, encoding="utf-8")
         outputs, _ = self._step("shape", {}, released_head, bare_python3)
-        assert outputs == {"crate-only": expected}
+        assert outputs == {"plain-release": expected}
 
     @pytest.mark.parametrize(
         ("targets", "expected"),
