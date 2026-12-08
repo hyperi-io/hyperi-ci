@@ -4,7 +4,7 @@
 #
 # License:   BUSL-1.1 - HYPERI PTY LIMITED
 # Copyright: (c) 2026 HYPERI PTY LIMITED
-"""Rust quality checks: fmt, clippy, audit, osv-scanner, deny, the feature matrix.
+"""Rust quality checks: fmt, clippy, audit, osv-scanner, deny, the feature matrix, package.
 
 In a root-package workspace the package-scoped commands take ``--workspace``;
 cargo fmt and cargo audit cover the whole workspace already.
@@ -35,6 +35,7 @@ from hyperi_ci.languages.quality_common import (
     run_gate_tool,
 )
 from hyperi_ci.languages.rust import licenses
+from hyperi_ci.languages.rust import release as rust_release
 from hyperi_ci.languages.rust._manifest import (
     feature_resolver,
     is_root_package_workspace,
@@ -273,11 +274,46 @@ def run(config: CIConfig, extra_env: dict[str, str] | None = None) -> int:
 
     had_failure |= not _run_rustdoc(config, workspace=workspace)
 
+    had_failure |= not run_package_check(config)
+
     # Rustflags this repo declares but cannot ship (issue #178).
     if cargo_flags.run(config) != 0:
         had_failure = True
 
     return 1 if had_failure else 0
+
+
+def run_package_check(config: CIConfig) -> bool:
+    """Run Prepare release's ``cargo package`` for a repo that releases a crate.
+
+    A dependency crates.io has never seen fails here, before the release
+    builds. One on crates.io, but not at the version the release stamps,
+    still passes.
+
+    Args:
+        config: Merged CI configuration.
+
+    Returns:
+        True if the pipeline should continue, False on a blocking failure.
+
+    """
+    mode = resolve_tool_mode("package", config, language="rust")
+    if mode == "disabled":
+        info("  cargo package: disabled")
+        return True
+    if not config.setting("release.enabled"):
+        info("  cargo package: skipped (release.enabled is false)")
+        return True
+    try:
+        cmd = rust_release.package_cmd(config, Path.cwd())
+    except rust_release.CargoMetadataError as exc:
+        blocking = mode == "blocking"
+        (error if blocking else warn)(f"  cargo package: cargo metadata failed: {exc}")
+        return not blocking
+    if cmd is None:
+        info("  cargo package: skipped (no crate for a registry)")
+        return True
+    return run_gate_tool("cargo package", cmd, mode)
 
 
 def run_clippy(config: CIConfig, extra_env: dict[str, str] | None = None) -> bool:

@@ -383,8 +383,10 @@ def test_the_cap_reaches_a_quality_cargo_call(
     monkeypatch.setattr(f"{QUALITY}.osv_scanner.run", lambda *_a, **_k: True)
     monkeypatch.setattr(f"{QUALITY}.cargo_flags.run", lambda *_a: 0)
 
+    # cargo package compiles nothing, and needs a real manifest for cargo metadata.
+    config = CIConfig(_raw={"quality": {"rust": {"package": "disabled"}}})
     rc = dispatch._dispatch_to_handler(
-        "rust", "quality", CIConfig(_raw={}), extra_env={"RUST_FEATURES": "all"}
+        "rust", "quality", config, extra_env={"RUST_FEATURES": "all"}
     )
 
     assert rc == 0
