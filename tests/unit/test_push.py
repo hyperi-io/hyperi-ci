@@ -1176,10 +1176,36 @@ def test_pull_rebase_refuses_a_branch_rebased_onto_main(tmp_path: Path) -> None:
 
     other = tmp_path / "other"
     git("clone", "-q", "-b", "feature", str(origin), str(other), cwd=tmp_path)
-    commit(other, "d")
+    (other / "d").write_text("d", encoding="utf-8")
+    git("add", "d", cwd=other)
+    git("-c", "user.email=mate@example.com", "commit", "-qm", "fix: d", cwd=other)
     git("push", "-q", "origin", "feature", cwd=other)
     git("fetch", "-q", cwd=work)
     assert not _rewrites("@{u}", cwd=str(work))
+
+
+def test_pull_rebase_refuses_an_amended_commit(tmp_path: Path) -> None:
+    """An amend that changed the patch is refused, not replayed onto its old copy."""
+    from hyperi_ci.push import _lease, _pull_rebase
+
+    origin, work = tmp_path / "origin.git", tmp_path / "work"
+    git("init", "-q", "--bare", "-b", "main", str(origin), cwd=tmp_path)
+    git("clone", "-q", str(origin), str(work), cwd=tmp_path)
+    commit(work, "a")
+    git("push", "-q", "origin", "main", cwd=work)
+    git("switch", "-q", "-c", "feature", cwd=work)
+    commit(work, "c")
+    git("push", "-q", "-u", "origin", "feature", cwd=work)
+    pushed = git("rev-parse", "HEAD", cwd=work)
+    (work / "e").write_text("e", encoding="utf-8")
+    git("add", "e", cwd=work)
+    git("commit", "-q", "--amend", "--no-edit", cwd=work)
+    amended = git("rev-parse", "HEAD", cwd=work)
+
+    assert _pull_rebase(cwd=str(work)) == 1
+    assert git("rev-parse", "HEAD", cwd=work) == amended
+    assert git("rev-list", "--count", "main..HEAD", cwd=work) == "1"
+    assert _lease("@{u}", cwd=str(work)) == f"=feature:{pushed}"
 
 
 def test_pull_rebase_keeps_a_merge_from_main(tmp_path: Path) -> None:
