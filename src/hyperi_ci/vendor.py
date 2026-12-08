@@ -188,6 +188,41 @@ def _sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def _git_normalises(root: Path, paths: list[str]) -> set[str]:
+    """Return the ``paths`` git stores with LF endings, read from their attributes.
+
+    Outside a git repository nothing is normalised, so nothing is returned.
+    """
+    if not paths:
+        return set()
+    result = run_cmd(
+        ["git", "check-attr", "text", "eol", "--", *paths],
+        capture=True,
+        check=False,
+        cwd=str(root),
+    )
+    if result.returncode != 0:
+        return set()
+    attrs: dict[str, dict[str, str]] = {}
+    for line in result.stdout.splitlines():
+        path, name, value = line.rsplit(": ", 2)
+        attrs.setdefault(path, {})[name] = value
+    # git treats a file with eol set and text unspecified as text.
+    return {
+        path
+        for path, got in attrs.items()
+        if got.get("text") in {"set", "auto"}
+        or (got.get("text") == "unspecified" and got.get("eol") in {"lf", "crlf"})
+    }
+
+
+def _crlf_problem(dst: str) -> str:
+    return (
+        f"{dst}: has CRLF line endings, which git stores as LF here, so the next "
+        f"clone fails vendor check -- add `{dst} -text` to .gitattributes"
+    )
+
+
 def _target(root: Path, dst: str) -> Path:
     """Resolve ``dst`` to a file path inside ``root`` that sync may write.
 
@@ -272,8 +307,9 @@ def sync(config: CIConfig, root: Path, fetch: Fetch = fetch_raw) -> int:
 
     Raises:
         VendorError: The config is malformed, a destination is not a file
-            path inside the repo, a fetch failed, or a file could not be
-            staged. No destination and no lock is written in that case.
+            path inside the repo, a fetch failed, a CRLF file would be stored
+            as LF, or a file could not be staged. No destination and no lock
+            is written in that case.
 
     """
     wanted = pins(config)
@@ -281,6 +317,9 @@ def sync(config: CIConfig, root: Path, fetch: Fetch = fetch_raw) -> int:
         return 0
     targets = {dst: _target(root, dst) for dst in wanted}
     bodies = {dst: fetch(p.source, p.ref, p.path) for dst, p in wanted.items()}
+    with_cr = [dst for dst, body in bodies.items() if b"\r" in body]
+    if normalised := sorted(_git_normalises(root, with_cr)):
+        raise VendorError("\n".join(_crlf_problem(dst) for dst in normalised))
     _write_all(targets, bodies)
     records = {}
     for dst, body in bodies.items():
@@ -306,6 +345,7 @@ def check(config: CIConfig, root: Path) -> list[str]:
     wanted = pins(config)
     lock = read_lock(root)
     problems: list[str] = []
+    bodies: dict[str, bytes] = {}
     for dst, pin in wanted.items():
         record = lock.get(dst)
         record = record if isinstance(record, dict) else {}
@@ -317,12 +357,26 @@ def check(config: CIConfig, root: Path) -> list[str]:
                 f"{dst}: config pins {pin}, the lock has {locked or 'nothing'} "
                 "-- run hyperi-ci vendor sync"
             )
-        elif not target.is_file():
+            continue
+        if not target.is_file():
             problems.append(f"{dst}: missing -- run hyperi-ci vendor sync")
-        elif _sha256(target.read_bytes()) != record.get("sha256"):
+            continue
+        body = bodies[dst] = target.read_bytes()
+        if _sha256(body) == record.get("sha256"):
+            continue
+        # A clone of a CRLF file git normalised reads back as LF.
+        if b"\r" not in body and _sha256(body.replace(b"\n", b"\r\n")) == record.get(
+            "sha256"
+        ):
+            problems.append(_crlf_problem(dst))
+        else:
             problems.append(
                 f"{dst}: edited by hand -- change it in {pin.source} and re-sync"
             )
+    with_cr = [dst for dst, body in bodies.items() if b"\r" in body]
+    problems.extend(
+        _crlf_problem(dst) for dst in sorted(_git_normalises(root, with_cr))
+    )
     for dst in sorted(set(lock) - set(wanted)):
         problems.append(f"{dst}: in {LOCK_FILE} but not in vendor: -- re-sync")
     return problems
