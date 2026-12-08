@@ -6,6 +6,7 @@
 # Copyright: (c) 2026 HYPERI PTY LIMITED
 
 import hashlib
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -282,6 +283,63 @@ class TestCheck:
         problems = vendor.check(_config(), tmp_path)
         assert len(problems) == 2
         assert all("the lock has nothing" in p for p in problems)
+
+
+SCHEMA_DST = "src/scalo/data/contract.schema.json"
+KEEP_CRLF = f"{SCHEMA_DST} -text\n"
+CRLF_PROBLEM = (
+    f"{SCHEMA_DST}: has CRLF line endings, which git stores as LF here, so the "
+    f"next clone fails vendor check -- add `{SCHEMA_DST} -text` to .gitattributes"
+)
+
+
+def _repo(root: Path, attributes: str) -> Path:
+    subprocess.run(["git", "init", "-q", str(root)], check=True)
+    (root / ".gitattributes").write_text(attributes, encoding="utf-8")
+    return root
+
+
+class TestLineEndings:
+    @pytest.mark.parametrize(
+        ("attributes", "refused"),
+        [
+            ("", False),
+            ("* text=auto\n", True),
+            ("*.json text\n", True),
+            ("*.json eol=lf\n", True),
+            ("* text=auto\n" + KEEP_CRLF, False),
+            ("* -text\n", False),
+        ],
+        ids=["none", "text-auto", "text", "eol-only", "kept", "binary-all"],
+    )
+    def test_sync_refuses_a_crlf_file_git_would_store_as_lf(
+        self, tmp_path: Path, attributes: str, refused: bool
+    ) -> None:
+        root = _repo(tmp_path, attributes)
+        if not refused:
+            assert vendor.sync(_config(), root, fetch) == 2
+            assert (root / SCHEMA_DST).read_bytes() == SCHEMA
+            return
+        with pytest.raises(vendor.VendorError) as exc:
+            vendor.sync(_config(), root, fetch)
+        assert str(exc.value) == CRLF_PROBLEM
+        assert not (root / vendor.LOCK_FILE).exists()
+        assert not (root / "src").exists()
+
+    def test_check_names_the_fix_for_a_clone_that_got_lf(self, tmp_path: Path) -> None:
+        root = _repo(tmp_path, KEEP_CRLF)
+        vendor.sync(_config(), root, fetch)
+        (root / SCHEMA_DST).write_bytes(SCHEMA.replace(b"\r\n", b"\n"))
+        assert vendor.check(_config(), root) == [CRLF_PROBLEM]
+
+    def test_check_flags_a_crlf_file_once_its_line_is_dropped(
+        self, tmp_path: Path
+    ) -> None:
+        root = _repo(tmp_path, KEEP_CRLF)
+        vendor.sync(_config(), root, fetch)
+        assert vendor.check(_config(), root) == []
+        (root / ".gitattributes").write_text("* text=auto\n", encoding="utf-8")
+        assert vendor.check(_config(), root) == [CRLF_PROBLEM]
 
 
 def test_cli_check_exits_non_zero_on_a_hand_edit(

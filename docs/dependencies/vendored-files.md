@@ -13,6 +13,7 @@ vendor:
 
 - `hyperi-ci vendor sync` fetches each file from `raw.githubusercontent.com` at `ref`, writes it byte for byte, and rewrites `.hyperi-ci-vendor.lock` with the source, ref, source path and sha256 of every destination. A failed fetch or a destination outside the repo writes nothing.
 - `hyperi-ci vendor check` fails on a hand edit (sha256 differs from the lock), a missing file, a pin the lock disagrees with (ref bumped, no sync), or a lock entry the config no longer names.
+- A file with CRLF line endings that git would store as LF (`text`, `text=auto` or `eol` in `.gitattributes`) fails both, because the next clone reads back different bytes. The error names the line that keeps it, `<path> -text`.
 - The quality stage runs `vendor check` whenever a `vendor:` block exists, so `hyperi-ci check` and CI both catch it. Commit the lock.
 
 The source repo must be public: the fetch carries no token.
