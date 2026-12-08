@@ -25,7 +25,7 @@ Every runner label lives in one JSON org variable, `HYPERCI_RUNNERS`. hyperi-ci'
   "private": {
     "linux-x64": {"light": "arc-vanilla-4x8", "small": "arc-native-4x8", "medium": "arc-native-8x16", "large": "arc-native-16x32"},
     "linux-arm64": {"light": "nscloud-ubuntu-24.04-arm64-4x8", "...": "..."},
-    "windows-x64": {"...": "..."}, "macos-arm64": {"...": "..."}, "macos-x64": {"...": "..."}
+    "windows-x64": {"...": "..."}, "macos-arm64": {"...": "..."}
   },
   "public": {"linux-x64": {"light": "ubuntu-26.04", "...": "..."}, "...": "..."},
   "floor": {"linux-x64": {"medium": "arc-native-8x16"}, "linux-arm64": {"medium": "nscloud-ubuntu-24.04-arm64-8x16"}},
@@ -61,7 +61,7 @@ Plan's `runner_labels.py` then resolves every job's label and hands them on as P
 | `build-arm64` | `linux-arm64` | arm64 build leg |
 | `check-arm64` | `linux-arm64` | arm64 parity build, which skips PGO and BOLT |
 | `container-arm64` | `linux-arm64` | arm64 container leg, built natively |
-| `windows-x64`, `macos-arm64`, `macos-x64` | the same | Windows and macOS build and test legs, at the `build` size |
+| `windows-x64`, `macos-arm64` | the same | Windows and macOS build and test legs, at the `build` size |
 
 ## Overrides
 
@@ -177,9 +177,8 @@ A Rust project ships Windows or macOS binaries by listing the target in `build.r
 |---|---|---|
 | `x86_64-pc-windows-msvc` | `windows-x64` | `<bin>-windows-amd64.exe` |
 | `aarch64-apple-darwin` | `macos-arm64` | `<bin>-darwin-arm64` |
-| `x86_64-apple-darwin` | `macos-x64` | `<bin>-darwin-amd64` |
 
-Namespace has no Intel macs, so the private `macos-x64` entry names the arm64 label and the leg cross-builds there.
+macOS is Apple Silicon only. Plan fails a repo listing `x86_64-apple-darwin`, naming that rule. Namespace has no Intel Macs, and GitHub retires its Intel macOS images in 2027.
 
 - The `build-os` job builds them plain on every run, GA releases included. PGO and BOLT run on Linux only.
 - jemalloc does not build for msvc, so a Windows leg takes `mimalloc` when the repo declares that feature, else the system allocator ([languages/rust.md](../languages/rust.md)).

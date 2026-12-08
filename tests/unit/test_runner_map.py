@@ -30,14 +30,12 @@ MAP = {
         "linux-arm64": _sizes("ns-arm"),
         "windows-x64": _sizes("ns-win"),
         "macos-arm64": _sizes("ns-mac"),
-        "macos-x64": _sizes("ns-mac"),
     },
     "public": {
         "linux-x64": {s: "ubuntu-latest" for s in ("small", "medium", "large")},
         "linux-arm64": {s: "ubuntu-24.04-arm" for s in ("small", "medium", "large")},
         "windows-x64": {s: "windows-2025" for s in ("small", "medium", "large")},
         "macos-arm64": {s: "macos-26" for s in ("small", "medium", "large")},
-        "macos-x64": {s: "macos-26-intel" for s in ("small", "medium", "large")},
     },
     "jobs": {"default": "small", "rust": {"quality": "medium", "build": "large"}},
 }
@@ -137,7 +135,11 @@ def test_os_targets_add_their_platform_at_build_size() -> None:
     )
     assert resolved["windows-x64"] == "ns-win-large"
     assert resolved["macos-arm64"] == "ns-mac-large"
-    assert "macos-x64" not in resolved
+
+
+def test_intel_macos_has_no_platform() -> None:
+    with pytest.raises(KeyError, match="x86_64-apple-darwin"):
+        resolve(MAP, "private", "rust", ("x86_64-apple-darwin",))
 
 
 @pytest.mark.parametrize(

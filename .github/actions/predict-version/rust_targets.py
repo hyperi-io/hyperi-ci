@@ -17,6 +17,9 @@ hyperi-ci is not installed in the caller's job.
 Empty means every target. A list that cannot be read is also written empty,
 which is what the matrix did before, but it raises a ``::warning::`` naming
 the file and the reason rather than building every target in silence.
+
+A retired target, such as Intel macOS, fails the step with the rule that
+retired it.
 """
 
 # KEEP: runs on the runner's python3, which may predate the 3.14 floor (#184).
@@ -53,7 +56,7 @@ def _load_package() -> None:
 
 
 def run() -> int:
-    """Read the targets and write the outputs. Never fails the step."""
+    """Read the targets and write the outputs. Fails on a retired target alone."""
     workspace = Path(os.environ.get("GITHUB_WORKSPACE") or ".") / os.environ.get(
         "PROJECT_SUBDIR", ""
     )
@@ -67,12 +70,14 @@ def run() -> int:
             TARGET_OS_ARCH,
             os_targets,
             read_rust_targets,
+            retired_targets,
             unbuilt_targets,
         )
 
         targets, problem = read_rust_targets(workspace)
         outside_linux = os_targets(targets)
         unbuilt = unbuilt_targets(targets)
+        retired = retired_targets(targets)
         built = " ".join(TARGET_OS_ARCH)
     except Exception as exc:
         _write_outputs([], [])
@@ -91,7 +96,9 @@ def run() -> int:
             f"::warning title=rust targets::no CI leg builds {' '.join(unbuilt)} -- "
             f"CI builds {built}"
         )
-    return 0
+    for line in retired:
+        print(f"::error title=rust targets::{line}")
+    return 1 if retired else 0
 
 
 if __name__ == "__main__":

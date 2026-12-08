@@ -2172,14 +2172,12 @@ _RUNNER_MAP = {
         "linux-arm64": _sizes("ns-arm"),
         "windows-x64": _sizes("ns-win"),
         "macos-arm64": _sizes("ns-mac"),
-        "macos-x64": _sizes("ns-mac"),
     },
     "public": {
         "linux-x64": _sizes("gh"),
         "linux-arm64": _sizes("gh-arm"),
         "windows-x64": _sizes("gh-win"),
         "macos-arm64": _sizes("gh-mac"),
-        "macos-x64": _sizes("gh-mac"),
     },
     "jobs": {"default": "small", "python": {"test": "medium"}},
 }
