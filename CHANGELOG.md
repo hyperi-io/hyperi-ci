@@ -3,6 +3,19 @@
 Rendered by CI and committed back at the end of a release -- do not edit by
 hand. Release notes also appear on the GitHub Releases page, one per tag.
 
+## [2.17.23](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.22...v2.17.23) (2026-12-08)
+
+### Bug Fixes
+
+* **ci:** let a rehearsal clone the private hyperi-ci CLI ([66bd089](https://github.com/hyperi-io/hyperi-ci/commit/66bd089f2434a4ccb542c56ebd19b38f1482d658)), closes [#1037](https://github.com/hyperi-io/hyperi-ci/issues/1037) [#1037](https://github.com/hyperi-io/hyperi-ci/issues/1037)
+* **mirror:** reject CRLF files git will store as LF ([a826b49](https://github.com/hyperi-io/hyperi-ci/commit/a826b497c0c88f5f9f6ffd542824ad658879ee32)), closes [#1055](https://github.com/hyperi-io/hyperi-ci/issues/1055)
+* **push:** push to the branch's configured remote ([d887e13](https://github.com/hyperi-io/hyperi-ci/commit/d887e138fa3a07fedaae92d709463ac4c4ee017b))
+* **push:** reject rebasing an amended commit onto its old copy ([e282e77](https://github.com/hyperi-io/hyperi-ci/commit/e282e772b7c8e94fe29273cfdbc13a5a947dcaf1)), closes [#230](https://github.com/hyperi-io/hyperi-ci/issues/230)
+* **release:** render notes for a tag-less repo's first release ([0be036d](https://github.com/hyperi-io/hyperi-ci/commit/0be036d87ba4b4f4593e10394a54715ddc0d16ce))
+* **rust:** build macOS on arm64 only ([488405a](https://github.com/hyperi-io/hyperi-ci/commit/488405a3c8a7523ca433d17b8264fd3caa8aabc5)), closes [#1040](https://github.com/hyperi-io/hyperi-ci/issues/1040)
+* **rust:** skip PGO and BOLT jobs for crate-only releases ([30e819c](https://github.com/hyperi-io/hyperi-ci/commit/30e819c4aa9c7ab20e37908fc37597a67993be57)), closes [#1038](https://github.com/hyperi-io/hyperi-ci/issues/1038)
+* **rust:** skip PGO and BOLT jobs without a PGO workload ([2a0120e](https://github.com/hyperi-io/hyperi-ci/commit/2a0120e78187d487d28dc380a8c3f58820be4659)), closes [#1050](https://github.com/hyperi-io/hyperi-ci/issues/1050)
+
 ## [2.17.22](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.21...v2.17.22) (2026-12-08)
 
 ### Bug Fixes
