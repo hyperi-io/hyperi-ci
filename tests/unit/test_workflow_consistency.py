@@ -191,22 +191,30 @@ class TestOneJobSavesTheUvCache:
     warns "Unable to reserve cache ... another job may be creating this cache"
     on every run. Exactly one job saves and the rest restore only."""
 
-    @pytest.mark.parametrize("workflow_name", ["python-ci.yml", "ci.yml"])
-    def test_quality_is_the_only_saver(self, workflow_name: str) -> None:
-        assert _jobs_saving_the_uv_cache(workflow_name) == ["quality"]
+    def test_quality_is_the_only_saver(self) -> None:
+        assert _jobs_saving_the_uv_cache("python-ci.yml") == ["quality"]
+
+    def test_ci_never_enables_the_setup_uv_cache(self) -> None:
+        # On ARC, UV_CACHE_DIR is the NFS cache every pod shares, so a save
+        # archives it whole and a restore unpacks into it.
+        for job_name, job in _load_workflow("ci.yml")["jobs"].items():
+            for step in job.get("steps") or []:
+                if "setup-uv@" in str(step.get("uses", "")):
+                    enabled = (step.get("with") or {}).get("enable-cache", "auto")
+                    assert not _truthy(enabled), f"ci.{job_name}: {step.get('name')}"
 
     @pytest.mark.parametrize(
-        "workflow_name", ["rust-ci.yml", "go-ci.yml", "ts-ci.yml", "_release-tail.yml"]
+        "workflow_name",
+        ["rust-ci.yml", "go-ci.yml", "ts-ci.yml", "_release-tail.yml", "ci.yml"],
     )
     def test_workflows_that_do_not_cache_uv_save_nothing(
         self, workflow_name: str
     ) -> None:
         assert _jobs_saving_the_uv_cache(workflow_name) == []
 
-    @pytest.mark.parametrize("workflow_name", ["python-ci.yml", "ci.yml"])
-    def test_the_saver_is_not_a_matrix_job(self, workflow_name: str) -> None:
+    def test_the_saver_is_not_a_matrix_job(self) -> None:
         # Matrix legs on one OS share a key, so a matrix saver races itself.
-        job = _load_workflow(workflow_name)["jobs"]["quality"]
+        job = _load_workflow("python-ci.yml")["jobs"]["quality"]
         assert "matrix" not in (job.get("strategy") or {})
 
     def test_setup_runtime_saves_only_when_asked(self) -> None:
