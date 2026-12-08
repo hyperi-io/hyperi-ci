@@ -48,7 +48,7 @@ gh variable get HYPERCI_RUNNERS --org hyperi-io
 gh variable set HYPERCI_RUNNERS --org hyperi-io < runners.json
 ```
 
-### Which pool
+## Which pool
 
 The pool is `public` when the run's mode is `free` or the run is a fork PR, else `private`. Plan resolves the mode once, in `predict-version`'s `runner_mode.py`: the caller's `runner-mode` input, then `GH_RUNNER_MODE`, then visibility, a public repo free and a private or internal one self-hosted. Visibility comes from the event payload, else the repositories API, and a repo whose visibility can't be read runs self-hosted.
 
@@ -63,14 +63,14 @@ Plan's `runner_labels.py` then resolves every job's label and hands them on as P
 | `container-arm64` | `linux-arm64` | arm64 container leg, built natively |
 | `windows-x64`, `macos-arm64`, `macos-x64` | the same | Windows and macOS build and test legs, at the `build` size |
 
-### Overrides
+## Overrides
 
 - The repo variable `HYPERCI_RUNNERS_OVERRIDE` is merged over the org map key by key, so it names only what changes: `gh variable set HYPERCI_RUNNERS_OVERRIDE --repo hyperi-io/<repo> --body '{"jobs":{"rust":{"test":"large"}}}'`.
 - `"allow_paid": true` counts only in the override.
 - A caller's `runners-override` input beats the repo variable. The runner-image canary uses it to send one run to a label under test.
 - The `runner-default`, `runner-quality`, `runner-test`, `runner-build`, `runner-build-arm64`, `runner-arm64-check` and `test-matrix` inputs are ignored, and Plan warns naming each one set. The `GH_RUNNER_*` label variables are no longer read. `GH_RUNNER_MODE` still sets the mode.
 
-### Free mode
+## Free mode
 
 In `free` mode each Rust Quality, Test and Build job adds a swap file in `$RUNNER_TEMP` before cargo runs. It brings swap up to twice the runner's RAM, at most 32 GiB and at most a quarter of the free disk, so a build that outgrows 15.6 GiB runs slower instead of being killed. The `cargo jobs:` log line and the runner-fit record carry the swap size. Other modes never add swap.
 
@@ -124,6 +124,8 @@ cargo starts one rustc per CPU whatever the memory. So every Rust stage caps `CA
 
 The limit comes from the tightest cgroup v2 `memory.max` or `memory.high` (past `memory.high` the kernel throttles the cgroup), then cgroup v1 `memory.limit_in_bytes`, then total RAM, and the stage log names the source. `build.rust.jobs: <n>` fixes the count. `CARGO_BUILD_JOBS` already in the environment is never touched, and a cargo-config `[build] jobs` is left alone unless `build.rust.jobs` is set.
 
+## Runner-fit record
+
 Every Rust Build writes `runner-fit.json` at the project root and a table to the job summary. `rust-ci.yml` uploads it as `runner-fit-<os_arch>`, 30 days, apart from `dist/`. It is written only when the workflow names the runner through `HYPERCI_RUNNER_LABEL`, so a local build leaves no file. A failed Build writes one too.
 
 It holds the arch, runner label, CPU model, CPU budget, memory limit and its source, the cargo jobs, the phases (name, seconds, memory peak) and the total. Per-job peak is the highest memory peak divided by the cargo jobs.
@@ -131,7 +133,8 @@ It holds the arch, runner label, CPU model, CPU budget, memory limit and its sou
 The verdict advises and never changes a runner or fails a Build. The `build.rust.runner_fit` tunables set it:
 
 - `status` is `tight` when the peak leaves less than `min_headroom` of the limit free, `fits` otherwise, and `unknown` when the peak or the limit is missing or the `build.rust.runner_fit` block is malformed.
-- `recommended` is the first profile in `profiles` order, for this arch, with a CPU for each cargo job the build ran (at least `min_jobs`) and the memory for that many jobs at the per-job peak with `min_headroom` free. A build that used every CPU is never told to move to fewer. Order the profiles cheapest first.
+- `recommended` is the cheapest profile, for this arch, with a CPU for each cargo job the build ran (at least `min_jobs`) and the memory for that many jobs at the per-job peak with `min_headroom` free. A build that used every CPU is never told to move to fewer.
+- The profiles are the Linux labels in the map pool that holds the build's own label, sized from their `-<cpus>x<gib>` suffix. A label with no suffix, such as `ubuntu-26.04`, is left out. A `profiles` list of `{label, arch, cpus, memory_gib}`, cheapest first, replaces them.
 - `move` is true when that differs from the runner used, and `move_reason` says how.
 - A per-job peak more than `per_job_drift` off `build.rust.memory_per_job_gib`, as a fraction (0.25 is 25%), adds a note naming both.
 
