@@ -42,6 +42,7 @@ Every runner label lives in one JSON org variable, `HYPERCI_RUNNERS`. hyperi-ci'
 - The language keys are `rust`, `python`, `golang` and `typescript`. IaC runs one job at `jobs.default`.
 - `floor` is the oldest distro the suite supports. `static-libs.yml` builds there, so its archives link on any host.
 - A private run fails while any pool but `public` holds a GitHub-hosted label (`ubuntu-*`, `windows-*`, `macos-*`), because any workflow may read any entry.
+- A workflow that calls `predict-version` itself and sets its own `runs-on` leaves the composite's `language` input empty. Plan then skips the map and its `runners` outputs stay empty.
 
 ```bash
 gh variable get HYPERCI_RUNNERS --org hyperi-io

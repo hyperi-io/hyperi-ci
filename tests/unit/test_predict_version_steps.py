@@ -1401,6 +1401,9 @@ class TestTheRunnersStep:
         }
         _runners(runner_map=json.dumps(billed), private="false", repo=tmp_path)
 
+    def test_a_caller_naming_no_language_skips_the_map(self) -> None:
+        assert _steps()["runners"]["if"] == "inputs.language != ''"
+
     def test_a_runner_input_is_named_and_ignored(self, tmp_path: Path) -> None:
         outputs, stdout = _runners(ignored=" runner-build  test-matrix ", repo=tmp_path)
         assert json.loads(outputs["runners"])["build"] == "arc-large"
