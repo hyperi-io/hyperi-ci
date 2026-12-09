@@ -38,6 +38,9 @@ PATHS_KEY = "build.python_bindings.paths"
 PUBLISH_KEY = "build.python_bindings.publish"
 TEST_PYTHONS_KEY = "build.python_bindings.test_pythons"
 
+# The PEP 735 dependency group whose requirements join the binding's test env.
+TEST_GROUP = "test"
+
 WHEEL_DIR = Path("dist") / "wheels"
 
 MANYLINUX = "manylinux_2_28"
@@ -265,6 +268,65 @@ def test_bindings(config: CIConfig, root: Path, target: str) -> int:
     return 0
 
 
+def _group_name(name: str) -> str:
+    """Normalise a dependency group name the way PEP 735 compares them."""
+    return re.sub(r"[-_.]+", "-", name).lower()
+
+
+def test_requirements(binding: Binding) -> list[str]:
+    """Return the requirements of the binding's ``test`` dependency group.
+
+    Reads ``[dependency-groups] test`` (PEP 735) from the binding's
+    pyproject.toml and expands ``{include-group = ...}`` entries.
+
+    Args:
+        binding: The binding whose pyproject.toml to read.
+
+    Returns:
+        The requirement strings in order, empty when there is no such group.
+
+    Raises:
+        ValueError: The group or a group it includes is malformed, missing or
+            includes itself.
+
+    """
+    data = maturin_pyproject(binding.path / "pyproject.toml") or {}
+    raw = data.get("dependency-groups", {})
+    if not isinstance(raw, dict):
+        raise ValueError(f"{binding.path.name}: [dependency-groups] must be a table")
+    groups = {_group_name(str(name)): entries for name, entries in raw.items()}
+    if TEST_GROUP not in groups:
+        return []
+
+    def expand(name: str, seen: tuple[str, ...]) -> list[str]:
+        if name in seen:
+            raise ValueError(
+                f"{binding.path.name}: dependency group {name} includes itself"
+            )
+        entries = groups.get(name)
+        if not isinstance(entries, list):
+            raise ValueError(
+                f"{binding.path.name}: dependency group {name} must be a list"
+            )
+        requirements: list[str] = []
+        for entry in entries:
+            if isinstance(entry, str):
+                requirements.append(entry)
+            elif isinstance(entry, dict) and isinstance(
+                entry.get("include-group"), str
+            ):
+                included = _group_name(entry["include-group"])
+                requirements.extend(expand(included, (*seen, name)))
+            else:
+                raise ValueError(
+                    f"{binding.path.name}: dependency group {name} has an entry "
+                    f"that is neither a requirement nor an include-group: {entry!r}"
+                )
+        return requirements
+
+    return expand(TEST_GROUP, ())
+
+
 def _interpreter(python: str) -> str | None:
     """Install ``python`` through uv and return its executable, None on failure."""
     if run_cmd(["uv", "python", "install", python], check=False).returncode != 0:
@@ -285,12 +347,18 @@ def _test_one(
 
     ``python`` names the interpreter to build and test on. Empty leaves the
     build to maturin and the test to ``requires-python``. Workers follow
-    ``test.python.parallel`` and the binding's own pytest config.
+    ``test.python.parallel`` and the binding's own pytest config. The
+    binding's ``test`` dependency group joins pytest in the test env.
     """
     tests = binding.path / "tests"
     if not tests.is_dir():
         warn(f"{binding.path.name}: no tests/ directory, nothing to run")
         return 0
+    try:
+        extras = test_requirements(binding)
+    except ValueError as exc:
+        error(str(exc))
+        return 1
     interpreter = ""
     if python:
         found = _interpreter(python)
@@ -329,6 +397,7 @@ def _test_one(
             "pytest",
             "--with",
             "pytest-xdist",
+            *(arg for extra in extras for arg in ("--with", extra)),
             "--with",
             str(wheels[0]),
             "pytest",
