@@ -238,19 +238,22 @@ def xdist_version(pytest_cmd: list[str]) -> tuple[int, int] | None:
     return (int(match.group(1)), int(match.group(2)))
 
 
-def _dist_args(args: list[str], xdist: tuple[int, int]) -> list[str]:
+def _dist_args(
+    args: list[str], xdist: tuple[int, int], root: Path | None = None
+) -> list[str]:
     """Return the ``--dist`` arguments to pair with a hyperi-ci supplied ``-n``.
 
     Args:
         args: pytest arguments hyperi-ci has assembled so far.
         xdist: ``(major, minor)`` of the pytest-xdist that will run.
+        root: Directory holding the pytest config, the working directory if None.
 
     Returns:
         ``["--dist", "worksteal"]``, or an empty list when the project picks
         its own mode or its xdist predates worksteal.
 
     """
-    if project_sets_own_dist(args):
+    if project_sets_own_dist(args, root):
         info("  Test distribution: project sets its own --dist, leaving it alone")
         return []
     if xdist < _WORKSTEAL_MIN_XDIST:
@@ -265,7 +268,10 @@ def _dist_args(args: list[str], xdist: tuple[int, int]) -> list[str]:
 
 
 def parallel_args(
-    config: CIConfig, args: list[str], pytest_cmd: list[str]
+    config: CIConfig,
+    args: list[str],
+    pytest_cmd: list[str],
+    root: Path | None = None,
 ) -> list[str]:
     """Return the ``-n`` and ``--dist`` arguments to append, if any.
 
@@ -273,6 +279,7 @@ def parallel_args(
         config: Merged CI configuration.
         args: pytest arguments hyperi-ci has assembled so far.
         pytest_cmd: The resolved pytest invocation, without test arguments.
+        root: Directory holding the pytest config, the working directory if None.
 
     Returns:
         ``["-n", "<count>"]``, followed by ``["--dist", "worksteal"]`` unless
@@ -282,7 +289,7 @@ def parallel_args(
     workers, source = _resolve(config)
     if workers is None:
         return []
-    if project_sets_own_workers(args):
+    if project_sets_own_workers(args, root):
         info("  Test parallelism: project sets its own -n, leaving it alone")
         return []
     xdist = xdist_version(pytest_cmd)
@@ -299,7 +306,7 @@ def parallel_args(
                 "running serial; add pytest-xdist to the project's dev dependencies"
             )
         return []
-    dist = _dist_args(args, xdist)
+    dist = _dist_args(args, xdist, root)
     mode = f", --dist {_DIST_MODE}" if dist else ""
     info(f"  Test parallelism: {workers} workers{mode} ({source})")
     return ["-n", str(workers), *dist]
