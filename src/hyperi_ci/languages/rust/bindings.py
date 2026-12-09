@@ -28,6 +28,7 @@ from packaging.version import InvalidVersion, Version
 from hyperi_ci.common import error, group, info, run_cmd, success, warn
 from hyperi_ci.config import CIConfig
 from hyperi_ci.crate_shape import maturin_pyproject
+from hyperi_ci.languages.python.parallel import parallel_args
 from hyperi_ci.languages.rust import cpu_floor
 from hyperi_ci.stamp import StampError, replace_toml_table_version, repo_paths
 from hyperi_ci.versions import tool_version
@@ -257,7 +258,7 @@ def test_bindings(config: CIConfig, root: Path, target: str) -> int:
         for python in pythons or [""]:
             label = f"{binding.path.name} on {python}" if python else binding.path.name
             with group(f"Python binding tests: {label}"):
-                rc = _test_one(binding, root, target, python)
+                rc = _test_one(config, binding, root, target, python)
                 if rc != 0:
                     error(f"Python binding tests failed: {label}")
                     return rc
@@ -277,11 +278,14 @@ def _interpreter(python: str) -> str | None:
     return path
 
 
-def _test_one(binding: Binding, root: Path, target: str, python: str = "") -> int:
+def _test_one(
+    config: CIConfig, binding: Binding, root: Path, target: str, python: str = ""
+) -> int:
     """Build one binding's debug wheel into a temp dir and pytest its tests/.
 
     ``python`` names the interpreter to build and test on. Empty leaves the
-    build to maturin and the test to ``requires-python``.
+    build to maturin and the test to ``requires-python``. Workers follow
+    ``test.python.parallel`` and the binding's own pytest config.
     """
     tests = binding.path / "tests"
     if not tests.is_dir():
@@ -315,7 +319,7 @@ def _test_one(binding: Binding, root: Path, target: str, python: str = "") -> in
             selector = ["--python", binding.requires_python]
         else:
             selector = []
-        argv = [
+        pytest_cmd = [
             "uv",
             "run",
             "--isolated",
@@ -324,11 +328,14 @@ def _test_one(binding: Binding, root: Path, target: str, python: str = "") -> in
             "--with",
             "pytest",
             "--with",
+            "pytest-xdist",
+            "--with",
             str(wheels[0]),
             "pytest",
-            str(tests),
         ]
-        rc = run_cmd(argv, check=False, cwd=root).returncode
+        args = [str(tests)]
+        args.extend(parallel_args(config, args, pytest_cmd, root=binding.path))
+        rc = run_cmd([*pytest_cmd, *args], check=False, cwd=root).returncode
     if rc == 0:
         success(f"Python binding tests passed: {binding.path.name}")
     return rc
