@@ -325,6 +325,44 @@ class TestPrepareInstallsNativeDeps:
         assert names.index("Install Rust toolchain") < index
 
 
+class TestGoSetupOnSelfHosted:
+    """A self-hosted runner skips setup-go only when its own Go satisfies go.mod.
+
+    Namespace runners are self-hosted but carry a Go older than the fleet's
+    go.mod, which then asks for a toolchain that does not exist.
+    """
+
+    JOBS = ("quality", "test", "build")
+
+    @staticmethod
+    def _steps(job: str) -> list[dict]:
+        return _load_workflow("go-ci.yml")["jobs"][job]["steps"]
+
+    @pytest.mark.parametrize("job", JOBS)
+    def test_the_check_runs_only_on_self_hosted_with_local_go(self, job: str) -> None:
+        check = next(s for s in self._steps(job) if s.get("id") == "local-go")
+        assert check["if"] == "${{ runner.environment == 'self-hosted' }}"
+        assert check["env"] == {"GOTOOLCHAIN": "local"}
+        assert check["shell"] == "bash"
+        assert "go list -m" in check["run"]
+
+    @pytest.mark.parametrize("job", JOBS)
+    def test_setup_go_follows_the_check_and_reads_its_verdict(self, job: str) -> None:
+        steps = self._steps(job)
+        ids = [s.get("id") for s in steps]
+        setup = [
+            i
+            for i, s in enumerate(steps)
+            if str(s.get("uses", "")).startswith("actions/setup-go@")
+        ]
+        assert len(setup) == 1, job
+        assert ids.index("local-go") < setup[0]
+        assert steps[setup[0]]["if"] == (
+            "${{ runner.environment != 'self-hosted'"
+            " || steps.local-go.outputs.usable != 'true' }}"
+        )
+
+
 class TestFromHeadThreading:
     """issue #35: from-head + bump inputs must thread through every layer --
     consumer ci.yml -> <lang>-ci.yml workflow_call -> predict-version (plan) ->
