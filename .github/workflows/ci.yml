@@ -291,6 +291,7 @@ jobs:
 
       - name: Mint a read-only token for the fixture repos
         # The fixtures are private, and hyperi-ci-tools cannot read pull requests.
+        # actions: read lets the gate re-read the recorded rehearsal run.
         id: fixture-read-token
         if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork != true && vars.GH_APP_CLIENT_ID != ''
         uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
@@ -298,6 +299,7 @@ jobs:
           client-id: ${{ vars.GH_APP_CLIENT_ID }}
           private-key: ${{ secrets.GH_APP_PRIVATE_KEY }}
           owner: ${{ github.repository_owner }}
+          permission-actions: read
           permission-contents: read
           permission-pull-requests: read
 
