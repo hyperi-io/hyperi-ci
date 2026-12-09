@@ -3,6 +3,15 @@
 Rendered by CI and committed back at the end of a release -- do not edit by
 hand. Release notes also appear on the GitHub Releases page, one per tag.
 
+## [2.17.24](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.23...v2.17.24) (2026-12-09)
+
+### Bug Fixes
+
+* **ci:** let the rehearsal gate read the fixture run ([7f36ca2](https://github.com/hyperi-io/hyperi-ci/commit/7f36ca2c44292a4d9b328e7a7dd74bf1acefa6ab)), closes [#1059](https://github.com/hyperi-io/hyperi-ci/issues/1059)
+* **ci:** set up Go on self-hosted runners with old Go ([b9eb7c6](https://github.com/hyperi-io/hyperi-ci/commit/b9eb7c66fe45de3c8830333b209e0b87af97681c))
+* **ci:** skip the runner map for callers without a language ([31ae423](https://github.com/hyperi-io/hyperi-ci/commit/31ae423c858d2832401e2fa210ccead59c8f9c2e))
+* **rust:** run binding tests on xdist workers ([73e57bc](https://github.com/hyperi-io/hyperi-ci/commit/73e57bc4b3b72aaba878af2cc942e00e520bd120))
+
 ## [2.17.23](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.22...v2.17.23) (2026-12-08)
 
 ### Bug Fixes
