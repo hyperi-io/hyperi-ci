@@ -3,6 +3,12 @@
 Rendered by CI and committed back at the end of a release -- do not edit by
 hand. Release notes also appear on the GitHub Releases page, one per tag.
 
+## [2.17.25](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.24...v2.17.25) (2026-12-09)
+
+### Bug Fixes
+
+* **rust:** install a binding's test group in its test env ([e1dbbd8](https://github.com/hyperi-io/hyperi-ci/commit/e1dbbd811fd78e8f064de6b75852d69f782be5ed))
+
 ## [2.17.24](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.23...v2.17.24) (2026-12-09)
 
 ### Bug Fixes
