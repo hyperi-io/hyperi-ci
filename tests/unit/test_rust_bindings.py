@@ -135,6 +135,11 @@ class TestBindingPytestWorkers:
             (3, '[tool.pytest.ini_options]\naddopts = "-n 2"\n', []),
             (3, '[tool.pytest.ini_options]\naddopts = "-p no:xdist"\n', []),
             (False, "", []),
+            (
+                False,
+                '[dependency-groups]\ntest = ["hypothesis==6.170.17"]\n',
+                [],
+            ),
         ],
     )
     def test_the_binding_suite_runs_on_xdist_unless_told_not_to(
@@ -171,7 +176,63 @@ class TestBindingPytestWorkers:
         [argv] = pytest_runs
         tests_at = argv.index(str(path / "tests"))
         assert "pytest-xdist" in argv[:tests_at]
+        assert ("hypothesis==6.170.17" in argv) == (
+            "dependency-groups" in pytest_section
+        )
         assert argv[tests_at + 1 :] == expected_tail
+
+
+class TestTestRequirements:
+    @pytest.mark.parametrize(
+        ("groups", "expected"),
+        [
+            ("", []),
+            ('[dependency-groups]\nlint = ["ruff"]\n', []),
+            (
+                '[dependency-groups]\ntest = ["hypothesis==6.170.17", "mypy"]\n',
+                ["hypothesis==6.170.17", "mypy"],
+            ),
+            ('[dependency-groups]\nTest = ["mypy"]\n', ["mypy"]),
+            (
+                "[dependency-groups]\n"
+                'typing = ["mypy"]\n'
+                'test = ["hypothesis", {include-group = "typing"}]\n',
+                ["hypothesis", "mypy"],
+            ),
+        ],
+    )
+    def test_the_test_group_is_read_and_expanded(
+        self, tmp_path: Path, groups: str, expected: list[str]
+    ) -> None:
+        path = _binding(tmp_path, "a-py", MATURIN + groups)
+
+        found = bindings.test_requirements(bindings.Binding(path, ""))
+
+        assert found == expected
+
+    @pytest.mark.parametrize(
+        ("groups", "message"),
+        [
+            ('[dependency-groups]\ntest = "mypy"\n', "must be a list"),
+            ("[dependency-groups]\ntest = [3]\n", "neither a requirement"),
+            (
+                '[dependency-groups]\ntest = [{include-group = "missing"}]\n',
+                "group missing must be a list",
+            ),
+            (
+                '[dependency-groups]\ntest = [{include-group = "test"}]\n',
+                "includes itself",
+            ),
+            ('dependency-groups = ["x"]\n', "must be a table"),
+        ],
+    )
+    def test_a_bad_group_is_refused(
+        self, tmp_path: Path, groups: str, message: str
+    ) -> None:
+        path = _binding(tmp_path, "a-py", groups + MATURIN)
+
+        with pytest.raises(ValueError, match=message):
+            bindings.test_requirements(bindings.Binding(path, ""))
 
 
 class TestWheels:

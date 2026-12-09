@@ -14,7 +14,7 @@ Give the binding its own `[workspace]` table in its Cargo.toml, so a plain `carg
 
 What runs:
 
-- Test builds a debug wheel per binding and runs `pytest <binding>/tests` against it, in a throwaway environment holding only pytest and the wheel. The Windows and macOS test legs run it too.
+- Test builds a debug wheel per binding and runs `pytest <binding>/tests` against it, in a throwaway environment holding pytest, pytest-xdist, the wheel and the binding's `test` dependency group (below). It runs on xdist workers sized like a Python project's, unless the binding's pytest config sets `-n` or `-p no:xdist`, or `test.python.parallel` is `false`. The Windows and macOS test legs run it too.
 - Each build leg adds release wheels to `dist/wheels/`. A Linux leg builds a manylinux_2_28 and a musllinux_1_2 wheel for its own arch with `maturin build --zig`. Windows and macOS legs build natively. Wheels build without the [CPU floor](rust.md#cpu-floor), because no manylinux tag can say x86-64-v3.
 - The release uploads `dist/wheels/*.whl` to PyPI with `PYPI_TOKEN`, only with `publish: true`, and only when every wheel carries the release version.
 
@@ -40,5 +40,12 @@ build:
 ```
 
 Each `test_pythons` entry installs that Python through uv, builds the debug wheel for it with `maturin --interpreter`, and runs the tests on it. A free-threaded entry such as `3.14t` gets its own non-abi3 wheel.
+
+Packages the tests need beyond pytest go in the binding's own `pyproject.toml`, as a PEP 735 dependency group named `test`. `{include-group = "..."}` entries are followed:
+
+```toml
+[dependency-groups]
+test = ["hypothesis==6.170.17", "mypy==2.4.1"]
+```
 
 `publish` is off by default. A PyPI project name is taken by its first upload and can't be given back, and an `oss` repo publishes while it's still private.
