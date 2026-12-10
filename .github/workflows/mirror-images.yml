@@ -30,7 +30,7 @@ permissions:
 jobs:
   copy:
     name: Copy to GHCR
-    runs-on: ${{ fromJSON(vars.HYPERCI_RUNNERS || '{}')[github.event.repository.private && 'private' || 'public']['linux-x64'][fromJSON(vars.HYPERCI_RUNNERS || '{}').jobs.default] }}
+    runs-on: ${{ fromJSON(vars.HYPERCI_RUNNERS || '{}')[(github.event.pull_request.head.repo.fork || github.event.repository.visibility == 'public') && 'public' || 'private']['linux-x64'].light }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

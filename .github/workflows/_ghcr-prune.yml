@@ -54,7 +54,7 @@ on:
 jobs:
   prune:
     name: Prune dev images
-    runs-on: ${{ fromJSON(vars.HYPERCI_RUNNERS || '{}')[github.event.repository.private && 'private' || 'public']['linux-x64'][fromJSON(vars.HYPERCI_RUNNERS || '{}').jobs.default] }}
+    runs-on: ${{ fromJSON(vars.HYPERCI_RUNNERS || '{}')[(github.event.pull_request.head.repo.fork || github.event.repository.visibility == 'public') && 'public' || 'private']['linux-x64'].light }}
     permissions:
       packages: write
     steps:

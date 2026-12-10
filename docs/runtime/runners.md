@@ -40,7 +40,7 @@ Every runner label lives in [`src/hyperi_ci/config/runners.json`](../../src/hype
 - A size is any name `jobs` uses. A job takes `jobs.<language>.<job>`, else `jobs.default`, and every platform the job runs on must carry that size or Plan fails naming the missing entry.
 - The language keys are `rust`, `python`, `golang` and `typescript`. IaC runs one job at `jobs.default`.
 - `static-libs.yml` is the one workflow that names labels: it pins `ubuntu-24.04` and `ubuntu-24.04-arm`, the oldest distro the suite supports, so its archives link on any host.
-- A private run fails while any pool but `public` holds a GitHub-hosted label (`ubuntu-*`, `windows-*`, `macos-*`), because any workflow may read any entry.
+- A private run fails when a label it resolves is GitHub-hosted (`ubuntu-*`, `windows-*`, `macos-*`). `hyperi-ci runner sync --check` holds the org map itself to the same rule.
 - A workflow that calls `predict-version` itself and sets its own `runs-on` leaves the composite's `language` input empty. Plan then skips the map and its `runners` outputs stay empty.
 
 ```bash
@@ -50,9 +50,9 @@ hyperi-ci runner sync           # write the file to the variable, visible to all
 
 ## Which pool
 
-The pool is `public` when the run's mode is `free` or the run is a fork PR, else `private`. Plan resolves the mode once, in `predict-version`'s `runner_mode.py`: the caller's `runner-mode` input, then `GH_RUNNER_MODE`, then visibility, a public repo free and a private or internal one self-hosted. Visibility comes from the event payload, else the repositories API, and a repo whose visibility can't be read runs self-hosted.
+Repo visibility picks the pool, and nothing else does. A public repo and a fork PR take `public`, a private or internal repo `private`. Plan resolves it once, in `predict-version`'s `runner_mode.py`, from the event payload, else the repositories API. A repo whose visibility can't be read runs private.
 
-Plan's `runner_labels.py` then resolves every job's label and hands them on as Plan's `runners` output, which the release tail takes as its `runners` input. Plan, Commit messages and Gate's fallback start before that output exists, so their `runs-on` reads the map itself: `<pool>.linux-x64.<jobs.default>`. With the map unset their `runs-on` is empty, and GitHub fails the job at startup without billing it.
+Plan's `runner_labels.py` then resolves every job's label and hands them on as Plan's `runners` output, which the release tail takes as its `runners` input. Plan, Commit messages and Gate's fallback start before that output exists, so their `runs-on` reads `<pool>.linux-x64.light` itself, from the caller's `runners-override` input, else the map. With the map unset their `runs-on` is empty, and GitHub fails the job at startup without billing it.
 
 | Job key | Platform | Jobs |
 |---|---|---|
@@ -68,7 +68,8 @@ Plan's `runner_labels.py` then resolves every job's label and hands them on as P
 - The repo variable `HYPERCI_RUNNERS_OVERRIDE` is merged over the org map key by key, so it names only what changes: `gh variable set HYPERCI_RUNNERS_OVERRIDE --repo hyperi-io/<repo> --body '{"jobs":{"rust":{"test":"large"}}}'`.
 - `"allow_paid": true` counts only in the override.
 - A caller's `runners-override` input beats the repo variable. The runner-image canary uses it to send one run to a label under test.
-- The `runner-default`, `runner-quality`, `runner-test`, `runner-build`, `runner-build-arm64`, `runner-arm64-check` and `test-matrix` inputs are ignored, and Plan warns naming each one set. The `GH_RUNNER_*` label variables are no longer read. `GH_RUNNER_MODE` still sets the mode.
+- A fork PR ignores both overrides.
+- The `runner-mode`, `runner-default`, `runner-quality`, `runner-test`, `runner-build`, `runner-build-arm64`, `runner-arm64-check` and `test-matrix` inputs are ignored, and Plan warns naming each one set. No `GH_RUNNER_*` variable is read.
 
 ## Free mode
 

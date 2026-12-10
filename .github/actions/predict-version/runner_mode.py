@@ -1,19 +1,17 @@
 #!/usr/bin/env python3
 # Project:   HyperI CI
 # File:      .github/actions/predict-version/runner_mode.py
-# Purpose:   Resolve the run's runner mode from the caller, the org and repo visibility
+# Purpose:   Resolve the run's runner mode from repo visibility
 #
 # License:   BUSL-1.1 - HYPERI PTY LIMITED
 # Copyright: (c) 2026 HYPERI PTY LIMITED
 """Write ``runner-mode`` (``free`` or ``self-hosted``) to ``$GITHUB_OUTPUT``.
 
-An explicit mode wins: the caller's ``runner-mode`` input, then the
-``GH_RUNNER_MODE`` variable, both passed in as ``RUNNER_MODE``. With neither,
-a public repository runs free and a private or internal one self-hosted.
-Visibility comes from the event payload, else the repositories API, because a
-schedule event's payload is not documented to carry the repository. A
-repository whose visibility cannot be read runs self-hosted, which is never
-billed.
+A public repository and a pull request from a fork run free, a private or
+internal repository self-hosted. Visibility comes from the event payload, else
+the repositories API, because a schedule event's payload is not documented to
+carry the repository. A repository whose visibility cannot be read runs
+self-hosted, which is never billed.
 """
 
 # KEEP: runs on the runner's python3, which may predate the 3.14 floor (#184).
@@ -46,19 +44,16 @@ def _visibility_from_api(repo: str, token: str) -> str:
     return visibility if isinstance(visibility, str) else ""
 
 
-def resolve(
-    explicit: str, payload_visibility: str, lookup, fork_pr: bool = False
-) -> tuple[str, str]:
+def resolve(payload_visibility: str, lookup, fork_pr: bool = False) -> tuple[str, str]:
     """Return the mode and the reason, for the log.
 
     Args:
-        explicit: The caller's input or GH_RUNNER_MODE, empty when unset.
         payload_visibility: ``github.event.repository.visibility``, empty when
             the payload has no repository.
         lookup: Called with no arguments for the API's visibility when the
             payload is silent. Returns it, or empty when it cannot be read.
         fork_pr: The run is a pull request from a fork. Its code never runs
-            on self-hosted runners, whatever ``explicit`` says.
+            on self-hosted runners.
 
     Returns:
         ``(mode, reason)``.
@@ -66,9 +61,6 @@ def resolve(
     """
     if fork_pr:
         return FREE, "pull request from a fork, never self-hosted"
-    if explicit:
-        mode = FREE if explicit == FREE else SELF_HOSTED
-        return mode, f"runner-mode or GH_RUNNER_MODE is {explicit!r}"
     visibility, source = payload_visibility, "the event payload"
     if not visibility:
         visibility, source = lookup(), "the repositories API"
@@ -84,7 +76,6 @@ def run() -> int:
     repo = os.environ.get("GITHUB_REPOSITORY", "")
     token = os.environ.get("GITHUB_TOKEN", "")
     mode, reason = resolve(
-        os.environ.get("RUNNER_MODE", "").strip(),
         os.environ.get("REPO_VISIBILITY", "").strip().lower(),
         lambda: _visibility_from_api(repo, token) if repo and token else "",
         fork_pr=os.environ.get("FORK_PR", "").strip().lower() == "true",
