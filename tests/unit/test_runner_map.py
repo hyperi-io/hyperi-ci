@@ -189,9 +189,9 @@ def test_github_hosted_labels_in_the_private_pool_are_flagged(
     assert paid_entries(runner_map) == (["private.linux-arm64.large"] if paid else [])
 
 
-def test_a_github_label_in_the_floor_pool_is_flagged() -> None:
-    runner_map = {**MAP, "floor": {"linux-x64": {"medium": "ubuntu-24.04"}}}
-    assert paid_entries(runner_map) == ["floor.linux-x64.medium"]
+def test_a_github_label_in_any_non_public_pool_is_flagged() -> None:
+    runner_map = {**MAP, "extra": {"linux-x64": {"medium": "ubuntu-24.04"}}}
+    assert paid_entries(runner_map) == ["extra.linux-x64.medium"]
 
 
 @pytest.mark.parametrize(

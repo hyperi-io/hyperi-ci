@@ -15,14 +15,12 @@ is merged over it key by key::
                   "linux-arm64": {...}, "windows-x64": {...},
                   "macos-arm64": {...}},
       "public":  {...the same platforms...},
-      "floor":   {"linux-x64": {...}, "linux-arm64": {...}},
       "jobs":    {"default": "light",
                   "rust": {"quality": "small", "build": "large"}}
     }
 
 A size is any name the jobs use, and each platform a job runs on must carry
-it. ``floor`` holds the oldest distro the suite supports, for archives that
-must link on every host. A private run fails while any pool but ``public``
+it. A private run fails while any pool but ``public``
 holds a GitHub-hosted label, because GitHub bills it, unless the repo's
 override sets ``"allow_paid": true``.
 
