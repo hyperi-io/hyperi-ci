@@ -28,7 +28,6 @@ Every runner label lives in one JSON org variable, `HYPERCI_RUNNERS`. hyperi-ci'
     "windows-x64": {"...": "..."}, "macos-arm64": {"...": "..."}
   },
   "public": {"linux-x64": {"light": "ubuntu-26.04", "...": "..."}, "...": "..."},
-  "floor": {"linux-x64": {"medium": "arc-native-8x16"}, "linux-arm64": {"medium": "nscloud-ubuntu-24.04-arm64-8x16"}},
   "jobs": {
     "default": "light",
     "rust": {"quality": "medium", "test": "medium", "build": "large", "build-arm64": "large", "check-arm64": "large"},
@@ -40,7 +39,7 @@ Every runner label lives in one JSON org variable, `HYPERCI_RUNNERS`. hyperi-ci'
 - A pool maps a platform to sizes, and a size to a label. `private` and `public` serve CI runs.
 - A size is any name `jobs` uses. A job takes `jobs.<language>.<job>`, else `jobs.default`, and every platform the job runs on must carry that size or Plan fails naming the missing entry.
 - The language keys are `rust`, `python`, `golang` and `typescript`. IaC runs one job at `jobs.default`.
-- `floor` is the oldest distro the suite supports. `static-libs.yml` builds there, so its archives link on any host.
+- `static-libs.yml` is the one workflow that names labels: it pins `ubuntu-24.04` and `ubuntu-24.04-arm`, the oldest distro the suite supports, so its archives link on any host.
 - A private run fails while any pool but `public` holds a GitHub-hosted label (`ubuntu-*`, `windows-*`, `macos-*`), because any workflow may read any entry.
 - A workflow that calls `predict-version` itself and sets its own `runs-on` leaves the composite's `language` input empty. Plan then skips the map and its `runners` outputs stay empty.
 

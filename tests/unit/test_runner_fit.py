@@ -416,7 +416,7 @@ RUNNER_MAP = {
         "macos-arm64": {"large": "nscloud-macos-tahoe-arm64-6x14"},
     },
     "public": {"linux-x64": {"large": "ubuntu-26.04"}},
-    "floor": {"linux-x64": {"medium": "arc-floor-8x16"}},
+    "extra": {"linux-x64": {"medium": "arc-extra-8x16"}},
     "jobs": {"default": "light"},
 }
 ENV = {
@@ -446,9 +446,9 @@ class TestMapProfiles:
                 id="private-label-cheapest-first-macos-left-out",
             ),
             pytest.param(
-                "arc-floor-8x16",
-                [("arc-floor-8x16", "amd64", 8, 16.0)],
-                id="floor-pool",
+                "arc-extra-8x16",
+                [("arc-extra-8x16", "amd64", 8, 16.0)],
+                id="third-pool",
             ),
             pytest.param("ubuntu-26.04", [], id="public-labels-carry-no-size"),
             pytest.param(None, 4, id="unknown-label-takes-private"),

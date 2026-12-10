@@ -40,13 +40,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # The map's floor pool: the oldest distro the suite supports, so the
+        # Pinned to Ubuntu 24.04, the oldest distro the suite supports, so the
         # archives need no newer glibc than any host that links them.
         include:
           - arch: x64
-            runner: ${{ fromJSON(vars.HYPERCI_RUNNERS || '{}').floor['linux-x64'].medium }}
+            runner: ubuntu-24.04
           - arch: arm64
-            runner: ${{ fromJSON(vars.HYPERCI_RUNNERS || '{}').floor['linux-arm64'].medium }}
+            runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     steps:
