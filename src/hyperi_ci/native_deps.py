@@ -683,7 +683,8 @@ def _ensure_ubuntu_archive(apt_get: list[str]) -> None:
         )
         return
 
-    warn(
+    # GitHub's ubuntu-26.04 images ship without the archive, so adding it is routine.
+    info(
         "This runner image has no Ubuntu archive in its APT sources. Adding "
         f"{_UBUNTU_SOURCES} for {codename}."
     )
