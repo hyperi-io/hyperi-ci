@@ -359,7 +359,9 @@ jobs:
           language: python
           python-version: ${{ needs.plan.outputs.python-version }}
           force-python-install: "true"
-          enable-uv-cache: "true"
+          # ARC points UV_CACHE_DIR at a shared NFS cache, which setup-uv would tar
+          # whole at job end, so only GitHub-hosted runners use the Actions cache.
+          enable-uv-cache: ${{ runner.environment == 'github-hosted' }}
           # Quality is the one job per run that saves the uv cache: it runs on every
           # run-checks run, once, where Test is a matrix and Build needs both.
           save-uv-cache: "true"
@@ -432,7 +434,7 @@ jobs:
           language: python
           python-version: ${{ needs.plan.outputs.python-version }}
           force-python-install: "true"
-          enable-uv-cache: "true"
+          enable-uv-cache: ${{ runner.environment == 'github-hosted' }}
           hyperci-install: ${{ env.HYPERCI_INSTALL }}
           project-dir: ${{ inputs.project-dir }}
 
@@ -549,7 +551,7 @@ jobs:
           language: python
           python-version: ${{ needs.plan.outputs.python-version }}
           force-python-install: "true"
-          enable-uv-cache: "true"
+          enable-uv-cache: ${{ runner.environment == 'github-hosted' }}
           hyperci-install: ${{ env.HYPERCI_INSTALL }}
           project-dir: ${{ inputs.project-dir }}
 

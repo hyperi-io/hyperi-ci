@@ -256,6 +256,16 @@ class TestOneJobSavesTheUvCache:
                     enabled = (step.get("with") or {}).get("enable-cache", "auto")
                     assert not _truthy(enabled), f"ci.{job_name}: {step.get('name')}"
 
+    def test_python_ci_caches_uv_on_github_hosted_runners_only(self) -> None:
+        hosted_only = "${{ runner.environment == 'github-hosted' }}"
+        gates = {}
+        for job_name, job in _load_workflow("python-ci.yml")["jobs"].items():
+            for step in job.get("steps") or []:
+                if "actions/setup-runtime@" in str(step.get("uses", "")):
+                    gates[job_name] = (step.get("with") or {}).get("enable-uv-cache")
+        assert gates
+        assert {job: g for job, g in gates.items() if g != hosted_only} == {}
+
     @pytest.mark.parametrize(
         "workflow_name",
         ["rust-ci.yml", "go-ci.yml", "ts-ci.yml", "_release-tail.yml", "ci.yml"],

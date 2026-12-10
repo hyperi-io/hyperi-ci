@@ -210,9 +210,9 @@ Compilation caches persist across ephemeral runner pods on a shared NFS-backed P
 | `CARGO_REGISTRIES_CRATES_IO_PROTOCOL` | `sparse` | faster registry metadata |
 | `LDFLAGS` | `-fuse-ld=mold` | mold linker in place of ld.bfd |
 
-Package-manager metadata caches (Cargo registry, uv, pip, npm) use local `emptyDir` volumes, because metadata-heavy I/O is slow over NFS. The NFS cache is disposable: losing it costs slower first builds, which is why it mounts `async`.
+Package-manager metadata caches (Cargo registry, pip, npm) use local `emptyDir` volumes, because metadata-heavy I/O is slow over NFS. `UV_CACHE_DIR` is the exception: the arc-native image and scale sets set it to `/mnt/cache/uv` on the NFS cache. The NFS cache is disposable: losing it costs slower first builds, which is why it mounts `async`.
 
-Of the language workflows, only `python-ci.yml` sets `enable-uv-cache` on the `setup-runtime` composite. The others use uv only to run `uvx hyperi-ci`.
+Of the language workflows, only `python-ci.yml` sets `enable-uv-cache` on the `setup-runtime` composite, and only on GitHub-hosted runners. On ARC, setup-uv would tar the whole shared `/mnt/cache/uv` into the Actions cache at job end. The others use uv only to run `uvx hyperi-ci`.
 
 Rust `target/` persists in the pod `emptyDir` across a job's steps. The PV/PVC, Dockerfile and Ansible live in hyperi-infra (`k8s/`, `containers/arc-runner/`, `ansible/`). Runners are ephemeral, one job per pod, and scale to zero when idle.
 
