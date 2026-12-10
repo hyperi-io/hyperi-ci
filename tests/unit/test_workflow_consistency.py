@@ -22,6 +22,7 @@ import re
 import shutil
 import subprocess
 import sys
+from collections.abc import Mapping
 from pathlib import Path
 
 import pytest
@@ -3559,7 +3560,7 @@ def _gh_str(value: object) -> str:
     return str(value)
 
 
-def _gh_eval(expression: str, context: dict[str, object]) -> object:
+def _gh_eval(expression: str, context: Mapping[str, object]) -> object:
     """Evaluate a GitHub expression of the shapes `concurrency:` uses.
 
     Follows docs.github.com "Evaluate expressions": `&&` / `||` return an
@@ -3665,7 +3666,7 @@ def _gh_eval(expression: str, context: dict[str, object]) -> object:
     return result
 
 
-def _gh_render(template: str, context: dict[str, object]) -> object:
+def _gh_render(template: str, context: Mapping[str, object]) -> object:
     """Render a value holding ``${{ }}`` blocks, as GitHub does for `concurrency:`.
 
     A folded ``>-`` block keeps the line breaks of its more-indented lines, so
