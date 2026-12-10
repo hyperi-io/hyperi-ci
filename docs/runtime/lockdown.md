@@ -1,6 +1,6 @@
 # Lockdown
 
-A public repo can't call a private repo's reusable workflows. If hyperi-ci goes private, every public repo that calls it has to go private too, or its CI fails before any job starts. Runners follow visibility by themselves ([runners.md](runners.md)): private x64 runs on ARC, arm64 on `ubuntu-26.04-arm`.
+A public repo can't call a private repo's reusable workflows. If hyperi-ci goes private, every public repo that calls it has to go private too, or its CI fails before any job starts. Runners follow visibility by themselves ([runners.md](runners.md)): private Linux x64 runs on ARC, and arm64, Windows and macOS on Namespace.
 
 Visibility changes are made by a human, so an org admin runs:
 

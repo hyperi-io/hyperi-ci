@@ -1,6 +1,6 @@
 # Memory watch
 
-A hosted runner's tests share a cgroup with the runner agent, and free mode gives them swap up to twice RAM ([runners.md](runners.md#free-mode)). Tests thrashing that swap starve the agent. GitHub then reports "The hosted runner lost communication with the server" and keeps no log of the step.
+A hosted runner's tests share a cgroup with the runner agent, and the public pool gives them swap up to twice RAM ([runners.md](runners.md#the-public-pool)). Tests thrashing that swap starve the agent. GitHub then reports "The hosted runner lost communication with the server" and keeps no log of the step.
 
 `test.memory_watch` fails the stage before that, so the log stays. Rust test command, Linux only, off by default:
 

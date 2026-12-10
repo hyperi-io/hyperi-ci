@@ -8,6 +8,7 @@
 
 import json
 import re
+from pathlib import Path
 
 import pytest
 
@@ -55,6 +56,25 @@ def test_only_the_two_pools_and_jobs() -> None:
 def test_every_job_resolves(pool: str, language: str) -> None:
     resolved = resolve(MAP, pool, language, tuple(TARGET_PLATFORMS))
     assert all(resolved.values())
+
+
+def test_the_doc_label_table_matches_the_map() -> None:
+    doc = Path(__file__).resolve().parents[2] / "docs" / "runtime" / "runners.md"
+    rows = [
+        [cell.strip() for cell in line.strip("|").split("|")]
+        for line in doc.read_text(encoding="utf-8").splitlines()
+        if line.startswith("| Pool | Platform |")
+        or line.startswith(tuple(f"| {pool} |" for pool in POOLS))
+    ]
+    header, *labels = rows
+    sizes = list(MAP["private"]["linux-x64"])
+    expected = [
+        [pool, platform, *(MAP[pool][platform][size] for size in sizes)]
+        for pool in POOLS
+        for platform in MAP[pool]
+    ]
+    assert header == ["Pool", "Platform", *sizes]
+    assert sorted(labels) == sorted(expected)
 
 
 def test_flatten_keys_leaves_by_dotted_path() -> None:

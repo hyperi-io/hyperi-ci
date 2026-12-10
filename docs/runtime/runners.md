@@ -2,19 +2,43 @@
 
 CI runs on three providers: GitHub-hosted runners, self-hosted ARC runners (Actions Runner Controller on the DevEx RKE2 cluster) and Namespace. What the ARC image holds and how apt dependencies reach it is [runner-image.md](runner-image.md). Rebuilding it and redeploying the scale sets is [arc-operations.md](arc-operations.md).
 
-## Runner policy
+## The path
 
-- A private repo never runs on a billed GitHub runner. Linux x64 runs on ARC, and what ARC can't run (Linux arm64, Windows, macOS) runs on Namespace.
-- A public repo runs on GitHub's free runners, and on Namespace only for what GitHub doesn't run free.
-- A billed GitHub runner on a private repo needs `"allow_paid": true` in that repo's override. Without it Plan fails before any billed job starts.
-- A pull request from a fork always takes the public pool, so outside code never reaches ARC or Namespace.
+A repo that sets nothing lands on the right runner from its visibility, the job's platform and the job's size. Overrides are the exception.
+
+| Repo | Linux x64 | Linux arm64 | Windows | macOS |
+|---|---|---|---|---|
+| Private or internal | ARC | Namespace | Namespace | Namespace |
+| Public, or a PR from a fork | GitHub free | GitHub free | GitHub free | GitHub free |
+
+These are the labels each pool and size resolves to, from [`runners.json`](../../src/hyperi_ci/config/runners.json). A test fails when this table and the file differ.
+
+| Pool | Platform | light | small | medium | large |
+|---|---|---|---|---|---|
+| private | linux-x64 | arc-vanilla-4x8 | arc-native-4x8 | arc-native-8x16 | arc-native-16x32 |
+| private | linux-arm64 | nscloud-ubuntu-24.04-arm64-4x8 | nscloud-ubuntu-24.04-arm64-4x8 | nscloud-ubuntu-24.04-arm64-8x16 | nscloud-ubuntu-24.04-arm64-16x32 |
+| private | windows-x64 | nscloud-windows-2022-amd64-8x16 | nscloud-windows-2022-amd64-8x16 | nscloud-windows-2022-amd64-8x16 | nscloud-windows-2022-amd64-8x16 |
+| private | macos-arm64 | nscloud-macos-tahoe-arm64-6x14 | nscloud-macos-tahoe-arm64-6x14 | nscloud-macos-tahoe-arm64-6x14 | nscloud-macos-tahoe-arm64-6x14 |
+| public | linux-x64 | ubuntu-26.04 | ubuntu-26.04 | ubuntu-26.04 | ubuntu-26.04 |
+| public | linux-arm64 | ubuntu-26.04-arm | ubuntu-26.04-arm | ubuntu-26.04-arm | ubuntu-26.04-arm |
+| public | windows-x64 | windows-2025 | windows-2025 | windows-2025 | windows-2025 |
+| public | macos-arm64 | macos-26 | macos-26 | macos-26 | macos-26 |
+
+- A private repo never runs on a billed GitHub runner. A billed label in a private run needs `"allow_paid": true` in that repo's override, else Plan fails before any billed job starts.
+- A fork PR always takes the public pool and ignores every override, so outside code never reaches ARC or Namespace.
 - arm64 never runs under emulation on an x64 runner. The container stage refuses one in CI.
 - Every build ships x64 and arm64 by default: binaries, packages and GHCR images (`release.container.platforms` lists `linux/amd64` and `linux/arm64`). Single-arch is a project exception.
-- The org map sizes each job for its work, never larger. A private repo may pick a larger size through its override where that saves time, because a bigger runner finishing sooner usually costs about the same.
 
-Taking every caller private together, and back, is [lockdown.md](lockdown.md).
+Taking every caller private together, and back, is [lockdown.md](lockdown.md). The org has 60 concurrent GitHub-hosted jobs on its plan, shared by every repo.
 
-The org has 60 concurrent GitHub-hosted jobs on its plan, shared by every repo. Each Rust Build's runner-fit record (below) says whether its runner is the right size.
+## Sizing a job
+
+The map sizes each job for its work, never larger. When a job doesn't fit:
+
+1. Read its runner-fit record (below). OOM kills or a full memory stall over about 1% of the job's time mean it doesn't fit.
+2. Rework the job first: fewer cargo jobs, a split test run, a lighter feature set.
+3. A private repo still short takes a larger size through its override. A bigger runner finishing sooner usually costs about the same.
+4. A public repo still short moves the named jobs to private-pool labels through its override, which the org admin approves. Fork PRs keep the free runners.
 
 ## The runner map
 
@@ -54,6 +78,16 @@ Repo visibility picks the pool, and nothing else does. A public repo and a fork 
 
 Plan's `runner_labels.py` then resolves every job's label and hands them on as Plan's `runners` output, which the release tail takes as its `runners` input. Plan, Commit messages and Gate's fallback start before that output exists, so their `runs-on` reads `<pool>.linux-x64.light` itself, from the caller's `runners-override` input, else the map. With the map unset their `runs-on` is empty, and GitHub fails the job at startup without billing it.
 
+### A workflow hyperi-ci doesn't generate
+
+Any other job reads the map with this expression, swapping the platform (`linux-x64`, `linux-arm64`, `windows-x64`, `macos-arm64`) and the size:
+
+```yaml
+runs-on: ${{ fromJSON(vars.HYPERCI_RUNNERS || '{}')[(github.event.pull_request.head.repo.fork || github.event.repository.visibility == 'public') && 'public' || 'private']['linux-x64'].light }}
+```
+
+An event with no repository in its payload lands on the private pool, which is never billed. A label that has to stay fixed carries a trailing `# runner-literal: <why>` comment, the one exception the workflow lint accepts.
+
 | Job key | Platform | Jobs |
 |---|---|---|
 | `default` | `linux-x64` | Plan, Commit messages, Gate, release tail, amd64 container leg |
@@ -67,13 +101,30 @@ Plan's `runner_labels.py` then resolves every job's label and hands them on as P
 
 - The repo variable `HYPERCI_RUNNERS_OVERRIDE` is merged over the org map key by key, so it names only what changes: `gh variable set HYPERCI_RUNNERS_OVERRIDE --repo hyperi-io/<repo> --body '{"jobs":{"rust":{"test":"large"}}}'`.
 - `"allow_paid": true` counts only in the override.
-- A caller's `runners-override` input beats the repo variable. The runner-image canary uses it to send one run to a label under test.
+- A caller's `runners-override` input beats the repo variable.
 - A fork PR ignores both overrides.
 - The `runner-mode`, `runner-default`, `runner-quality`, `runner-test`, `runner-build`, `runner-build-arm64`, `runner-arm64-check` and `test-matrix` inputs are ignored, and Plan warns naming each one set. No `GH_RUNNER_*` variable is read.
 
-## Free mode
+### Canary routing
 
-In `free` mode each Rust Quality, Test and Build job adds a swap file in `$RUNNER_TEMP` before cargo runs. It brings swap up to twice the runner's RAM, at most 32 GiB and at most a quarter of the free disk, so a build that outgrows 15.6 GiB runs slower instead of being killed. The `cargo jobs:` log line and the runner-fit record carry the swap size. Other modes never add swap.
+The runner-image canary sends one fixture run to the scale set under test through the fixture's `runners-override` dispatch input, never a repo variable. Every Linux x64 size names that set:
+
+```bash
+gh workflow run ci-test-python-app.yml --repo hyperi-io/hyperi-ci-test \
+  -f runners-override='{"private":{"linux-x64":{"light":"<set>","small":"<set>","medium":"<set>","large":"<set>"}}}'
+```
+
+Only that run moves. Once the canary passes, the map entry changes and `hyperi-ci runner sync` publishes it.
+
+## Enforcement
+
+- Tests hold `runners.json` to the path: private Linux x64 is `arc-*`, the other private platforms are `nscloud-*`, public is GitHub-hosted, and no billed label sits outside the public pool. Another test holds the label table above to the file.
+- hyperi-ci's CI fails while `vars.HYPERCI_RUNNERS` differs from the file (`hyperi-ci runner sync --check`).
+- `hyperi-ci check` lints every workflow (`quality.runner_rules`, warn): a `GH_RUNNER_*` read, `repository.private &&`, a `*-latest` label or a self-hosted label without a `# runner-literal:` reason is a finding.
+
+## The public pool
+
+Each Rust Quality, Test and Build job in the public pool adds a swap file in `$RUNNER_TEMP` before cargo runs. It brings swap up to twice the runner's RAM, at most 32 GiB and at most a quarter of the free disk, so a build that outgrows 15.6 GiB runs slower instead of being killed. The `cargo jobs:` log line and the runner-fit record carry the swap size. The private pool never adds swap.
 
 A job fits its runner when it has no OOM kills and its full memory stall is under about 1% of its time. Both are on every phase line. `memory.peak` is no guide, because it counts page cache, which a Rust build fills to the limit.
 
