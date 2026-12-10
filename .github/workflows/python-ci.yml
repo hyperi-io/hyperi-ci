@@ -359,8 +359,8 @@ jobs:
           language: python
           python-version: ${{ needs.plan.outputs.python-version }}
           force-python-install: "true"
-          # ARC points UV_CACHE_DIR at a shared NFS cache, which setup-uv would tar
-          # whole at job end, so only GitHub-hosted runners use the Actions cache.
+          # On ARC a cold per-pod uv cache syncs as fast as an Actions cache restore,
+          # so only GitHub-hosted runners use the Actions cache.
           enable-uv-cache: ${{ runner.environment == 'github-hosted' }}
           # Quality is the one job per run that saves the uv cache: it runs on every
           # run-checks run, once, where Test is a matrix and Build needs both.
