@@ -46,6 +46,7 @@ from hyperi_ci.quality import (
     kube_linter,
     kubeconform,
     render,
+    runner_rules,
     tofu,
 )
 from hyperi_ci.quality import findings as fdg
@@ -324,11 +325,14 @@ def _dockerfile(ctx: _Context) -> tuple[int, int]:
 
 
 def _workflows(ctx: _Context) -> tuple[int, int]:
-    count = len(actionlint.discover_workflows(ctx.root))
-    rc = actionlint.run(
+    workflows = actionlint.discover_workflows(ctx.root)
+    lint_rc = actionlint.run(
         ctx.config, sarif_path=ctx.sarif_path, root=ctx.root, timeout=ctx.timeout
     )
-    return count, rc
+    rules_rc = runner_rules.run(
+        workflows, ctx.config, root=ctx.root, sarif_path=ctx.sarif_path
+    )
+    return len(workflows), lint_rc or rules_rc
 
 
 @dataclass(frozen=True, slots=True)

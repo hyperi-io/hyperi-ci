@@ -81,6 +81,7 @@ keys:
   quality.checkov: src/hyperi_ci/quality/checkov.py
   quality.hadolint: src/hyperi_ci/quality/hadolint.py
   quality.actionlint: src/hyperi_ci/quality/actionlint.py
+  quality.runner_rules: src/hyperi_ci/quality/runner_rules.py
   quality.droast: src/hyperi_ci/quality/droast.py
   quality.kube_linter: src/hyperi_ci/quality/kube_linter.py
   quality.compose_config: src/hyperi_ci/quality/compose_config.py
