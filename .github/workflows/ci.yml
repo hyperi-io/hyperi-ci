@@ -192,6 +192,13 @@ jobs:
         # missing `# hyperi-ci:pin` marker, and a `pin:` path that does not exist.
         run: uv run --no-sources python scripts/update-versions.py --check
 
+      - name: Runner map matches runners.json
+        # The org variable is the copy workflows read, and the file is its source.
+        if: vars.HYPERCI_RUNNERS != ''
+        env:
+          HYPERCI_RUNNERS: ${{ vars.HYPERCI_RUNNERS }}
+        run: uv run --no-sources hyperi-ci runner sync --check
+
       - name: Install native dependencies
         run: uv run --no-sources hyperi-ci install-native-deps python
 
