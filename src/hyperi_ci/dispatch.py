@@ -668,9 +668,6 @@ def run_stage(
 
     language = detect_language(project_dir)
     if not language:
-        if stage == "test":
-            warn("Could not detect project language -- skipping tests")
-            return 0
         error("Could not detect project language")
         return 1
 
