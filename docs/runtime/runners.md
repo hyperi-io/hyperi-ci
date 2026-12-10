@@ -44,8 +44,8 @@ Every runner label lives in [`src/hyperi_ci/config/runners.json`](../../src/hype
 - A workflow that calls `predict-version` itself and sets its own `runs-on` leaves the composite's `language` input empty. Plan then skips the map and its `runners` outputs stay empty.
 
 ```bash
-hyperi-ci runner sync --check   # name each entry the variable has wrong
-hyperi-ci runner sync           # write the file to the variable (org admin)
+hyperi-ci runner sync --check   # name each entry the variable has wrong, and a visibility other than all
+hyperi-ci runner sync           # write the file to the variable, visible to all repos (org admin)
 ```
 
 ## Which pool

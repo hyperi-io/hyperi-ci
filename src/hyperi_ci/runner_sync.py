@@ -52,28 +52,41 @@ def differences(source: Mapping[str, Any], published: Mapping[str, Any]) -> list
     return lines
 
 
-def published_map(org: str) -> tuple[dict[str, Any] | None, str]:
+def published_map(org: str) -> tuple[dict[str, Any] | None, str, str]:
     """Return the org variable's map, from the environment when CI passes it in.
 
     Returns:
-        The parsed map, or None with a reason when it is unset or unreadable.
+        The parsed map, its visibility (empty when read from the environment,
+        which does not carry it) and a reason when the map is unset or
+        unreadable, in which case the map is None.
 
     """
     text = os.environ.get(MAP_VARIABLE, "")
+    visibility = ""
     if not text.strip():
-        result = gh_run(["variable", "get", MAP_VARIABLE, "--org", org], check=False)
+        endpoint = f"orgs/{org}/actions/variables/{MAP_VARIABLE}"
+        result = gh_run(["api", endpoint], check=False)
         if result.returncode != 0:
-            return None, f"gh variable get {MAP_VARIABLE} --org {org} failed: " + (
-                (result.stderr or "").strip() or f"exit {result.returncode}"
+            return (
+                None,
+                "",
+                f"gh api {endpoint} failed: "
+                + ((result.stderr or "").strip() or f"exit {result.returncode}"),
             )
-        text = result.stdout
+        variable = json.loads(result.stdout)
+        text = variable.get("value", "")
+        visibility = variable.get("visibility", "")
     try:
         data = json.loads(text)
     except ValueError as exc:
-        return None, f"{MAP_VARIABLE} is not valid JSON: {exc}"
+        return None, visibility, f"{MAP_VARIABLE} is not valid JSON: {exc}"
     if not isinstance(data, dict):
-        return None, f"{MAP_VARIABLE} must be a mapping, not {type(data).__name__}"
-    return data, ""
+        return (
+            None,
+            visibility,
+            f"{MAP_VARIABLE} must be a mapping, not {type(data).__name__}",
+        )
+    return data, visibility, ""
 
 
 def sync(org: str, *, check: bool) -> tuple[str, int]:
@@ -85,10 +98,13 @@ def sync(org: str, *, check: bool) -> tuple[str, int]:
 
     """
     source = source_map()
-    published, reason = published_map(org)
+    published, visibility, reason = published_map(org)
     if published is None and check:
         return reason, 1
     drift = differences(source, published or {})
+    # A public repo reads a variable of any other visibility as empty.
+    if visibility and visibility != "all":
+        drift.append(f"differs  visibility: {visibility} -> all")
     if not drift:
         return f"{MAP_VARIABLE} matches {RUNNERS_FILE.name}", 0
     report = "\n".join(drift)
@@ -100,7 +116,18 @@ def sync(org: str, *, check: bool) -> tuple[str, int]:
         )
     body = json.dumps(source, separators=(",", ":"))
     result = gh_run(
-        ["variable", "set", MAP_VARIABLE, "--org", org, "--body", body], check=False
+        [
+            "variable",
+            "set",
+            MAP_VARIABLE,
+            "--org",
+            org,
+            "--visibility",
+            "all",
+            "--body",
+            body,
+        ],
+        check=False,
     )
     if result.returncode != 0:
         detail = (result.stderr or "").strip() or f"exit {result.returncode}"
