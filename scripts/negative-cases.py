@@ -1000,6 +1000,9 @@ def main() -> int:
         return 2
     if only:
         entries = [entry for entry in entries if entry["name"] in only]
+        if not entries:
+            print(f"{', '.join(only)}: no negative_cases declared, nothing to run.")
+            return 0
     if not entries:
         print("ERROR: no fixture declares negative_cases - nothing to prove.")
         return 2

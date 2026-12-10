@@ -1039,6 +1039,42 @@ class TestAFixtureARehearsalHolds:
         ), out
 
 
+class TestScope:
+    """A sweep scoped to fixtures with no cases runs none, but a whole fleet fails."""
+
+    @pytest.mark.parametrize(
+        ("fleet", "argv", "code", "said"),
+        [
+            pytest.param(
+                [{"name": "ci-test-a", "negative_cases": ["x"]}, {"name": "ci-test-b"}],
+                ["--only", "ci-test-b"],
+                0,
+                "ci-test-b: no negative_cases declared",
+                id="scoped-to-none",
+            ),
+            pytest.param(
+                [{"name": "ci-test-b"}],
+                [],
+                2,
+                "no fixture declares negative_cases",
+                id="whole-fleet-none",
+            ),
+            pytest.param(
+                [{"name": "ci-test-b"}],
+                ["--only", "ci-test-missing"],
+                2,
+                "not in config/fixtures.yaml",
+                id="unknown-fixture",
+            ),
+        ],
+    )
+    def test_scope(self, monkeypatch, capsys, fleet, argv, code, said) -> None:
+        monkeypatch.setattr(negative.fixture_fleet, "load_fleet", lambda: fleet)
+        monkeypatch.setattr(sys, "argv", ["negative-cases.py", *argv])
+        assert negative.main() == code
+        assert said in capsys.readouterr().out
+
+
 class TestJobLogRead:
     """Reading a failed job's log is where this gate has always stopped (#264).
 
