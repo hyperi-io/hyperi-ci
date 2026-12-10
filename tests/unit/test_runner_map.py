@@ -6,6 +6,7 @@
 # Copyright: (c) 2026 HYPERI PTY LIMITED
 
 import json
+from typing import Any
 
 import pytest
 
@@ -25,7 +26,7 @@ def _sizes(prefix: str) -> dict[str, str]:
     return {size: f"{prefix}-{size}" for size in ("small", "medium", "large")}
 
 
-MAP = {
+MAP: dict[str, Any] = {
     "private": {
         "linux-x64": _sizes("arc"),
         "linux-arm64": _sizes("ns-arm"),

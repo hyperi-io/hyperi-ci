@@ -2398,7 +2398,7 @@ class TestRunnerSelection:
     def test_the_gate_reads_plans_labels_else_the_map(self, workflow_name: str) -> None:
         runs_on = str(_load_workflow(workflow_name)["jobs"]["gate"]["runs-on"])
         assert runs_on == self.GATE_CHAIN
-        context = {"vars.HYPERCI_RUNNERS": json.dumps(_RUNNER_MAP)}
+        context: dict[str, object] = {"vars.HYPERCI_RUNNERS": json.dumps(_RUNNER_MAP)}
         planned = {"needs.plan.outputs.runners": '{"default": "planned"}'}
         assert _gh_render(runs_on, {**context, **planned}) == "planned"
         # Plan failed before writing its labels.
