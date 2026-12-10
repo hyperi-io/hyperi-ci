@@ -10,15 +10,17 @@
 ``runners`` is a JSON object of job key to label, which every later job reads
 with ``fromJSON``. The labels come from ``HYPERCI_RUNNERS`` merged with the
 repo's ``HYPERCI_RUNNERS_OVERRIDE`` (``src/hyperi_ci/runner_map.py``). A free
-run takes the ``public`` pool, every other run the ``private`` one.
+run takes the ``public`` pool, every other run the ``private`` one. A pull
+request from a fork ignores the override.
 
 The step fails when the map is unusable. On a private repo without the
-override's ``allow_paid`` it also fails on a free run, and on a GitHub-hosted
-label anywhere in the ``private`` pool.
+override's ``allow_paid`` it also fails on a free run, and when a label this
+run resolved is GitHub-hosted.
 
-Env: ``REPO_PRIVATE``, ``RUNNERS``, ``RUNNERS_OVERRIDE``, ``RUNNER_MODE`` (the resolved mode),
-``RUNNER_LANGUAGE``, ``OS_TARGETS`` (space-separated) and ``IGNORED_INPUTS``
-(the runner inputs a caller set, which the map replaces).
+Env: ``REPO_PRIVATE``, ``RUNNERS``, ``RUNNERS_OVERRIDE``, ``RUNNER_MODE`` (the
+resolved mode), ``FORK_PR``, ``RUNNER_LANGUAGE``, ``OS_TARGETS``
+(space-separated), ``IGNORED_INPUTS`` (the runner inputs a caller set, which
+the map replaces) and ``RUNNER_MODE_INPUT``.
 """
 
 # KEEP: runs on the runner's python3, which may predate the 3.14 floor (#184).
@@ -49,16 +51,16 @@ def run() -> int:
         OVERRIDE_VARIABLE,
         RunnerMapError,
         load,
-        paid_entries,
+        paid_labels,
         resolve,
     )
 
     pool = "public" if os.environ.get("RUNNER_MODE") == "free" else "private"
+    fork_pr = os.environ.get("FORK_PR", "").strip().lower() == "true"
+    override = "" if fork_pr else os.environ.get("RUNNERS_OVERRIDE", "")
     os_targets = tuple(os.environ.get("OS_TARGETS", "").split())
     try:
-        runner_map, allow_paid = load(
-            os.environ.get("RUNNERS", ""), os.environ.get("RUNNERS_OVERRIDE", "")
-        )
+        runner_map, allow_paid = load(os.environ.get("RUNNERS", ""), override)
         labels = resolve(
             runner_map, pool, os.environ.get("RUNNER_LANGUAGE", ""), os_targets
         )
@@ -81,20 +83,15 @@ def run() -> int:
         sys.stdout.write(lines)
 
     ignored = os.environ.get("IGNORED_INPUTS", "").split()
+    if os.environ.get("RUNNER_MODE_INPUT", "").strip():
+        ignored.append("runner-mode")
     if ignored:
         print(
             f"::warning title=runner inputs ignored::{' '.join(ignored)} no longer "
             f"choose a runner. Set {OVERRIDE_VARIABLE} on the repo, or drop them"
         )
     if os.environ.get("REPO_PRIVATE") == "true" and not allow_paid:
-        if pool == "public":
-            print(
-                "::error title=GitHub-hosted runner on a private repo::runner-mode "
-                "free takes GitHub's runners, which bill a private repo. Drop it, "
-                f"or set allow_paid in {OVERRIDE_VARIABLE}"
-            )
-            return 1
-        paid = paid_entries(runner_map)
+        paid = paid_labels(labels)
         if paid:
             print(
                 "::error title=GitHub-hosted runner on a private repo::GitHub bills "

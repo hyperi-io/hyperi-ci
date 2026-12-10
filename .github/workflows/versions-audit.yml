@@ -45,7 +45,7 @@ permissions:
 jobs:
   audit:
     name: Versions audit
-    runs-on: ${{ fromJSON(vars.HYPERCI_RUNNERS || '{}')[github.event.repository.private && 'private' || 'public']['linux-x64'][fromJSON(vars.HYPERCI_RUNNERS || '{}').jobs.default] }}
+    runs-on: ${{ fromJSON(vars.HYPERCI_RUNNERS || '{}')[(github.event.pull_request.head.repo.fork || github.event.repository.visibility == 'public') && 'public' || 'private']['linux-x64'].light }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -157,7 +157,7 @@ jobs:
     # that verify a digest and let `sha256sum -c` be the signal (#66).
     name: Digest audit
     # Every runner the map names starts clean, so the download-and-verify path runs from scratch.
-    runs-on: ${{ fromJSON(vars.HYPERCI_RUNNERS || '{}')[github.event.repository.private && 'private' || 'public']['linux-x64'][fromJSON(vars.HYPERCI_RUNNERS || '{}').jobs.default] }}
+    runs-on: ${{ fromJSON(vars.HYPERCI_RUNNERS || '{}')[(github.event.pull_request.head.repo.fork || github.event.repository.visibility == 'public') && 'public' || 'private']['linux-x64'].light }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

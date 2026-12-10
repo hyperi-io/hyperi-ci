@@ -123,7 +123,7 @@ Three config homes, each with one job:
 | Home | Holds | Managed by |
 |---|---|---|
 | `src/hyperi_ci/config/*.yaml` (`org`, `defaults`, `versions`, `toolchains`, `native-deps`) | CI logic, routing, registry URLs, runner labels, pinned versions | PR + review; unit-tested |
-| GitHub **Vars** | platform infra: the runner map `HYPERCI_RUNNERS`, `GH_RUNNER_MODE` | UI |
+| GitHub **Vars** | platform infra: the runner map `HYPERCI_RUNNERS` and a repo's `HYPERCI_RUNNERS_OVERRIDE` | `hyperi-ci runner sync` for the map, UI for an override |
 | GitHub **Secrets** | credentials: `CARGO_REGISTRY_TOKEN`, `NPM_TOKEN`, `PYPI_TOKEN`, `R2_ACCESS_KEY_ID` / `R2_SECRET_ACCESS_KEY`, `GH_APP_PRIVATE_KEY`, `CI_TOOLS_APP_PRIVATE_KEY`, `DOCKERHUB_USERNAME` / `DOCKERHUB_TOKEN`, plus `HYPERCI_BLOCKED_WORDS` (a word list, not a credential) | UI, encrypted, scoped |
 
 Rule: CI logic or routing goes in `config/`, platform infra in Vars, a credential in Secrets.
@@ -140,7 +140,7 @@ A container failure blocks the release only where a container is the deliverable
 
 ## Runner selection (summary)
 
-Every runner label comes from the JSON org variable `HYPERCI_RUNNERS`, by pool, platform and size. A private repo takes the `private` pool (ARC, then Namespace), and a public repo or a fork PR the `public` pool (GitHub's free runners). `runner-mode: free` or `GH_RUNNER_MODE=free` forces the public pool. A repo changes its own entries with `HYPERCI_RUNNERS_OVERRIDE`.
+Every runner label comes from the JSON org variable `HYPERCI_RUNNERS`, by pool, platform and size. A private repo takes the `private` pool (ARC, then Namespace), and a public repo or a fork PR the `public` pool (GitHub's free runners). Only visibility picks the pool. A repo changes its own entries with `HYPERCI_RUNNERS_OVERRIDE`.
 
 Multi-arch uses **native runners per arch** (the map's `linux-x64` and `linux-arm64` entries), and neither the Rust build nor a container image is built for another arch. Tiers and cache: [runtime/runners.md](runtime/runners.md). The dep-install source of truth: [runtime/runner-image.md](runtime/runner-image.md).
 

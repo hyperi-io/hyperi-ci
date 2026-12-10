@@ -23,7 +23,7 @@ on:
       runner-mode:
         type: string
         default: ""
-        description: "Runner mode: free (GitHub-hosted) or self-hosted. Empty takes GH_RUNNER_MODE, else the repo's visibility: public free, private self-hosted"
+        description: "Ignored, with a warning. Repo visibility picks the pool: public runs on free GitHub runners, private on ARC and Namespace."
       project-dir:
         type: string
         default: ""
@@ -61,7 +61,7 @@ jobs:
     # lint-iac fetches helm, kubeconform, kube-linter, kustomize, tofu and
     # hadolint at their versions.yaml pins and runs checkov and ansible-lint
     # through uvx, so the default runner is enough (issue #291).
-    runs-on: ${{ fromJSON(inputs.runners-override || vars.HYPERCI_RUNNERS_OVERRIDE || '{}')[(github.event.pull_request.head.repo.fork || (inputs.runner-mode || vars.GH_RUNNER_MODE) == 'free' || !(inputs.runner-mode || vars.GH_RUNNER_MODE) && github.event.repository.visibility == 'public') && 'public' || 'private']['linux-x64'][(fromJSON(inputs.runners-override || vars.HYPERCI_RUNNERS_OVERRIDE || '{}').jobs.default || fromJSON(vars.HYPERCI_RUNNERS || '{}').jobs.default)] || fromJSON(vars.HYPERCI_RUNNERS || '{}')[(github.event.pull_request.head.repo.fork || (inputs.runner-mode || vars.GH_RUNNER_MODE) == 'free' || !(inputs.runner-mode || vars.GH_RUNNER_MODE) && github.event.repository.visibility == 'public') && 'public' || 'private']['linux-x64'][(fromJSON(inputs.runners-override || vars.HYPERCI_RUNNERS_OVERRIDE || '{}').jobs.default || fromJSON(vars.HYPERCI_RUNNERS || '{}').jobs.default)] }}
+    runs-on: ${{ fromJSON(inputs.runners-override || '{}')[(github.event.pull_request.head.repo.fork || github.event.repository.visibility == 'public') && 'public' || 'private']['linux-x64'].light || fromJSON(vars.HYPERCI_RUNNERS || '{}')[(github.event.pull_request.head.repo.fork || github.event.repository.visibility == 'public') && 'public' || 'private']['linux-x64'].light }}
     defaults:
       run:
         working-directory: ${{ inputs.project-dir || '.' }}
