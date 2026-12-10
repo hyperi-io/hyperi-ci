@@ -323,6 +323,7 @@ jobs:
           export GIT_CONFIG_COUNT=$((n + 1))
           export "GIT_CONFIG_KEY_$n=http.https://github.com/.extraheader"
           export "GIT_CONFIG_VALUE_$n=AUTHORIZATION: basic $basic"
+          # shellcheck disable=SC2086 # one path per word, none when empty
           git submodule update --init --depth 1 $SUBMODULES
 
       - name: Set up Python

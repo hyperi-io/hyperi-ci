@@ -342,8 +342,8 @@ def lint_iac_cmd(
     (resolution and image pins), Helm charts (render per ci values, render
     twice, kubeconform -strict), kustomizations, plain manifests, kube-linter
     and Checkov (advisory), OpenTofu (fmt, init, validate per root), ansible
-    (galaxy install, ansible-lint, yamllint), and ``iac.generated`` entries
-    (regenerate and fail on a diff).
+    (galaxy install, ansible-lint, yamllint), ``iac.generated`` entries
+    (regenerate and fail on a diff), and GitHub Actions workflows (actionlint).
 
     Dimensions run one at a time with a per-tool timeout
     (``iac.timeout_seconds``). It never plans, applies, installs a chart or

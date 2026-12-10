@@ -55,6 +55,7 @@ _NOT_SECURITY = frozenset(
         "charset",
         "dep_licenses",
         "hadolint",
+        "actionlint",
         "droast",
         "kubeconform",
         "kube_linter",

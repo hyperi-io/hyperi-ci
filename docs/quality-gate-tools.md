@@ -223,7 +223,7 @@ It proves those two rules survive the config, not that every rule does: a `disab
 
 ## Container + IaC linting
 
-hadolint and droast auto-detect Dockerfiles inside `hyperi-ci run quality`, like gitleaks and semgrep. Everything else runs through `hyperi-ci lint-iac [dir]`, built for infra, gitops and compose repos with no language pipeline. Each dimension switches on by marker, so a repo configures nothing to adopt it.
+hadolint and droast auto-detect Dockerfiles inside `hyperi-ci run quality`, like gitleaks and semgrep. Everything else runs through `hyperi-ci lint-iac [dir]`, built for infra, gitops and compose repos with no language pipeline, and for GitHub Actions workflows. Each dimension switches on by marker, so a repo configures nothing to adopt it.
 
 | Dimension | Marker | Checks | Mode key (default) |
 |---|---|---|---|
@@ -237,6 +237,7 @@ hadolint and droast auto-detect Dockerfiles inside `hyperi-ci run quality`, like
 | tofu | `.tf` / `.tofu` | `fmt -check`; `init -backend=false` and `validate` per root | `tofu` (blocking) |
 | ansible | `ansible.cfg`, or `playbooks/` + `roles/` | `ansible-galaxy install -r`, ansible-lint, yamllint if `.yamllint*` exists | `ansible_lint` (warn) |
 | generated | `iac.generated` entries | run the command, fail if its paths change | `iac_generated` (blocking) |
+| workflows | `.github/workflows/*.yml` | actionlint, pinned in `versions.yaml`: expressions, contexts, reusable-workflow inputs and secrets, ShellCheck on `run:` scripts. Only error severity gates | `actionlint` (warn) |
 
 compose-config resolves every file alone first. A file named `docker-compose.<x>.yml` or `compose.<x>.yml` (`.yaml` too) that fails alone is retried together with the base `docker-compose.yml` or `compose.yml` beside it, and the retry's result is reported. When `<x>` has dots (`dfe.dev`) the file named by its last segment (`docker-compose.dev.yml`) is stacked between them. The reported error is the last line that is not a `level=warning` variable notice.
 

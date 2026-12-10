@@ -4,7 +4,7 @@
 #
 # License:   BUSL-1.1 - HYPERI PTY LIMITED
 # Copyright: (c) 2026 HYPERI PTY LIMITED
-"""Orchestrate IaC linting: charts, manifests, kustomize, OpenTofu, ansible, compose.
+"""Orchestrate IaC linting: charts, manifests, kustomize, OpenTofu, ansible, compose, workflows.
 
 Each dimension switches on by what the tree holds and runs in its own log
 group, one at a time, with ``iac.timeout_seconds`` on every external call. A
@@ -37,6 +37,7 @@ from hyperi_ci.config import CIConfig
 from hyperi_ci.languages.quality_common import resolve_tool_mode
 from hyperi_ci.native_tools import ci_binary
 from hyperi_ci.quality import (
+    actionlint,
     ansible_lint,
     checkov,
     compose_config,
@@ -322,6 +323,14 @@ def _dockerfile(ctx: _Context) -> tuple[int, int]:
     return count, rc
 
 
+def _workflows(ctx: _Context) -> tuple[int, int]:
+    count = len(actionlint.discover_workflows(ctx.root))
+    rc = actionlint.run(
+        ctx.config, sarif_path=ctx.sarif_path, root=ctx.root, timeout=ctx.timeout
+    )
+    return count, rc
+
+
 @dataclass(frozen=True, slots=True)
 class GeneratedEntry:
     """One ``iac.generated`` entry: a command and the paths it must not change.
@@ -490,6 +499,7 @@ _RUNNERS: dict[str, Callable[[_Context], tuple[int, int]]] = {
     "tofu": _tofu,
     "ansible": _ansible,
     "generated": _generated,
+    "workflows": _workflows,
 }
 
 DIMENSIONS = tuple(_RUNNERS)
