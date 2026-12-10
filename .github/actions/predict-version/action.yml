@@ -49,7 +49,7 @@ inputs:
     required: false
     default: ""
   runner-mode:
-    description: "The caller's runner-mode input or GH_RUNNER_MODE, empty when neither is set. Empty resolves from repo visibility: public free, private self-hosted."
+    description: "The caller's runner-mode input, ignored with a warning. Repo visibility picks the pool: public free, private self-hosted."
     required: false
     default: ""
   project-dir:
@@ -654,15 +654,14 @@ runs:
       id: mode
       shell: bash
       env:
-        RUNNER_MODE: ${{ inputs.runner-mode }}
         REPO_VISIBILITY: ${{ github.event.repository.visibility }}
         FORK_PR: ${{ github.event.pull_request.head.repo.fork }}
         GITHUB_TOKEN: ${{ inputs.github-token }}
       run: python3 "$GITHUB_ACTION_PATH/runner_mode.py"
 
     - name: Resolve every job's runner from the map
-      # Fails the Plan on a missing map entry, and on a private repo that could
-      # land on a GitHub-hosted label without allow_paid.
+      # Fails the Plan on a missing map entry, and on a private repo whose run
+      # would land on a GitHub-hosted label without allow_paid.
       id: runners
       if: inputs.language != ''
       shell: bash
@@ -671,7 +670,9 @@ runs:
         RUNNERS: ${{ inputs.runners }}
         RUNNERS_OVERRIDE: ${{ inputs.runners-override }}
         RUNNER_MODE: ${{ steps.mode.outputs.runner-mode }}
+        FORK_PR: ${{ github.event.pull_request.head.repo.fork }}
         RUNNER_LANGUAGE: ${{ inputs.language }}
         OS_TARGETS: ${{ steps.targets.outputs.os-targets }}
         IGNORED_INPUTS: ${{ inputs.ignored-runner-inputs }}
+        RUNNER_MODE_INPUT: ${{ inputs.runner-mode }}
       run: python3 "$GITHUB_ACTION_PATH/runner_labels.py"

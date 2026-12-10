@@ -1279,6 +1279,13 @@ class TestTheRustTargetsStep:
         assert "build.rust.targets must be a list" in stdout
 
 
+_MAC = "aarch64-apple-darwin"
+#: An override sending private macOS jobs to a runner GitHub bills.
+_PAID_MAC = {
+    "private": {"macos-arm64": {s: "macos-15" for s in ("small", "medium", "large")}}
+}
+
+
 def _runners(
     *,
     runner_map: str = json.dumps(_MAP),
@@ -1287,6 +1294,8 @@ def _runners(
     private: str = "true",
     os_targets: str = "",
     ignored: str = "",
+    fork: str = "",
+    mode_input: str = "",
     repo: Path,
     returncode: int = 0,
 ) -> tuple[dict[str, str], str]:
@@ -1297,6 +1306,8 @@ def _runners(
             "inputs.runners": runner_map,
             "inputs.runners-override": override,
             "steps.mode.outputs.runner-mode": mode,
+            "github.event.pull_request.head.repo.fork": fork,
+            "inputs.runner-mode": mode_input,
             "inputs.language": "rust",
             "steps.targets.outputs.os-targets": os_targets,
             "inputs.ignored-runner-inputs": ignored,
@@ -1344,37 +1355,78 @@ class TestTheRunnersStep:
         assert outputs["os-test-include"] == "[]"
 
     @pytest.mark.parametrize(
-        ("runner_map", "override", "mode", "error"),
+        ("runner_map", "override", "mode", "os_targets", "error"),
         [
-            ("", "", "self-hosted", "HYPERCI_RUNNERS is not set"),
-            ("{", "", "self-hosted", "HYPERCI_RUNNERS is not valid JSON"),
+            ("", "", "self-hosted", "", "HYPERCI_RUNNERS is not set"),
+            ("{", "", "self-hosted", "", "HYPERCI_RUNNERS is not valid JSON"),
+            (json.dumps(_MAP), "{", "self-hosted", "", "is not valid JSON"),
             (
                 json.dumps({**_MAP, "private": {}}),
                 "",
                 "self-hosted",
+                "",
                 "HYPERCI_RUNNERS has no private.linux-x64.small",
             ),
-            (json.dumps(_MAP), "", "free", "runner-mode free takes GitHub's runners"),
+            (json.dumps(_MAP), "", "free", "", "GitHub bills default=ubuntu-24.04"),
             (
                 json.dumps(_MAP),
-                '{"private": {"macos-arm64": {"small": "macos-15"}}}',
+                json.dumps(_PAID_MAC),
                 "self-hosted",
-                "GitHub bills private.macos-arm64.small",
+                _MAC,
+                "GitHub bills macos-arm64=macos-15",
             ),
         ],
     )
     def test_a_private_repo_fails_on_a_bad_or_billed_map(
-        self, tmp_path: Path, runner_map: str, override: str, mode: str, error: str
+        self,
+        tmp_path: Path,
+        runner_map: str,
+        override: str,
+        mode: str,
+        os_targets: str,
+        error: str,
     ) -> None:
-        outputs, stdout = _runners(
+        _, stdout = _runners(
             runner_map=runner_map,
             override=override,
             mode=mode,
+            os_targets=os_targets,
             repo=tmp_path,
             returncode=1,
         )
         assert error in stdout
         assert stdout.count("::error") == 1
+
+    def test_a_billed_label_no_job_resolves_does_not_fail(self, tmp_path: Path) -> None:
+        outputs, _ = _runners(override=json.dumps(_PAID_MAC), repo=tmp_path)
+        assert json.loads(outputs["runners"])["default"] == "arc-small"
+
+    @pytest.mark.parametrize(
+        ("override", "mode", "fork", "default"),
+        [
+            pytest.param(
+                '{"public": {"linux-x64": {"small": "arc-canary"}}}',
+                "free",
+                "",
+                "arc-canary",
+                id="override-applies",
+            ),
+            pytest.param(
+                '{"public": {"linux-x64": {"small": "arc-from-fork"}}}',
+                "free",
+                "true",
+                "ubuntu-24.04",
+                id="fork-pr-ignores-override",
+            ),
+        ],
+    )
+    def test_the_override_applies_except_on_a_fork_pr(
+        self, tmp_path: Path, override: str, mode: str, fork: str, default: str
+    ) -> None:
+        outputs, _ = _runners(
+            override=override, mode=mode, private="false", fork=fork, repo=tmp_path
+        )
+        assert json.loads(outputs["runners"])["default"] == default
 
     @pytest.mark.parametrize(
         ("override", "mode"),
@@ -1404,13 +1456,21 @@ class TestTheRunnersStep:
     def test_a_caller_naming_no_language_skips_the_map(self) -> None:
         assert _steps()["runners"]["if"] == "inputs.language != ''"
 
-    def test_a_runner_input_is_named_and_ignored(self, tmp_path: Path) -> None:
-        outputs, stdout = _runners(ignored=" runner-build  test-matrix ", repo=tmp_path)
-        assert json.loads(outputs["runners"])["build"] == "arc-large"
-        assert (
-            "::warning title=runner inputs ignored::runner-build test-matrix no longer"
-            in stdout
+    @pytest.mark.parametrize(
+        ("ignored", "mode_input", "named"),
+        [
+            (" runner-build  test-matrix ", "", "runner-build test-matrix"),
+            ("", "free", "runner-mode"),
+        ],
+    )
+    def test_a_runner_input_is_named_and_ignored(
+        self, tmp_path: Path, ignored: str, mode_input: str, named: str
+    ) -> None:
+        outputs, stdout = _runners(
+            ignored=ignored, mode_input=mode_input, repo=tmp_path
         )
+        assert json.loads(outputs["runners"])["build"] == "arc-large"
+        assert f"::warning title=runner inputs ignored::{named} no longer" in stdout
 
 
 class TestAChoreMergeThatEditsCode:

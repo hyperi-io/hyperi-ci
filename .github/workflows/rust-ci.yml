@@ -21,7 +21,7 @@ on:
       runner-mode:
         type: string
         default: ""
-        description: "Runner mode: free (GitHub-hosted) or self-hosted. Empty takes GH_RUNNER_MODE, else the repo's visibility: public free, private self-hosted"
+        description: "Ignored, with a warning. Repo visibility picks the pool: public runs on free GitHub runners, private on ARC and Namespace."
       publish-target:
         type: string
         default: "oss"
@@ -209,7 +209,7 @@ jobs:
     # The composite installs uv and runs its config readers with PyYAML, so
     # the default set is enough (issue #291). It runs before the mode is
     # resolved, so it reads the payload's visibility directly.
-    runs-on: ${{ fromJSON(inputs.runners-override || vars.HYPERCI_RUNNERS_OVERRIDE || '{}')[(github.event.pull_request.head.repo.fork || (inputs.runner-mode || vars.GH_RUNNER_MODE) == 'free' || !(inputs.runner-mode || vars.GH_RUNNER_MODE) && github.event.repository.visibility == 'public') && 'public' || 'private']['linux-x64'][(fromJSON(inputs.runners-override || vars.HYPERCI_RUNNERS_OVERRIDE || '{}').jobs.default || fromJSON(vars.HYPERCI_RUNNERS || '{}').jobs.default)] || fromJSON(vars.HYPERCI_RUNNERS || '{}')[(github.event.pull_request.head.repo.fork || (inputs.runner-mode || vars.GH_RUNNER_MODE) == 'free' || !(inputs.runner-mode || vars.GH_RUNNER_MODE) && github.event.repository.visibility == 'public') && 'public' || 'private']['linux-x64'][(fromJSON(inputs.runners-override || vars.HYPERCI_RUNNERS_OVERRIDE || '{}').jobs.default || fromJSON(vars.HYPERCI_RUNNERS || '{}').jobs.default)] }}
+    runs-on: ${{ fromJSON(inputs.runners-override || '{}')[(github.event.pull_request.head.repo.fork || github.event.repository.visibility == 'public') && 'public' || 'private']['linux-x64'].light || fromJSON(vars.HYPERCI_RUNNERS || '{}')[(github.event.pull_request.head.repo.fork || github.event.repository.visibility == 'public') && 'public' || 'private']['linux-x64'].light }}
     defaults:
       run:
         working-directory: ${{ inputs.project-dir || '.' }}
@@ -262,7 +262,7 @@ jobs:
           bump: ${{ inputs.bump }}
           test-tier: ${{ inputs.test-tier }}
           branch-build: ${{ inputs.branch-build || vars.HYPERCI_BRANCH_BUILD }}
-          runner-mode: ${{ (inputs.runner-mode || vars.GH_RUNNER_MODE) }}
+          runner-mode: ${{ inputs.runner-mode }}
           project-dir: ${{ inputs.project-dir }}
           runners: ${{ vars.HYPERCI_RUNNERS }}
           runners-override: ${{ inputs.runners-override || vars.HYPERCI_RUNNERS_OVERRIDE }}
@@ -381,7 +381,7 @@ jobs:
       github.event_name == 'merge_group'
     # Needs only git and uv, so no language variable (issue #291). It does not
     # wait for Plan, so it reads the payload's visibility directly.
-    runs-on: ${{ fromJSON(inputs.runners-override || vars.HYPERCI_RUNNERS_OVERRIDE || '{}')[(github.event.pull_request.head.repo.fork || (inputs.runner-mode || vars.GH_RUNNER_MODE) == 'free' || !(inputs.runner-mode || vars.GH_RUNNER_MODE) && github.event.repository.visibility == 'public') && 'public' || 'private']['linux-x64'][(fromJSON(inputs.runners-override || vars.HYPERCI_RUNNERS_OVERRIDE || '{}').jobs.default || fromJSON(vars.HYPERCI_RUNNERS || '{}').jobs.default)] || fromJSON(vars.HYPERCI_RUNNERS || '{}')[(github.event.pull_request.head.repo.fork || (inputs.runner-mode || vars.GH_RUNNER_MODE) == 'free' || !(inputs.runner-mode || vars.GH_RUNNER_MODE) && github.event.repository.visibility == 'public') && 'public' || 'private']['linux-x64'][(fromJSON(inputs.runners-override || vars.HYPERCI_RUNNERS_OVERRIDE || '{}').jobs.default || fromJSON(vars.HYPERCI_RUNNERS || '{}').jobs.default)] }}
+    runs-on: ${{ fromJSON(inputs.runners-override || '{}')[(github.event.pull_request.head.repo.fork || github.event.repository.visibility == 'public') && 'public' || 'private']['linux-x64'].light || fromJSON(vars.HYPERCI_RUNNERS || '{}')[(github.event.pull_request.head.repo.fork || github.event.repository.visibility == 'public') && 'public' || 'private']['linux-x64'].light }}
     # pull-requests: read reads the PR title live. A job-level block replaces the
     # workflow default, so contents: read is restated.
     permissions:
@@ -1247,7 +1247,7 @@ jobs:
     # push and works as a required context by itself.
     needs: [plan, quality, test, build, build-os, build-pgo-profile, build-pgo-optimize, build-bolt]
     # Needs only uv; same chain as commit-check (issue #291).
-    runs-on: ${{ fromJSON(needs.plan.outputs.runners || '{}').default || fromJSON(inputs.runners-override || vars.HYPERCI_RUNNERS_OVERRIDE || '{}')[(github.event.pull_request.head.repo.fork || (inputs.runner-mode || vars.GH_RUNNER_MODE) == 'free' || !(inputs.runner-mode || vars.GH_RUNNER_MODE) && github.event.repository.visibility == 'public') && 'public' || 'private']['linux-x64'][(fromJSON(inputs.runners-override || vars.HYPERCI_RUNNERS_OVERRIDE || '{}').jobs.default || fromJSON(vars.HYPERCI_RUNNERS || '{}').jobs.default)] || fromJSON(vars.HYPERCI_RUNNERS || '{}')[(github.event.pull_request.head.repo.fork || (inputs.runner-mode || vars.GH_RUNNER_MODE) == 'free' || !(inputs.runner-mode || vars.GH_RUNNER_MODE) && github.event.repository.visibility == 'public') && 'public' || 'private']['linux-x64'][(fromJSON(inputs.runners-override || vars.HYPERCI_RUNNERS_OVERRIDE || '{}').jobs.default || fromJSON(vars.HYPERCI_RUNNERS || '{}').jobs.default)] }}
+    runs-on: ${{ fromJSON(needs.plan.outputs.runners || '{}').default || fromJSON(inputs.runners-override || '{}')[(github.event.pull_request.head.repo.fork || github.event.repository.visibility == 'public') && 'public' || 'private']['linux-x64'].light || fromJSON(vars.HYPERCI_RUNNERS || '{}')[(github.event.pull_request.head.repo.fork || github.event.repository.visibility == 'public') && 'public' || 'private']['linux-x64'].light }}
     steps:
       # The CLI ships via uvx, which a bare runner lacks, so the gate would exit 127
       # on an otherwise green run.

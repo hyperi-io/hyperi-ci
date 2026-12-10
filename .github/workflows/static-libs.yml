@@ -69,7 +69,7 @@ jobs:
     name: Publish
     needs: build
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
-    runs-on: ${{ fromJSON(vars.HYPERCI_RUNNERS || '{}')[github.event.repository.private && 'private' || 'public']['linux-x64'][fromJSON(vars.HYPERCI_RUNNERS || '{}').jobs.default] }}
+    runs-on: ${{ fromJSON(vars.HYPERCI_RUNNERS || '{}')[(github.event.pull_request.head.repo.fork || github.event.repository.visibility == 'public') && 'public' || 'private']['linux-x64'].light }}
     permissions:
       contents: write
     steps:

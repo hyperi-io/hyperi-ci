@@ -18,7 +18,7 @@ The org has 60 concurrent GitHub-hosted jobs on its plan, shared by every repo. 
 
 ## The runner map
 
-Every runner label lives in one JSON org variable, `HYPERCI_RUNNERS`. hyperi-ci's workflows hold none, so moving a job to another provider is a variable change, not a release. It is JSON because GitHub evaluates `runs-on` before any of our code runs, and an expression can read JSON with `fromJSON`.
+Every runner label lives in [`src/hyperi_ci/config/runners.json`](../../src/hyperi_ci/config/runners.json), and workflows read its copy in the JSON org variable `HYPERCI_RUNNERS`. It is a variable because GitHub evaluates `runs-on` before any of our code runs, and an expression can read JSON with `fromJSON`. Moving a job to another provider is a reviewed edit to the file, then `hyperi-ci runner sync`, not a release. hyperi-ci's CI fails while the variable differs from the file, and tests hold the file to the policy above.
 
 ```json
 {
@@ -40,19 +40,19 @@ Every runner label lives in one JSON org variable, `HYPERCI_RUNNERS`. hyperi-ci'
 - A size is any name `jobs` uses. A job takes `jobs.<language>.<job>`, else `jobs.default`, and every platform the job runs on must carry that size or Plan fails naming the missing entry.
 - The language keys are `rust`, `python`, `golang` and `typescript`. IaC runs one job at `jobs.default`.
 - `static-libs.yml` is the one workflow that names labels: it pins `ubuntu-24.04` and `ubuntu-24.04-arm`, the oldest distro the suite supports, so its archives link on any host.
-- A private run fails while any pool but `public` holds a GitHub-hosted label (`ubuntu-*`, `windows-*`, `macos-*`), because any workflow may read any entry.
+- A private run fails when a label it resolves is GitHub-hosted (`ubuntu-*`, `windows-*`, `macos-*`). `hyperi-ci runner sync --check` holds the org map itself to the same rule.
 - A workflow that calls `predict-version` itself and sets its own `runs-on` leaves the composite's `language` input empty. Plan then skips the map and its `runners` outputs stay empty.
 
 ```bash
-gh variable get HYPERCI_RUNNERS --org hyperi-io
-gh variable set HYPERCI_RUNNERS --org hyperi-io < runners.json
+hyperi-ci runner sync --check   # name each entry the variable has wrong, and a visibility other than all
+hyperi-ci runner sync           # write the file to the variable, visible to all repos (org admin)
 ```
 
 ## Which pool
 
-The pool is `public` when the run's mode is `free` or the run is a fork PR, else `private`. Plan resolves the mode once, in `predict-version`'s `runner_mode.py`: the caller's `runner-mode` input, then `GH_RUNNER_MODE`, then visibility, a public repo free and a private or internal one self-hosted. Visibility comes from the event payload, else the repositories API, and a repo whose visibility can't be read runs self-hosted.
+Repo visibility picks the pool, and nothing else does. A public repo and a fork PR take `public`, a private or internal repo `private`. Plan resolves it once, in `predict-version`'s `runner_mode.py`, from the event payload, else the repositories API. A repo whose visibility can't be read runs private.
 
-Plan's `runner_labels.py` then resolves every job's label and hands them on as Plan's `runners` output, which the release tail takes as its `runners` input. Plan, Commit messages and Gate's fallback start before that output exists, so their `runs-on` reads the map itself: `<pool>.linux-x64.<jobs.default>`. With the map unset their `runs-on` is empty, and GitHub fails the job at startup without billing it.
+Plan's `runner_labels.py` then resolves every job's label and hands them on as Plan's `runners` output, which the release tail takes as its `runners` input. Plan, Commit messages and Gate's fallback start before that output exists, so their `runs-on` reads `<pool>.linux-x64.light` itself, from the caller's `runners-override` input, else the map. With the map unset their `runs-on` is empty, and GitHub fails the job at startup without billing it.
 
 | Job key | Platform | Jobs |
 |---|---|---|
@@ -68,7 +68,8 @@ Plan's `runner_labels.py` then resolves every job's label and hands them on as P
 - The repo variable `HYPERCI_RUNNERS_OVERRIDE` is merged over the org map key by key, so it names only what changes: `gh variable set HYPERCI_RUNNERS_OVERRIDE --repo hyperi-io/<repo> --body '{"jobs":{"rust":{"test":"large"}}}'`.
 - `"allow_paid": true` counts only in the override.
 - A caller's `runners-override` input beats the repo variable. The runner-image canary uses it to send one run to a label under test.
-- The `runner-default`, `runner-quality`, `runner-test`, `runner-build`, `runner-build-arm64`, `runner-arm64-check` and `test-matrix` inputs are ignored, and Plan warns naming each one set. The `GH_RUNNER_*` label variables are no longer read. `GH_RUNNER_MODE` still sets the mode.
+- A fork PR ignores both overrides.
+- The `runner-mode`, `runner-default`, `runner-quality`, `runner-test`, `runner-build`, `runner-build-arm64`, `runner-arm64-check` and `test-matrix` inputs are ignored, and Plan warns naming each one set. No `GH_RUNNER_*` variable is read.
 
 ## Free mode
 
@@ -210,9 +211,9 @@ Compilation caches persist across ephemeral runner pods on a shared NFS-backed P
 | `CARGO_REGISTRIES_CRATES_IO_PROTOCOL` | `sparse` | faster registry metadata |
 | `LDFLAGS` | `-fuse-ld=mold` | mold linker in place of ld.bfd |
 
-Package-manager metadata caches (Cargo registry, uv, pip, npm) use local `emptyDir` volumes, because metadata-heavy I/O is slow over NFS. The NFS cache is disposable: losing it costs slower first builds, which is why it mounts `async`.
+Package-manager metadata caches (Cargo registry, uv, pip, npm) use local `emptyDir` volumes, because metadata-heavy I/O is slow over NFS. On arc-native, `UV_CACHE_DIR` is `/home/runner/_work/_uv`. The NFS cache is disposable: losing it costs slower first builds, which is why it mounts `async`.
 
-Of the language workflows, only `python-ci.yml` sets `enable-uv-cache` on the `setup-runtime` composite. The others use uv only to run `uvx hyperi-ci`.
+Of the language workflows, only `python-ci.yml` sets `enable-uv-cache` on the `setup-runtime` composite, and only on GitHub-hosted runners. On ARC an empty per-pod uv cache syncs `ci-test-python-app` in 7-9 s, the same as with the Actions cache restored, and the restore adds 20-30 s to setup. The others use uv only to run `uvx hyperi-ci`.
 
 Rust `target/` persists in the pod `emptyDir` across a job's steps. The PV/PVC, Dockerfile and Ansible live in hyperi-infra (`k8s/`, `containers/arc-runner/`, `ansible/`). Runners are ephemeral, one job per pod, and scale to zero when idle.
 

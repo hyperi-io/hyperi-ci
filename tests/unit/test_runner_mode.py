@@ -4,7 +4,7 @@
 #
 # License:   BUSL-1.1 - HYPERI PTY LIMITED
 # Copyright: (c) 2026 HYPERI PTY LIMITED
-"""The runner mode every later job routes by: explicit, then visibility."""
+"""The runner mode every later job routes by: repo visibility, and forks run free."""
 
 import importlib.util
 from pathlib import Path
@@ -29,57 +29,46 @@ def _never() -> str:
 
 
 @pytest.mark.parametrize(
-    ("explicit", "payload", "api", "mode"),
+    ("payload", "api", "mode"),
     [
-        pytest.param(
-            "free", "private", _never, "free", id="explicit-free-beats-private"
-        ),
-        pytest.param(
-            "self-hosted",
-            "public",
-            _never,
-            "self-hosted",
-            id="explicit-self-hosted-beats-public",
-        ),
-        pytest.param(
-            "anything",
-            "public",
-            _never,
-            "self-hosted",
-            id="unknown-explicit-is-self-hosted",
-        ),
-        pytest.param("", "public", _never, "free", id="public-payload"),
-        pytest.param("", "private", _never, "self-hosted", id="private-payload"),
-        pytest.param("", "internal", _never, "self-hosted", id="internal-payload"),
-        pytest.param("", "", lambda: "public", "free", id="no-payload-public-api"),
-        pytest.param(
-            "", "", lambda: "private", "self-hosted", id="no-payload-private-api"
-        ),
-        pytest.param("", "", lambda: "", "self-hosted", id="nothing-readable"),
+        pytest.param("public", _never, "free", id="public-payload"),
+        pytest.param("private", _never, "self-hosted", id="private-payload"),
+        pytest.param("internal", _never, "self-hosted", id="internal-payload"),
+        pytest.param("", lambda: "public", "free", id="no-payload-public-api"),
+        pytest.param("", lambda: "private", "self-hosted", id="no-payload-private-api"),
+        pytest.param("", lambda: "", "self-hosted", id="nothing-readable"),
     ],
 )
-def test_resolve(explicit: str, payload: str, api, mode: str) -> None:
-    got, reason = runner_mode.resolve(explicit, payload, api)
+def test_resolve(payload: str, api, mode: str) -> None:
+    got, reason = runner_mode.resolve(payload, api)
     assert got == mode
     assert reason
 
 
-@pytest.mark.parametrize(
-    ("explicit", "payload"),
-    [("self-hosted", "public"), ("", "private"), ("", ""), ("free", "public")],
-)
-def test_a_fork_pr_never_runs_self_hosted(explicit: str, payload: str) -> None:
-    got, reason = runner_mode.resolve(explicit, payload, _never, fork_pr=True)
+@pytest.mark.parametrize("payload", ["public", "private", ""])
+def test_a_fork_pr_never_runs_self_hosted(payload: str) -> None:
+    got, reason = runner_mode.resolve(payload, _never, fork_pr=True)
     assert (got, "fork" in reason) == ("free", True)
 
 
-def test_the_fork_flag_reaches_resolve(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+@pytest.mark.parametrize(
+    ("visibility", "fork", "line"),
+    [
+        pytest.param("private", "", "runner-mode=self-hosted\n", id="private"),
+        pytest.param("private", "true", "runner-mode=free\n", id="fork-pr"),
+    ],
+)
+def test_an_explicit_mode_no_longer_moves_the_pool(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    visibility: str,
+    fork: str,
+    line: str,
 ) -> None:
     out = tmp_path / "out"
     monkeypatch.setenv("GITHUB_OUTPUT", str(out))
-    monkeypatch.setenv("RUNNER_MODE", "self-hosted")
-    monkeypatch.setenv("REPO_VISIBILITY", "public")
-    monkeypatch.setenv("FORK_PR", "true")
+    monkeypatch.setenv("RUNNER_MODE", "free")
+    monkeypatch.setenv("REPO_VISIBILITY", visibility)
+    monkeypatch.setenv("FORK_PR", fork)
     runner_mode.run()
-    assert out.read_text(encoding="utf-8") == "runner-mode=free\n"
+    assert out.read_text(encoding="utf-8") == line

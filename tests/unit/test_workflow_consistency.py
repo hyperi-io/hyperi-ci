@@ -22,6 +22,7 @@ import re
 import shutil
 import subprocess
 import sys
+from collections.abc import Mapping
 from pathlib import Path
 
 import pytest
@@ -255,6 +256,16 @@ class TestOneJobSavesTheUvCache:
                 if "setup-uv@" in str(step.get("uses", "")):
                     enabled = (step.get("with") or {}).get("enable-cache", "auto")
                     assert not _truthy(enabled), f"ci.{job_name}: {step.get('name')}"
+
+    def test_python_ci_caches_uv_on_github_hosted_runners_only(self) -> None:
+        hosted_only = "${{ runner.environment == 'github-hosted' }}"
+        gates = {}
+        for job_name, job in _load_workflow("python-ci.yml")["jobs"].items():
+            for step in job.get("steps") or []:
+                if "actions/setup-runtime@" in str(step.get("uses", "")):
+                    gates[job_name] = (step.get("with") or {}).get("enable-uv-cache")
+        assert gates
+        assert {job: g for job, g in gates.items() if g != hosted_only} == {}
 
     @pytest.mark.parametrize(
         "workflow_name",
@@ -2227,7 +2238,7 @@ def test_release_tail_uses_shared_workflow(workflow_name: str) -> None:
 
 
 def _sizes(prefix: str) -> dict[str, str]:
-    return {size: f"{prefix}-{size}" for size in ("small", "medium", "large")}
+    return {size: f"{prefix}-{size}" for size in ("light", "small", "medium", "large")}
 
 
 #: A runner map in the shape the org variable HYPERCI_RUNNERS holds.
@@ -2256,24 +2267,17 @@ class TestRunnerSelection:
 
     Plan resolves each job's label once (predict-version's runner_labels.py)
     and exports them as JSON. Plan and Commit messages run before that, so
-    they index the map themselves. A free run, a public repo with no mode set,
-    and a fork PR take the public pool.
+    they index the map themselves. A public repo and a fork PR take the public
+    pool, and only the caller's runners-override input moves them.
     """
 
-    EXPLICIT = "(inputs.runner-mode || vars.GH_RUNNER_MODE)"
     POOL = (
         "(github.event.pull_request.head.repo.fork || "
-        "(inputs.runner-mode || vars.GH_RUNNER_MODE) == 'free' || "
-        "!(inputs.runner-mode || vars.GH_RUNNER_MODE) && "
         "github.event.repository.visibility == 'public') && 'public' || 'private'"
     )
-    OVERRIDE = (
-        "fromJSON(inputs.runners-override || vars.HYPERCI_RUNNERS_OVERRIDE || '{}')"
-    )
-    SIZE = f"({OVERRIDE}.jobs.default || {_MAP}.jobs.default)"
     PRE_PLAN = (
-        f"{OVERRIDE}[{POOL}]['linux-x64'][{SIZE}] || "
-        f"{_MAP}[{POOL}]['linux-x64'][{SIZE}]"
+        f"fromJSON(inputs.runners-override || '{{}}')[{POOL}]['linux-x64'].light || "
+        f"{_MAP}[{POOL}]['linux-x64'].light"
     )
     PRE_PLAN_CHAIN = f"${{{{ {PRE_PLAN} }}}}"
     GATE_CHAIN = f"${{{{ {_PLAN_RUNNERS}.default || {PRE_PLAN} }}}}"
@@ -2303,45 +2307,40 @@ class TestRunnerSelection:
     @pytest.mark.parametrize(
         ("context", "runner"),
         [
-            ({"github.event.repository.visibility": "public"}, "gh-small"),
-            ({"github.event.repository.visibility": "private"}, "arc-small"),
-            ({"github.event.repository.visibility": "internal"}, "arc-small"),
-            ({}, "arc-small"),
-            ({"github.event.pull_request.head.repo.fork": True}, "gh-small"),
-            ({"vars.GH_RUNNER_MODE": "free"}, "gh-small"),
-            ({"inputs.runner-mode": "free"}, "gh-small"),
+            ({"github.event.repository.visibility": "public"}, "gh-light"),
+            ({"github.event.repository.visibility": "private"}, "arc-light"),
+            ({"github.event.repository.visibility": "internal"}, "arc-light"),
+            ({}, "arc-light"),
+            ({"github.event.pull_request.head.repo.fork": True}, "gh-light"),
+            ({"vars.GH_RUNNER_MODE": "free"}, "arc-light"),
+            ({"inputs.runner-mode": "free"}, "arc-light"),
             (
                 {
                     "vars.GH_RUNNER_MODE": "self-hosted",
                     "github.event.repository.visibility": "public",
                 },
-                "arc-small",
-            ),
-            (
-                {"inputs.runner-mode": "self-hosted", "vars.GH_RUNNER_MODE": "free"},
-                "arc-small",
+                "gh-light",
             ),
             (
                 {"vars.HYPERCI_RUNNERS_OVERRIDE": '{"jobs": {"default": "large"}}'},
-                "arc-large",
+                "arc-light",
             ),
             (
                 {
                     "inputs.runners-override": json.dumps(
-                        {"private": {"linux-x64": {"small": "arc-canary"}}}
+                        {"private": {"linux-x64": {"light": "arc-canary"}}}
                     ),
-                    "vars.HYPERCI_RUNNERS_OVERRIDE": '{"jobs": {"default": "large"}}',
                 },
                 "arc-canary",
             ),
             (
                 {
-                    "inputs.runner-mode": "free",
+                    "github.event.repository.visibility": "public",
                     "inputs.runners-override": json.dumps(
-                        {"private": {"linux-x64": {"small": "arc-canary"}}}
+                        {"private": {"linux-x64": {"light": "arc-canary"}}}
                     ),
                 },
-                "gh-small",
+                "gh-light",
             ),
         ],
         ids=[
@@ -2350,13 +2349,12 @@ class TestRunnerSelection:
             "internal",
             "no-payload-repo",
             "fork-pr",
-            "var-free",
-            "input-free",
-            "var-self-hosted-beats-public",
-            "input-beats-var",
-            "repo-override-size",
-            "call-override-beats-repo-override",
-            "free-ignores-a-private-override",
+            "var-mode-ignored",
+            "input-mode-ignored",
+            "var-mode-cannot-move-public",
+            "repo-override-var-ignored",
+            "call-override-moves-plan",
+            "public-ignores-a-private-override",
         ],
     )
     def test_the_pre_plan_chain_routes(
@@ -2411,11 +2409,11 @@ class TestRunnerSelection:
     def test_the_gate_reads_plans_labels_else_the_map(self, workflow_name: str) -> None:
         runs_on = str(_load_workflow(workflow_name)["jobs"]["gate"]["runs-on"])
         assert runs_on == self.GATE_CHAIN
-        context = {"vars.HYPERCI_RUNNERS": json.dumps(_RUNNER_MAP)}
+        context: dict[str, object] = {"vars.HYPERCI_RUNNERS": json.dumps(_RUNNER_MAP)}
         planned = {"needs.plan.outputs.runners": '{"default": "planned"}'}
         assert _gh_render(runs_on, {**context, **planned}) == "planned"
         # Plan failed before writing its labels.
-        assert _gh_render(runs_on, context) == "arc-small"
+        assert _gh_render(runs_on, context) == "arc-light"
 
     @pytest.mark.parametrize("workflow_name", LANGUAGE_WORKFLOWS)
     @pytest.mark.parametrize("job", ("quality", "test", "build"))
@@ -2464,26 +2462,20 @@ class TestRunnerSelection:
             for line in live
             if self.LABEL.search(line)
             or (line.startswith("runs-on:") and "${{" not in line)
-            or re.search(r"GH_RUNNER_(?!MODE\b)", line)
+            or "GH_RUNNER_" in line
+            or "repository.private &&" in line
         ]
         assert not found, f"{path.name}: {found}"
 
-    @pytest.mark.parametrize(
-        "workflow_name", (*LANGUAGE_WORKFLOWS, "_release-tail.yml", "iac-ci.yml")
-    )
-    def test_no_bare_runner_mode_variable(self, workflow_name: str) -> None:
-        # The variable is only ever read paired with the caller's input.
-        text = (WORKFLOW_DIR / workflow_name).read_text(encoding="utf-8")
-        assert text.count("vars.GH_RUNNER_MODE") == text.count(self.EXPLICIT)
-
     @pytest.mark.parametrize("workflow_name", LANGUAGE_WORKFLOWS)
     def test_plan_resolves_and_exports_the_mode(self, workflow_name: str) -> None:
+        # The caller's runner-mode input reaches the composite only to be warned about.
         plan = _load_workflow(workflow_name)["jobs"]["plan"]
         assert plan["outputs"]["runner-mode"] == (
             "${{ steps.predict.outputs.runner-mode }}"
         )
         predict = next(s for s in plan["steps"] if s.get("id") == "predict")
-        assert predict["with"]["runner-mode"] == f"${{{{ {self.EXPLICIT} }}}}"
+        assert predict["with"]["runner-mode"] == "${{ inputs.runner-mode }}"
 
     def test_rust_jobs_export_the_resolved_mode_to_the_cli(self) -> None:
         # swap.py and the free memory floor read HYPERCI_RUNNER_MODE.
@@ -2496,10 +2488,11 @@ class TestRunnerSelection:
 
 
 class TestReleaseTailRunners:
-    """The tail runs on the caller Plan's labels, else on the legacy pair via the map.
+    """The tail runs on the caller Plan's labels, else on the map's light label.
 
     A consumer pinned to an older language workflow still calls the tail at
-    @main, passing runner-mode and runner-default but no runners.
+    @main with runner-mode and runner-default but no runners. Both are ignored,
+    and repo visibility picks the pool.
     """
 
     TAIL = "_release-tail.yml"
@@ -2530,15 +2523,19 @@ class TestReleaseTailRunners:
             ({"inputs.runners": json.dumps({"default": "x64"})}, "x64"),
             (
                 {"inputs.runner-mode": "self-hosted", "inputs.runner-default": "pin"},
-                "pin",
+                "arc-light",
             ),
             (
-                {"inputs.runner-mode": "free", "inputs.runner-default": "ubuntu-x"},
-                "gh-small",
+                {
+                    "inputs.runner-mode": "self-hosted",
+                    "github.event.repository.visibility": "public",
+                },
+                "gh-light",
             ),
-            ({"inputs.runner-mode": "self-hosted"}, "arc-small"),
+            ({"github.event.pull_request.head.repo.fork": True}, "gh-light"),
+            ({}, "arc-light"),
         ],
-        ids=["plan-labels", "legacy-label", "legacy-free", "legacy-map"],
+        ids=["plan-labels", "legacy-ignored", "legacy-public", "fork-pr", "no-input"],
     )
     def test_every_x64_tail_job_resolves(
         self, job: str, context: dict[str, str], runner: str
@@ -2559,10 +2556,17 @@ class TestReleaseTailRunners:
                     "inputs.runner-mode": "self-hosted",
                     "inputs.runner-default": "pin",
                 },
-                "ns-arm-small",
+                "ns-arm-light",
+            ),
+            (
+                {
+                    "matrix.platform": "linux/arm64",
+                    "github.event.repository.visibility": "public",
+                },
+                "gh-arm-light",
             ),
         ],
-        ids=["arm64", "amd64", "legacy-arm64"],
+        ids=["arm64", "amd64", "legacy-arm64", "public-arm64"],
     )
     def test_the_arm64_container_leg_runs_on_a_native_arm64_runner(
         self, context: dict[str, str], runner: str
@@ -3549,7 +3553,7 @@ def _gh_str(value: object) -> str:
     return str(value)
 
 
-def _gh_eval(expression: str, context: dict[str, object]) -> object:
+def _gh_eval(expression: str, context: Mapping[str, object]) -> object:
     """Evaluate a GitHub expression of the shapes `concurrency:` uses.
 
     Follows docs.github.com "Evaluate expressions": `&&` / `||` return an
@@ -3655,7 +3659,7 @@ def _gh_eval(expression: str, context: dict[str, object]) -> object:
     return result
 
 
-def _gh_render(template: str, context: dict[str, object]) -> object:
+def _gh_render(template: str, context: Mapping[str, object]) -> object:
     """Render a value holding ``${{ }}`` blocks, as GitHub does for `concurrency:`.
 
     A folded ``>-`` block keeps the line breaks of its more-indented lines, so

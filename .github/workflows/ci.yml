@@ -62,7 +62,7 @@ permissions:
 jobs:
   plan:
     name: Plan
-    runs-on: ${{ fromJSON(vars.HYPERCI_RUNNERS || '{}')[github.event.repository.private && 'private' || 'public']['linux-x64'][fromJSON(vars.HYPERCI_RUNNERS || '{}').jobs.default] }}
+    runs-on: ${{ fromJSON(vars.HYPERCI_RUNNERS || '{}')[(github.event.pull_request.head.repo.fork || github.event.repository.visibility == 'public') && 'public' || 'private']['linux-x64'].light }}
     # semantic-release core verifies push access (`git push --dry-run`)
     # on a publish predict, which needs write. A fork PR never reaches that
     # (will-publish is false off main), so its read-only token resolves the gates.
@@ -122,7 +122,7 @@ jobs:
       (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
       github.event_name == 'pull_request' ||
       github.event_name == 'merge_group'
-    runs-on: ${{ fromJSON(vars.HYPERCI_RUNNERS || '{}')[github.event.repository.private && 'private' || 'public']['linux-x64'][fromJSON(vars.HYPERCI_RUNNERS || '{}').jobs.default] }}
+    runs-on: ${{ fromJSON(vars.HYPERCI_RUNNERS || '{}')[(github.event.pull_request.head.repo.fork || github.event.repository.visibility == 'public') && 'public' || 'private']['linux-x64'].light }}
     # pull-requests: read reads the PR title live. A job-level block replaces the
     # workflow default, so contents: read is restated.
     permissions:
@@ -151,7 +151,7 @@ jobs:
 
   quality:
     name: Quality
-    runs-on: ${{ fromJSON(vars.HYPERCI_RUNNERS || '{}')[github.event.repository.private && 'private' || 'public']['linux-x64'][fromJSON(vars.HYPERCI_RUNNERS || '{}').jobs.python['quality'] || fromJSON(vars.HYPERCI_RUNNERS || '{}').jobs.default] }}
+    runs-on: ${{ fromJSON(vars.HYPERCI_RUNNERS || '{}')[(github.event.pull_request.head.repo.fork || github.event.repository.visibility == 'public') && 'public' || 'private']['linux-x64'][fromJSON(vars.HYPERCI_RUNNERS || '{}').jobs.python['quality'] || fromJSON(vars.HYPERCI_RUNNERS || '{}').jobs.default] }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -192,6 +192,13 @@ jobs:
         # missing `# hyperi-ci:pin` marker, and a `pin:` path that does not exist.
         run: uv run --no-sources python scripts/update-versions.py --check
 
+      - name: Runner map matches runners.json
+        # The org variable is the copy workflows read, and the file is its source.
+        if: vars.HYPERCI_RUNNERS != ''
+        env:
+          HYPERCI_RUNNERS: ${{ vars.HYPERCI_RUNNERS }}
+        run: uv run --no-sources hyperi-ci runner sync --check
+
       - name: Install native dependencies
         run: uv run --no-sources hyperi-ci install-native-deps python
 
@@ -208,9 +215,9 @@ jobs:
         # Both legs come from the runner map: ARC or Namespace while private, GitHub's free runners while public.
         include:
           - os: linux
-            runner: ${{ fromJSON(vars.HYPERCI_RUNNERS || '{}')[github.event.repository.private && 'private' || 'public']['linux-x64'][fromJSON(vars.HYPERCI_RUNNERS || '{}').jobs.python['test'] || fromJSON(vars.HYPERCI_RUNNERS || '{}').jobs.default] }}
+            runner: ${{ fromJSON(vars.HYPERCI_RUNNERS || '{}')[(github.event.pull_request.head.repo.fork || github.event.repository.visibility == 'public') && 'public' || 'private']['linux-x64'][fromJSON(vars.HYPERCI_RUNNERS || '{}').jobs.python['test'] || fromJSON(vars.HYPERCI_RUNNERS || '{}').jobs.default] }}
           - os: macos
-            runner: ${{ fromJSON(vars.HYPERCI_RUNNERS || '{}')[github.event.repository.private && 'private' || 'public']['macos-arm64'][fromJSON(vars.HYPERCI_RUNNERS || '{}').jobs.python['test'] || fromJSON(vars.HYPERCI_RUNNERS || '{}').jobs.default] }}
+            runner: ${{ fromJSON(vars.HYPERCI_RUNNERS || '{}')[(github.event.pull_request.head.repo.fork || github.event.repository.visibility == 'public') && 'public' || 'private']['macos-arm64'][fromJSON(vars.HYPERCI_RUNNERS || '{}').jobs.python['test'] || fromJSON(vars.HYPERCI_RUNNERS || '{}').jobs.default] }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -269,7 +276,7 @@ jobs:
     # covers what lands.
     # ---------------------------------------------------------------------
     if: always() && github.event_name != 'merge_group'
-    runs-on: ${{ fromJSON(vars.HYPERCI_RUNNERS || '{}')[github.event.repository.private && 'private' || 'public']['linux-x64'][fromJSON(vars.HYPERCI_RUNNERS || '{}').jobs.default] }}
+    runs-on: ${{ fromJSON(vars.HYPERCI_RUNNERS || '{}')[(github.event.pull_request.head.repo.fork || github.event.repository.visibility == 'public') && 'public' || 'private']['linux-x64'].light }}
     # The fixtures are public, so the job token reads their PRs and runs.
     permissions:
       contents: read
@@ -418,7 +425,7 @@ jobs:
     # commit-check is deliberately absent: it is not run-checks-gated, so it
     # already fires on every push and works as a required context by itself.
     needs: [plan, quality, test, build]
-    runs-on: ${{ fromJSON(needs.plan.outputs.runners || '{}').default || fromJSON(vars.HYPERCI_RUNNERS || '{}')[github.event.repository.private && 'private' || 'public']['linux-x64'][fromJSON(vars.HYPERCI_RUNNERS || '{}').jobs.default] }}
+    runs-on: ${{ fromJSON(needs.plan.outputs.runners || '{}').default || fromJSON(vars.HYPERCI_RUNNERS || '{}')[(github.event.pull_request.head.repo.fork || github.event.repository.visibility == 'public') && 'public' || 'private']['linux-x64'].light }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install uv

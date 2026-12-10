@@ -3,6 +3,20 @@
 Rendered by CI and committed back at the end of a release -- do not edit by
 hand. Release notes also appear on the GitHub Releases page, one per tag.
 
+## [2.17.27](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.26...v2.17.27) (2026-12-10)
+
+### Bug Fixes
+
+* **rust:** skip runner verdicts for unsized pools ([88a0782](https://github.com/hyperi-io/hyperi-ci/commit/88a0782d1309a30a4adc2f2cfbd9fbe8360c65cc))
+
+## [2.17.26](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.25...v2.17.26) (2026-12-10)
+
+### Bug Fixes
+
+* **ci:** build static libs on pinned Ubuntu 24.04 runners ([1494a46](https://github.com/hyperi-io/hyperi-ci/commit/1494a46a21c813fee1708d60176d7584ef614887))
+* **ci:** keep the runner map in runners.json ([c9bb784](https://github.com/hyperi-io/hyperi-ci/commit/c9bb78469c4e06f7d1313a4d190b1a5ac891840c))
+* **quality:** allow blocked-words to skip paths ([52087a1](https://github.com/hyperi-io/hyperi-ci/commit/52087a1a9f5ad1c2fbebbc8e2cb714e6aa9cea05))
+
 ## [2.17.25](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.24...v2.17.25) (2026-12-09)
 
 ### Bug Fixes

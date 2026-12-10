@@ -33,6 +33,8 @@ Tool slugs in use:
   version whose reviewed API break is accepted)
 * Go:       ``govulncheck``, ``golangci-lint``
 * Docs:     ``diagram-check`` (``id`` is a repo-relative page path)
+* Any:      ``blocked-words`` (``id`` is a repo-relative path the file scan
+  leaves out)
 * TypeScript: ``pnpm-audit`` (``npm audit`` has no CLI ignore flag;
   use ``package.json`` ``overrides`` instead)
 

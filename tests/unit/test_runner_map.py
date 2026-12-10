@@ -6,6 +6,7 @@
 # Copyright: (c) 2026 HYPERI PTY LIMITED
 
 import json
+from typing import Any
 
 import pytest
 
@@ -15,6 +16,7 @@ from hyperi_ci.runner_map import (
     load,
     merge,
     paid_entries,
+    paid_labels,
     resolve,
     size_for,
 )
@@ -24,7 +26,7 @@ def _sizes(prefix: str) -> dict[str, str]:
     return {size: f"{prefix}-{size}" for size in ("small", "medium", "large")}
 
 
-MAP = {
+MAP: dict[str, Any] = {
     "private": {
         "linux-x64": _sizes("arc"),
         "linux-arm64": _sizes("ns-arm"),
@@ -187,6 +189,8 @@ def test_github_hosted_labels_in_the_private_pool_are_flagged(
 ) -> None:
     runner_map = {**MAP, "private": {**MAP["private"], "linux-arm64": {"large": value}}}
     assert paid_entries(runner_map) == (["private.linux-arm64.large"] if paid else [])
+    labels = {"default": "arc-small", "build-arm64": value}
+    assert paid_labels(labels) == ([f"build-arm64={value}"] if paid else [])
 
 
 def test_a_github_label_in_any_non_public_pool_is_flagged() -> None:

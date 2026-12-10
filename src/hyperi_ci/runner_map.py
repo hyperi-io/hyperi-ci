@@ -20,9 +20,8 @@ is merged over it key by key::
     }
 
 A size is any name the jobs use, and each platform a job runs on must carry
-it. A private run fails while any pool but ``public``
-holds a GitHub-hosted label, because GitHub bills it, unless the repo's
-override sets ``"allow_paid": true``.
+it. A private repo's run fails when a label it resolves is GitHub-hosted,
+because GitHub bills it, unless the repo's override sets ``"allow_paid": true``.
 
 Both are JSON, so a workflow expression reads them with ``fromJSON`` too. The
 predict-version composite loads this file by path, so it is stdlib only.
@@ -188,6 +187,15 @@ def resolve(
         platform = TARGET_PLATFORMS[target]
         resolved[platform] = label(runner_map, pool, platform, build_size)
     return resolved
+
+
+def paid_labels(labels: Mapping[str, str]) -> list[str]:
+    """Return each ``<job>=<label>`` of one run's labels that GitHub hosts and bills."""
+    return [
+        f"{job}={label}"
+        for job, label in labels.items()
+        if _GITHUB_HOSTED.match(label.strip())
+    ]
 
 
 def paid_entries(runner_map: Mapping[str, Any]) -> list[str]:
