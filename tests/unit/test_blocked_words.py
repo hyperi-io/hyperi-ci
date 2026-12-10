@@ -42,6 +42,30 @@ def test_load_words_prefers_the_env_var_then_the_file(
     assert bw.load_words(local) == ["acmecorp"]
 
 
+@pytest.mark.parametrize(
+    ("excluded", "expected"),
+    [
+        pytest.param([], ["notes.txt:1", "third/data/a.json:2"], id="none"),
+        pytest.param(["third/data"], ["notes.txt:1"], id="directory"),
+        pytest.param(["third/data/a.json"], ["notes.txt:1"], id="file"),
+        pytest.param(
+            ["third/dat"], ["notes.txt:1", "third/data/a.json:2"], id="prefix"
+        ),
+        pytest.param(["absent"], ["notes.txt:1", "third/data/a.json:2"], id="no-match"),
+    ],
+)
+def test_scan_files_leaves_out_excluded_paths(
+    tmp_path: Path, excluded: list[str], expected: list[str]
+) -> None:
+    repo = init_repo(tmp_path / "repo")
+    (repo / "notes.txt").write_text("globex\n", encoding="utf-8")
+    (repo / "third" / "data").mkdir(parents=True)
+    (repo / "third" / "data" / "a.json").write_text("{\n acmecorp\n", encoding="utf-8")
+    git(repo, "add", ".")
+    git(repo, "commit", "-q", "-m", "chore: data")
+    assert bw.scan_files(bw.parse_words(WORDS), repo, excluded) == expected
+
+
 def _pr_event(tmp_path: Path, base: str, title: str, body: str) -> Path:
     payload = tmp_path / "event.json"
     payload.write_text(
@@ -135,3 +159,45 @@ def test_run(  # noqa: PLR0913
     assert hit in shown
     # A finding names the place, never the word.
     assert not any(w in shown.lower() for w in bw.parse_words(WORDS))
+
+
+@pytest.mark.parametrize(
+    ("tool", "message", "rc", "shown"),
+    [
+        pytest.param(
+            "blocked-words", "fix: x", 0, "third not scanned (upstream)", id="ignored"
+        ),
+        pytest.param("semgrep", "fix: x", 1, "third/a.txt:1", id="other-tool"),
+        pytest.param(
+            "blocked-words", "fix: globex", 1, "commit ", id="commit-still-scanned"
+        ),
+    ],
+)
+def test_run_honours_ignore_entries(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    tool: str,
+    message: str,
+    rc: int,
+    shown: str,
+) -> None:
+    repo = init_repo(tmp_path / "repo")
+    base = commit(repo, "chore: base")
+    (repo / "third").mkdir()
+    (repo / "third" / "a.txt").write_text("acmecorp\n", encoding="utf-8")
+    (repo / ".hyperi-ci.yaml").write_text(
+        f"quality:\n  ignore:\n    - tool: {tool}\n      id: third\n      reason: upstream\n",
+        encoding="utf-8",
+    )
+    git(repo, "add", ".")
+    git(repo, "commit", "-q", "-m", message)
+    monkeypatch.chdir(repo)
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "pull_request")
+    monkeypatch.setenv("GITHUB_EVENT_PATH", str(_pr_event(tmp_path, base, "t", "b")))
+    monkeypatch.setenv(bw.ENV_VAR, WORDS)
+    lines: list[str] = []
+    for name in ("info", "success", "warn", "error"):
+        monkeypatch.setattr(bw, name, lines.append)
+
+    assert bw.run(load_config(reload=True, project_dir=repo), root=repo) == rc
+    assert shown in "\n".join(lines)

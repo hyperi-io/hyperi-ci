@@ -10,6 +10,9 @@ The list names customers, so it never sits in a repo. CI reads it from the
 ``HYPERCI_BLOCKED_WORDS`` org secret, a local run from
 ``~/.config/hyperi-ci/blocked-words``. One entry per line or comma, matched
 case-insensitively anywhere in the text. A finding names where, never the word.
+A ``quality.ignore`` entry with ``tool: blocked-words`` names a path the file
+scan leaves out, such as third-party test data. Commits and PR text are always
+scanned.
 """
 
 import os
@@ -23,7 +26,9 @@ from hyperi_ci.common import error, info, run_cmd, success, warn
 from hyperi_ci.config import CIConfig
 from hyperi_ci.fork_version import check_fork
 from hyperi_ci.languages.quality_common import resolve_tool_mode
+from hyperi_ci.quality.ignores import for_tool, load_ignores
 
+TOOL = "blocked-words"
 ENV_VAR = "HYPERCI_BLOCKED_WORDS"
 LOCAL_FILE = CONFIG_DIR / "blocked-words"
 
@@ -54,17 +59,23 @@ def contains_blocked(text: str, words: Sequence[str]) -> bool:
     return any(w in lowered for w in words)
 
 
-def scan_files(words: Sequence[str], root: Path) -> list[str]:
+def scan_files(
+    words: Sequence[str], root: Path, excluded: Sequence[str] = ()
+) -> list[str]:
     """Return ``path:line`` for each tracked text line holding a blocked word.
 
     ``git grep`` reads the patterns from stdin, so the words reach no argv.
+    ``excluded`` holds repo-relative paths left out of the scan.
 
     Raises:
         RuntimeError: ``git grep`` could not scan ``root``.
 
     """
+    pathspecs = [f":(exclude){p}" for p in excluded]
+    if pathspecs:
+        pathspecs = ["--", ".", *pathspecs]
     result = run_cmd(
-        ["git", "grep", "-I", "-n", "-i", "-F", "--null", "-f", "-"],
+        ["git", "grep", "-I", "-n", "-i", "-F", "--null", "-f", "-", *pathspecs],
         check=False,
         capture=True,
         cwd=root,
@@ -122,10 +133,13 @@ def run(config: CIConfig, *, root: Path | None = None) -> int:
         return 0
 
     root = root or Path.cwd()
+    ignored = for_tool(load_ignores(config._raw), TOOL)
+    for entry in ignored:
+        info(f"  blocked-words: {entry.id} not scanned ({entry.reason})")
     # A fork's upstream-sync merge brings history it does not own.
     commits, _resolved = commits_in_range(first_parent=check_fork(root).fork)
     hits = [
-        *scan_files(words, root),
+        *scan_files(words, root, [e.id for e in ignored]),
         *(f"commit {sha}" for sha in scan_messages(commits, words)),
         *scan_pr_text(event_payload(), words),
     ]
