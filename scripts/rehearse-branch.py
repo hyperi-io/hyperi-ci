@@ -59,6 +59,7 @@ names the scenario.
 """
 
 import argparse
+import datetime
 import json
 import os
 import re
@@ -266,8 +267,40 @@ class SweepUnreadableError(RuntimeError):
     """Whether a fixture-holding workflow is running could not be read."""
 
 
+# GitHub can leave a run queued with no jobs that cancel, force-cancel and
+# delete all refuse. Past this age such a run is not waited on.
+PHANTOM_AFTER = datetime.timedelta(hours=1)
+
+
+def _is_phantom(repo: str, run: dict, env: dict[str, str] | None) -> bool:
+    """Whether a run is queued, older than PHANTOM_AFTER, and has no jobs.
+
+    A jobs read that fails counts as not a phantom, so the caller keeps waiting.
+    """
+    created = run.get("createdAt")
+    if run["status"] != "queued" or not created:
+        return False
+    started = datetime.datetime.fromisoformat(created)
+    if datetime.datetime.now(datetime.UTC) - started < PHANTOM_AFTER:
+        return False
+    result = _run(
+        [
+            "gh",
+            "api",
+            f"repos/{repo}/actions/runs/{run['databaseId']}/jobs",
+            "--jq",
+            ".total_count",
+        ],
+        env=env,
+    )
+    return result.returncode == 0 and result.stdout.strip() == "0"
+
+
 def unfinished_run(repo: str, workflow: str, token: str | None = None) -> int | None:
     """The id of a ``workflow`` run on ``repo`` that has not finished, or None.
+
+    A run queued past PHANTOM_AFTER with no jobs is skipped: it will never
+    start, and nothing can remove it.
 
     Args:
         repo: ``owner/name``.
@@ -278,6 +311,7 @@ def unfinished_run(repo: str, workflow: str, token: str | None = None) -> int | 
         SweepUnreadableError: gh failed or answered with something unreadable.
             Read as "not running", the caller would collide with it.
     """
+    env = {**os.environ, "GH_TOKEN": token} if token else None
     result = _run(
         [
             "gh",
@@ -288,11 +322,11 @@ def unfinished_run(repo: str, workflow: str, token: str | None = None) -> int | 
             "--workflow",
             workflow,
             "--json",
-            "databaseId,status",
+            "databaseId,status,createdAt",
             "--limit",
             "20",
         ],
-        env={**os.environ, "GH_TOKEN": token} if token else None,
+        env=env,
     )
     if result.returncode != 0:
         stderr = result.stderr.strip().splitlines()
@@ -300,8 +334,13 @@ def unfinished_run(repo: str, workflow: str, token: str | None = None) -> int | 
         raise SweepUnreadableError(f"cannot list {workflow} runs on {repo}: {detail}")
     try:
         runs = json.loads(result.stdout or "[]")
+        unfinished = [run for run in runs if run["status"] != "completed"]
         return next(
-            (int(run["databaseId"]) for run in runs if run["status"] != "completed"),
+            (
+                int(run["databaseId"])
+                for run in unfinished
+                if not _is_phantom(repo, run, env)
+            ),
             None,
         )
     except (json.JSONDecodeError, KeyError, TypeError, ValueError) as exc:

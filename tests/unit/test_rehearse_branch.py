@@ -6,6 +6,7 @@
 # Copyright: (c) 2026 HYPERI PTY LIMITED
 """Tests for scripts/rehearse-branch.py pure helpers."""
 
+import datetime
 import importlib.util
 import json
 import subprocess
@@ -479,6 +480,49 @@ class TestARunningSweep:
             "hyperi-io/hyperi-infra",
             "arc-runner-images.yml",
             100,
+        )
+
+    @pytest.mark.parametrize(
+        ("status", "age_minutes", "jobs_rc", "jobs", "expected"),
+        [
+            ("queued", 300, 0, "0", None),
+            ("queued", 300, 0, "3", 100),
+            ("queued", 300, 1, "", 100),
+            ("queued", 30, 0, "0", 100),
+            ("in_progress", 300, 0, "0", 100),
+        ],
+        ids=[
+            "old-jobless-queued-is-a-phantom",
+            "old-queued-with-jobs-waits",
+            "unreadable-jobs-waits",
+            "young-jobless-queued-waits",
+            "in-progress-waits",
+        ],
+    )
+    def test_a_phantom_queued_run_is_not_waited_on(
+        self, monkeypatch, status, age_minutes, jobs_rc, jobs, expected
+    ) -> None:
+        created = datetime.datetime.now(datetime.UTC) - datetime.timedelta(
+            minutes=age_minutes
+        )
+        listing = json.dumps(
+            [
+                {
+                    "databaseId": 100,
+                    "status": status,
+                    "createdAt": created.isoformat().replace("+00:00", "Z"),
+                }
+            ]
+        )
+
+        def fake_run(args, **_kwargs):
+            if args[1] == "api":
+                return subprocess.CompletedProcess(args, jobs_rc, stdout=jobs)
+            return subprocess.CompletedProcess(args, 0, stdout=listing)
+
+        monkeypatch.setattr(rehearse_branch, "_run", fake_run)
+        assert (
+            rehearse_branch.unfinished_run("o/r", "arc-runner-images.yml") == expected
         )
 
     def test_finished_sweeps_are_not_running(self, monkeypatch) -> None:
