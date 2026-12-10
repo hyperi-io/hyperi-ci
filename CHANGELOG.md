@@ -3,6 +3,12 @@
 Rendered by CI and committed back at the end of a release -- do not edit by
 hand. Release notes also appear on the GitHub Releases page, one per tag.
 
+## [2.17.27](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.26...v2.17.27) (2026-12-10)
+
+### Bug Fixes
+
+* **rust:** skip runner verdicts for unsized pools ([88a0782](https://github.com/hyperi-io/hyperi-ci/commit/88a0782d1309a30a4adc2f2cfbd9fbe8360c65cc))
+
 ## [2.17.26](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.25...v2.17.26) (2026-12-10)
 
 ### Bug Fixes
