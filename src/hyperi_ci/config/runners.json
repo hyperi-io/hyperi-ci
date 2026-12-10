@@ -1,0 +1,79 @@
+{
+  "private": {
+    "linux-x64": {
+      "light": "arc-vanilla-4x8",
+      "small": "arc-native-4x8",
+      "medium": "arc-native-8x16",
+      "large": "arc-native-16x32"
+    },
+    "linux-arm64": {
+      "light": "nscloud-ubuntu-24.04-arm64-4x8",
+      "small": "nscloud-ubuntu-24.04-arm64-4x8",
+      "medium": "nscloud-ubuntu-24.04-arm64-8x16",
+      "large": "nscloud-ubuntu-24.04-arm64-16x32"
+    },
+    "windows-x64": {
+      "light": "nscloud-windows-2022-amd64-8x16",
+      "small": "nscloud-windows-2022-amd64-8x16",
+      "medium": "nscloud-windows-2022-amd64-8x16",
+      "large": "nscloud-windows-2022-amd64-8x16"
+    },
+    "macos-arm64": {
+      "light": "nscloud-macos-tahoe-arm64-6x14",
+      "small": "nscloud-macos-tahoe-arm64-6x14",
+      "medium": "nscloud-macos-tahoe-arm64-6x14",
+      "large": "nscloud-macos-tahoe-arm64-6x14"
+    }
+  },
+  "public": {
+    "linux-x64": {
+      "light": "ubuntu-26.04",
+      "small": "ubuntu-26.04",
+      "medium": "ubuntu-26.04",
+      "large": "ubuntu-26.04"
+    },
+    "linux-arm64": {
+      "light": "ubuntu-26.04-arm",
+      "small": "ubuntu-26.04-arm",
+      "medium": "ubuntu-26.04-arm",
+      "large": "ubuntu-26.04-arm"
+    },
+    "windows-x64": {
+      "light": "windows-2025",
+      "small": "windows-2025",
+      "medium": "windows-2025",
+      "large": "windows-2025"
+    },
+    "macos-arm64": {
+      "light": "macos-26",
+      "small": "macos-26",
+      "medium": "macos-26",
+      "large": "macos-26"
+    }
+  },
+  "jobs": {
+    "default": "light",
+    "rust": {
+      "quality": "medium",
+      "test": "medium",
+      "build": "large",
+      "build-arm64": "large",
+      "check-arm64": "large"
+    },
+    "python": {
+      "quality": "small",
+      "test": "small",
+      "build": "small"
+    },
+    "golang": {
+      "quality": "small",
+      "test": "small",
+      "build": "small"
+    },
+    "typescript": {
+      "quality": "small",
+      "test": "small",
+      "build": "small"
+    }
+  }
+}
