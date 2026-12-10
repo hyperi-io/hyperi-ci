@@ -18,7 +18,7 @@ The org has 60 concurrent GitHub-hosted jobs on its plan, shared by every repo. 
 
 ## The runner map
 
-Every runner label lives in one JSON org variable, `HYPERCI_RUNNERS`. hyperi-ci's workflows hold none, so moving a job to another provider is a variable change, not a release. It is JSON because GitHub evaluates `runs-on` before any of our code runs, and an expression can read JSON with `fromJSON`.
+Every runner label lives in [`src/hyperi_ci/config/runners.json`](../../src/hyperi_ci/config/runners.json), and workflows read its copy in the JSON org variable `HYPERCI_RUNNERS`. It is a variable because GitHub evaluates `runs-on` before any of our code runs, and an expression can read JSON with `fromJSON`. Moving a job to another provider is a reviewed edit to the file, then `hyperi-ci runner sync`, not a release. hyperi-ci's CI fails while the variable differs from the file, and tests hold the file to the policy above.
 
 ```json
 {
@@ -44,8 +44,8 @@ Every runner label lives in one JSON org variable, `HYPERCI_RUNNERS`. hyperi-ci'
 - A workflow that calls `predict-version` itself and sets its own `runs-on` leaves the composite's `language` input empty. Plan then skips the map and its `runners` outputs stay empty.
 
 ```bash
-gh variable get HYPERCI_RUNNERS --org hyperi-io
-gh variable set HYPERCI_RUNNERS --org hyperi-io < runners.json
+hyperi-ci runner sync --check   # name each entry the variable has wrong
+hyperi-ci runner sync           # write the file to the variable (org admin)
 ```
 
 ## Which pool

@@ -1559,7 +1559,7 @@ def chart_assemble_cmd(
     raise typer.Exit(rc)
 
 
-runner_app = typer.Typer(help="Runner-fit records from Rust Builds")
+runner_app = typer.Typer(help="The runner map and runner-fit records")
 app.add_typer(runner_app, name="runner")
 
 
@@ -1589,6 +1589,29 @@ def runner_report_cmd(
         raise typer.Exit(1)
     text, rc = report(repos, run_id=run, as_json=as_json)
     typer.echo(text)
+    raise typer.Exit(rc)
+
+
+@runner_app.command(name="sync")
+def runner_sync_cmd(
+    check: Annotated[
+        bool,
+        typer.Option("--check", help="Report drift and exit 1, write nothing"),
+    ] = False,
+) -> None:
+    """Publish config/runners.json to the org variable HYPERCI_RUNNERS.
+
+    ``--check`` reads the variable from the environment when CI passes it in,
+    else through gh.
+    """
+    from hyperi_ci.config import load_org_config
+    from hyperi_ci.gh import require_gh
+    from hyperi_ci.runner_sync import sync
+
+    if not check and not require_gh():
+        raise typer.Exit(1)
+    text, rc = sync(load_org_config().github_org, check=check)
+    typer.echo(text, err=rc != 0)
     raise typer.Exit(rc)
 
 
