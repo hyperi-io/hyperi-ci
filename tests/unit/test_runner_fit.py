@@ -241,14 +241,38 @@ class TestSettings:
         assert (parsed.min_headroom, parsed.min_jobs) == (0.2, 2)
         assert ARC in [p.label for p in parsed.profiles]
 
-    def test_no_map_and_no_profiles_is_unusable(
-        self, monkeypatch: pytest.MonkeyPatch
+    @pytest.mark.parametrize(
+        ("label", "warned", "noted"),
+        [
+            pytest.param(None, True, False, id="no-map-warns"),
+            pytest.param("ubuntu-26.04", False, True, id="unsized-pool-notes"),
+            pytest.param("ubuntu-26.04-arm", False, True, id="unsized-arm-notes"),
+        ],
+    )
+    def test_no_profiles_gives_no_verdict(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        label: str | None,
+        warned: bool,
+        noted: bool,
     ) -> None:
-        said: list[str] = []
-        monkeypatch.setattr(runner_fit, "warn", said.append)
+        warnings: list[str] = []
+        notes: list[str] = []
+        monkeypatch.setattr(runner_fit, "warn", warnings.append)
+        monkeypatch.setattr(runner_fit, "info", notes.append)
+        public = {
+            "public": {
+                "linux-x64": {"large": "ubuntu-26.04"},
+                "linux-arm64": {"large": "ubuntu-26.04-arm"},
+            }
+        }
+        defaults = None if label is None else runner_fit.map_profiles(public, label)
         shipped = CIConfig(_raw={}).setting("build.rust.runner_fit")
-        assert parse_settings(shipped) is None
-        assert "HYPERCI_RUNNERS" in said[0]
+        assert parse_settings(shipped, defaults) is None
+        assert bool(warnings) is warned
+        assert bool(notes) is noted
+        if warned:
+            assert "HYPERCI_RUNNERS" in warnings[0]
 
     def test_a_profiles_list_beats_the_map(self) -> None:
         raw = {
@@ -465,9 +489,9 @@ class TestMapProfiles:
     @pytest.mark.parametrize(
         ("environ", "count", "warned"),
         [
-            pytest.param({}, 0, False, id="no-map"),
-            pytest.param({"HYPERCI_RUNNERS": "  "}, 0, False, id="blank-map"),
-            pytest.param({"HYPERCI_RUNNERS": "{nope"}, 0, True, id="bad-json"),
+            pytest.param({}, None, False, id="no-map"),
+            pytest.param({"HYPERCI_RUNNERS": "  "}, None, False, id="blank-map"),
+            pytest.param({"HYPERCI_RUNNERS": "{nope"}, None, True, id="bad-json"),
             pytest.param(
                 {
                     "HYPERCI_RUNNERS": json.dumps(RUNNER_MAP),
@@ -484,7 +508,7 @@ class TestMapProfiles:
                     "HYPERCI_RUNNERS": json.dumps(RUNNER_MAP),
                     "HYPERCI_RUNNERS_OVERRIDE": "[1]",
                 },
-                0,
+                None,
                 True,
                 id="override-not-a-mapping",
             ),
@@ -494,12 +518,13 @@ class TestMapProfiles:
         self,
         monkeypatch: pytest.MonkeyPatch,
         environ: dict[str, str],
-        count: int,
+        count: int | None,
         warned: bool,
     ) -> None:
         said: list[str] = []
         monkeypatch.setattr(runner_fit, "warn", said.append)
-        assert len(runner_fit._environ_profiles(environ, ARC)) == count
+        got = runner_fit._environ_profiles(environ, ARC)
+        assert (None if got is None else len(got)) == count
         assert bool(said) is warned
 
 

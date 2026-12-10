@@ -260,22 +260,25 @@ def map_profiles(
 
 def _environ_profiles(
     environ: Mapping[str, str], runner_label: str | None
-) -> tuple[RunnerProfile, ...]:
-    """Return :func:`map_profiles` for the map in the environment, or none."""
+) -> tuple[RunnerProfile, ...] | None:
+    """Return :func:`map_profiles` for the map in the environment.
+
+    None when the environment holds no usable map.
+    """
     org_text = environ.get(runner_map_module.MAP_VARIABLE, "")
     if not org_text.strip():
-        return ()
+        return None
     override = environ.get(runner_map_module.OVERRIDE_VARIABLE, "")
     try:
         merged, _ = runner_map_module.load(org_text, override)
     except runner_map_module.RunnerMapError as exc:
         warn(f"  runner fit: {exc}")
-        return ()
+        return None
     return map_profiles(merged, runner_label)
 
 
 def parse_settings(
-    raw: object, defaults: tuple[RunnerProfile, ...] = ()
+    raw: object, defaults: tuple[RunnerProfile, ...] | None = None
 ) -> FitSettings | None:
     """Return the tunables from ``build.rust.runner_fit``, or None when unusable.
 
@@ -285,7 +288,9 @@ def parse_settings(
     Args:
         raw: The ``build.rust.runner_fit`` block.
         defaults: Profiles for a block that sets no ``profiles``, from the
-            runner map.
+            runner map. None when there is no map. Empty when the runner's
+            pool has no sized labels, such as GitHub's hosted runners: no
+            size to recommend, so no verdict and no warning.
 
     Returns:
         The tunables, or None when unusable.
@@ -296,7 +301,7 @@ def parse_settings(
         headroom, jobs = raw.get("min_headroom"), raw.get("min_jobs")
         drift, listed = raw.get("per_job_drift"), raw.get("profiles")
         if listed is None:
-            profiles: list[RunnerProfile | None] = list(defaults)
+            profiles: list[RunnerProfile | None] = list(defaults or ())
         elif isinstance(listed, list):
             profiles = [_profile(item) for item in listed]
         else:
@@ -308,6 +313,9 @@ def parse_settings(
             problem = f"min_jobs {jobs!r} is not a count of 1 or more"
         elif not (_number(drift) and drift >= 0):
             problem = f"per_job_drift {drift!r} is not a number of 0 or more"
+        elif listed is None and defaults == ():
+            info("  runner fit: this runner's pool has no sized labels, no verdict")
+            return None
         elif listed is None and not usable:
             problem = f"no profiles in {runner_map_module.MAP_VARIABLE} or the block"
         elif not usable or len(usable) != len(profiles):
