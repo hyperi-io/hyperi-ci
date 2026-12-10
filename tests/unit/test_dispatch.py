@@ -148,6 +148,13 @@ class TestProjectDirReachesTheHandlers:
         assert dispatch.run_stage("quality") == 1
         assert seen == [Path.cwd().resolve()]
 
+    @pytest.mark.parametrize("stage", ["quality", "test", "build"])
+    def test_no_detected_language_fails_every_stage(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stage: str
+    ) -> None:
+        self._record_chdir(monkeypatch)
+        assert dispatch.run_stage(stage, project_dir=tmp_path) == 1
+
     def test_unknown_stage_does_not_move_the_process(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
