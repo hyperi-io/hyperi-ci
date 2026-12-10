@@ -92,6 +92,10 @@ _WORKFLOW = "ci.yml"
 _POLL_SECONDS = 20
 # Failed reads of one run, back to back, before it counts as unreachable.
 _READ_ATTEMPTS = 3
+# A dispatch GitHub answers with a 5xx is sent once more. The answer can still
+# have created the run, so it is looked for first, for this long.
+_DISPATCH_ATTEMPTS = 2
+_SERVER_ERROR_WAIT_SECONDS = 60
 
 
 @dataclass(frozen=True, slots=True)
@@ -303,13 +307,21 @@ def _start(name: str, deadline: float) -> Result | int:
     before = _run_ids(repo, workflow)
     if before is None:
         return Result(name, UNREACHABLE, "cannot list its runs")
-    if reason := _dispatch(repo, workflow):
-        return Result(name, UNREACHABLE, f"dispatch refused: {reason}")
-    run_id = _await_new_run(repo, workflow, before, min(deadline, time.time() + 180))
-    if run_id is None:
-        return Result(name, UNREACHABLE, "dispatch produced no run")
-    print(f"  dispatched {name} -> run {run_id}")
-    return run_id
+    reason = ""
+    for _attempt in range(_DISPATCH_ATTEMPTS):
+        reason = _dispatch(repo, workflow)
+        if reason and "HTTP 5" not in reason:
+            break
+        wait = _SERVER_ERROR_WAIT_SECONDS if reason else 180
+        run_id = _await_new_run(
+            repo, workflow, before, min(deadline, time.time() + wait)
+        )
+        if run_id is not None:
+            print(f"  dispatched {name} -> run {run_id}")
+            return run_id
+        if not reason:
+            return Result(name, UNREACHABLE, "dispatch produced no run")
+    return Result(name, UNREACHABLE, f"dispatch refused: {reason}")
 
 
 def _run_state(repo: str, run_id: int) -> tuple[str, str] | None:

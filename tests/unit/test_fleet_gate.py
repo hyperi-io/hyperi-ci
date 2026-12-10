@@ -1091,3 +1091,50 @@ class TestTheTokenScope:
         monkeypatch.setattr(sys, "argv", ["fixture_fleet.py"])
         assert fixture_fleet.main() == 1
         assert "repos=" not in capsys.readouterr().out
+
+
+_BAD_GATEWAY = "could not create workflow dispatch event: HTTP 502: Server Error"
+
+
+class TestDispatchServerError:
+    """A dispatch GitHub answers 5xx is looked for, then sent once more."""
+
+    @pytest.mark.parametrize(
+        ("answers", "runs", "expected", "sent"),
+        [
+            pytest.param([""], [9], 9, 1, id="ok"),
+            pytest.param([""], [None], "produced no run", 1, id="ok-no-run"),
+            pytest.param(["HTTP 403: Forbidden"], [], "HTTP 403", 1, id="4xx-refused"),
+            pytest.param([_BAD_GATEWAY], [9], 9, 1, id="5xx-made-a-run"),
+            pytest.param([_BAD_GATEWAY, ""], [None, 9], 9, 2, id="5xx-then-ok"),
+            pytest.param(
+                [_BAD_GATEWAY, _BAD_GATEWAY],
+                [None, None],
+                "HTTP 502",
+                2,
+                id="5xx-twice",
+            ),
+        ],
+    )
+    def test_dispatch_answers(self, monkeypatch, answers, runs, expected, sent) -> None:
+        dispatches: list[str] = []
+
+        def dispatch(_repo, _workflow):
+            dispatches.append("sent")
+            return answers[len(dispatches) - 1]
+
+        awaited = iter(runs)
+        monkeypatch.setattr(sweep, "_repo", lambda name: f"hyperi-io/{name}")
+        monkeypatch.setattr(sweep, "_caller", lambda _name: "ci.yml")
+        monkeypatch.setattr(sweep, "_run_ids", lambda *_a: set())
+        monkeypatch.setattr(sweep, "_dispatch", dispatch)
+        monkeypatch.setattr(sweep, "_await_new_run", lambda *_a: next(awaited))
+
+        started = sweep._start("ci-test-go-app", deadline=float("inf"))
+
+        assert len(dispatches) == sent
+        if isinstance(expected, int):
+            assert started == expected
+        else:
+            assert started.state == sweep.UNREACHABLE
+            assert expected in started.detail
