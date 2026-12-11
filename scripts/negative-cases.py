@@ -447,6 +447,17 @@ def soften(case: Case, state: str, detail: str) -> tuple[str, str]:
     return state, detail
 
 
+# A clone or PR create GitHub answers with a 5xx is sent once more, after this.
+_SERVER_ERROR_ATTEMPTS = 2
+_SERVER_ERROR_WAIT_SECONDS = 30
+_SERVER_ERROR = re.compile(r"HTTP 5\d\d|returned error: 5\d\d")
+
+
+def _server_error(result: subprocess.CompletedProcess) -> bool:
+    """Whether a failed gh or git call was GitHub answering with a 5xx."""
+    return result.returncode != 0 and bool(_SERVER_ERROR.search(result.stderr or ""))
+
+
 def _clone(repo: str, into: Path, *, depth: int = 0) -> str:
     """Clone a fixture. Empty string on success, else the reason.
 
@@ -463,6 +474,11 @@ def _clone(repo: str, into: Path, *, depth: int = 0) -> str:
     if depth:
         args += ["--", "--depth", str(depth)]
     result = _run(args, timeout=300)
+    for _retry in range(1, _SERVER_ERROR_ATTEMPTS):
+        if not _server_error(result):
+            break
+        time.sleep(_SERVER_ERROR_WAIT_SECONDS)
+        result = _run(args, timeout=300)
     if result.returncode != 0:
         return result.stderr.strip().splitlines()[-1] if result.stderr.strip() else "?"
     # Per-clone, because a runner has GH_TOKEN but no git credential helper, and
@@ -516,9 +532,39 @@ def _push_case(fixture: Fixture, case: Case) -> tuple[str, str]:
     return head.stdout.strip(), ""
 
 
+def _existing_pr(repo: str, branch: str) -> int:
+    """The open PR for a branch, or 0 when there is none or it can't be read."""
+    viewed = _run(
+        ["gh", "pr", "view", branch, "-R", repo, "--json", "number", "-q", ".number"],
+        timeout=60,
+    )
+    number = viewed.stdout.strip() if viewed.returncode == 0 else ""
+    return int(number) if number.isdigit() else 0
+
+
 def _open_pr(repo: str, case: Case) -> tuple[int, str]:
-    """Open the draft PR whose run is the evidence. (number, error)."""
-    result = _run(
+    """Open the draft PR whose run is the evidence. (number, error).
+
+    A create GitHub answers with a 5xx can still have opened the PR, so the
+    branch's PR is looked up before the create is sent again.
+    """
+    result = _create_pr(repo, case)
+    for _retry in range(1, _SERVER_ERROR_ATTEMPTS):
+        if not _server_error(result):
+            break
+        time.sleep(_SERVER_ERROR_WAIT_SECONDS)
+        if number := _existing_pr(repo, case.branch):
+            return number, ""
+        result = _create_pr(repo, case)
+    if result.returncode != 0:
+        stderr = result.stderr.strip().splitlines()
+        return 0, f"PR create failed: {stderr[-1] if stderr else '?'}"
+    return int(result.stdout.strip().rstrip("/").rsplit("/", 1)[-1]), ""
+
+
+def _create_pr(repo: str, case: Case) -> subprocess.CompletedProcess:
+    """Send one `gh pr create` for the case's branch."""
+    return _run(
         [
             "gh",
             "pr",
@@ -542,10 +588,6 @@ def _open_pr(repo: str, case: Case) -> tuple[int, str]:
         ],
         timeout=60,
     )
-    if result.returncode != 0:
-        stderr = result.stderr.strip().splitlines()
-        return 0, f"PR create failed: {stderr[-1] if stderr else '?'}"
-    return int(result.stdout.strip().rstrip("/").rsplit("/", 1)[-1]), ""
 
 
 def pick_run(runs: list[dict], head_sha: str) -> int | None:

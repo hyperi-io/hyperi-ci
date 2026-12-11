@@ -1151,3 +1151,104 @@ class TestJobLogRead:
             lambda a, **_k: subprocess.CompletedProcess(a, 0, stdout="   "),
         )
         assert "not published yet" in negative._job_log("o/r", 1, attempts=1)[1]
+
+
+class TestServerErrorRetry:
+    """A GitHub 5xx on a clone or PR create is sent once more, nothing else is."""
+
+    _CASE = negative.Case(
+        fixture="ci-test-go-app",
+        name="go-cve-govulncheck",
+        patch="p.patch",
+        branch="expect-fail/go-cve-govulncheck",
+        stage="quality",
+        reason="govulncheck",
+    )
+    _BAD_GATEWAY = "HTTP 504: 504 Gateway Timeout (https://api.github.com/graphql)"
+
+    @pytest.fixture
+    def gh(self, monkeypatch) -> tuple[list[list[str]], list]:
+        """Answer each gh call from a queue keyed by its verb, and record it."""
+        calls: list[list[str]] = []
+        answers: list = []
+
+        def fake(args, **_kwargs):
+            calls.append(args)
+            if args[0] == "git":
+                return subprocess.CompletedProcess(args, 0, stdout="", stderr="")
+            code, stdout, stderr = answers.pop(0)
+            return subprocess.CompletedProcess(args, code, stdout=stdout, stderr=stderr)
+
+        monkeypatch.setattr(negative, "_run", fake)
+        monkeypatch.setattr(negative, "_SERVER_ERROR_WAIT_SECONDS", 0)
+        return calls, answers
+
+    @pytest.mark.parametrize(
+        ("answers", "reason", "clones"),
+        [
+            pytest.param([(1, "", _BAD_GATEWAY), (0, "", "")], "", 2, id="504-then-ok"),
+            pytest.param(
+                [
+                    (
+                        1,
+                        "",
+                        "fatal: unable to access: The requested URL returned error: 502",
+                    ),
+                    (0, "", ""),
+                ],
+                "",
+                2,
+                id="git-502-then-ok",
+            ),
+            pytest.param(
+                [(1, "", _BAD_GATEWAY), (1, "", _BAD_GATEWAY)],
+                _BAD_GATEWAY,
+                2,
+                id="504-twice",
+            ),
+            pytest.param(
+                [(1, "", "GraphQL: Could not resolve to a Repository")],
+                "GraphQL: Could not resolve to a Repository",
+                1,
+                id="not-found-no-retry",
+            ),
+        ],
+    )
+    def test_clone(self, gh, tmp_path, answers, reason, clones) -> None:
+        calls, queue = gh
+        queue.extend(answers)
+        assert negative._clone("o/go", tmp_path / "c") == reason
+        assert sum(args[:3] == ["gh", "repo", "clone"] for args in calls) == clones
+
+    @pytest.mark.parametrize(
+        ("answers", "result", "creates"),
+        [
+            pytest.param(
+                [(1, "", _BAD_GATEWAY), (0, "42\n", "")],
+                (42, ""),
+                1,
+                id="504-but-opened",
+            ),
+            pytest.param(
+                [
+                    (1, "", _BAD_GATEWAY),
+                    (1, "", "no pull requests found"),
+                    (0, "https://github.com/o/go/pull/7\n", ""),
+                ],
+                (7, ""),
+                2,
+                id="504-then-created",
+            ),
+            pytest.param(
+                [(1, "", "a pull request already exists (HTTP 422)")],
+                (0, "PR create failed: a pull request already exists (HTTP 422)"),
+                1,
+                id="422-no-retry",
+            ),
+        ],
+    )
+    def test_open_pr(self, gh, answers, result, creates) -> None:
+        calls, queue = gh
+        queue.extend(answers)
+        assert negative._open_pr("o/go", self._CASE) == result
+        assert sum(args[:3] == ["gh", "pr", "create"] for args in calls) == creates
