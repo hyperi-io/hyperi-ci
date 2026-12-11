@@ -3,6 +3,16 @@
 Rendered by CI and committed back at the end of a release -- do not edit by
 hand. Release notes also appear on the GitHub Releases page, one per tag.
 
+## [2.17.32](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.31...v2.17.32) (2026-12-11)
+
+### Bug Fixes
+
+* **rust:** build both bench revisions into one bundle ([290cdb2](https://github.com/hyperi-io/hyperi-ci/commit/290cdb2969d3b6b71690664f10189908a029cc02)), closes [#1099](https://github.com/hyperi-io/hyperi-ci/issues/1099)
+* **rust:** compare a built bench bundle by arm ([57f65f8](https://github.com/hyperi-io/hyperi-ci/commit/57f65f87df9ccd9d35122efb3dce7605588bbe59)), closes [#1099](https://github.com/hyperi-io/hyperi-ci/issues/1099)
+* **rust:** count criterion benchmark instructions with perf stat ([13d97d0](https://github.com/hyperi-io/hyperi-ci/commit/13d97d0b40fc8a59b725b4d3b119a1762b9ef6d1))
+* **rust:** read the bench: block and BENCH_ROW lines ([025e8dc](https://github.com/hyperi-io/hyperi-ci/commit/025e8dcdfee1121f3b6f520490c1c5a51187d29d)), closes [#1099](https://github.com/hyperi-io/hyperi-ci/issues/1099)
+* **rust:** reject partial bench results ([4118ba6](https://github.com/hyperi-io/hyperi-ci/commit/4118ba6a74cc38572c1d46ae8940c4130c0c8dcc))
+
 ## [2.17.31](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.30...v2.17.31) (2026-12-11)
 
 ### Bug Fixes
