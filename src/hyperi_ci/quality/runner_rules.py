@@ -162,7 +162,7 @@ def run(
 
     Returns 1 when a blocking gate finds a broken rule, else 0.
     """
-    mode = resolve_tool_mode("runner_rules", config, default="warn")
+    mode = resolve_tool_mode("runner_rules", config, default="blocking")
     if mode == "disabled":
         info(f"  {TOOL}: disabled")
         return 0

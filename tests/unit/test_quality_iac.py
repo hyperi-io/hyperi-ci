@@ -9,9 +9,10 @@
 
 It ships `warn`, which caps every dimension at `warn`, so an existing tree with
 IaC findings keeps passing while the backlog clears and reports no errors.
-`blocking` runs each dimension at its own mode and `disabled` runs nothing. The
-stage runs every dimension except the two it must not: hadolint already runs
-there, and checkov is a whole-tree advisory.
+`blocking` runs each dimension at its own mode and `disabled` runs none. The
+runners dimension sits outside the umbrella and runs at its own mode under all
+three. The stage runs every dimension except the two it must not: hadolint
+already runs there, and checkov is a whole-tree advisory.
 """
 
 from collections.abc import Sequence
@@ -31,13 +32,22 @@ from hyperi_ci.quality import lint_iac
 _NOT_FAILING = "crashed or its config is invalid"
 
 
-class _Recorder:
-    """Stands in for lint_iac.run: records each call and the kubeconform mode it saw."""
+_RUNNERS_ONLY = (lint_iac.RUNNERS,)
+_CAPPED = tuple(d for d in lint_iac.QUALITY_DIMENSIONS if d != lint_iac.RUNNERS)
 
-    def __init__(self, rc: int) -> None:
+
+class _Recorder:
+    """Stands in for lint_iac.run: records each call and the modes it saw.
+
+    ``rc`` answers the IaC dimensions and ``runners_rc`` the runners-only call.
+    """
+
+    def __init__(self, rc: int, runners_rc: int = 0) -> None:
         self.rc = rc
+        self.runners_rc = runners_rc
         self.calls: list[tuple[Path, tuple[str, ...]]] = []
         self.kubeconform_modes: list[str] = []
+        self.runner_rules_modes: list[str] = []
 
     def __call__(
         self,
@@ -48,6 +58,9 @@ class _Recorder:
         dimensions: Sequence[str] = lint_iac.DIMENSIONS,
     ) -> int:
         self.calls.append((Path(root), tuple(dimensions)))
+        if tuple(dimensions) == _RUNNERS_ONLY:
+            self.runner_rules_modes.append(resolve_tool_mode("runner_rules", config))
+            return self.runners_rc
         self.kubeconform_modes.append(resolve_tool_mode("kubeconform", config))
         return self.rc
 
@@ -57,8 +70,8 @@ def _plain_env(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(common, "is_github_actions", lambda: False)
 
 
-def _lint(monkeypatch: pytest.MonkeyPatch, rc: int) -> _Recorder:
-    recorder = _Recorder(rc)
+def _lint(monkeypatch: pytest.MonkeyPatch, rc: int, runners_rc: int = 0) -> _Recorder:
+    recorder = _Recorder(rc, runners_rc)
     monkeypatch.setattr(dispatch.lint_iac, "run", recorder)
     return recorder
 
@@ -101,7 +114,7 @@ class TestUmbrellaMode:
         recorder = _lint(monkeypatch, rc=1)
         said = _warnings(monkeypatch)
         assert dispatch._run_lint_iac(_config("warn")) == 0
-        assert len(recorder.calls) == 1
+        assert [dims for _, dims in recorder.calls] == [_CAPPED, _RUNNERS_ONLY]
         assert len(said) == 1
         assert _NOT_FAILING in said[0]
 
@@ -136,12 +149,28 @@ class TestUmbrellaMode:
         _lint(monkeypatch, rc=0)
         assert dispatch._run_lint_iac(_config("blocking")) == 0
 
-    def test_disabled_never_runs_lint_iac(
+    def test_disabled_runs_only_the_runner_rules(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         recorder = _lint(monkeypatch, rc=1)
         assert dispatch._run_lint_iac(_config("disabled")) == 0
-        assert recorder.calls == []
+        assert [dims for _, dims in recorder.calls] == [_RUNNERS_ONLY]
+
+    @pytest.mark.parametrize("umbrella", ["warn", "disabled", None])
+    def test_a_runner_rules_failure_fails_under_any_umbrella(
+        self, monkeypatch: pytest.MonkeyPatch, umbrella: str | None
+    ) -> None:
+        recorder = _lint(monkeypatch, rc=0, runners_rc=1)
+        assert dispatch._run_lint_iac(_config(umbrella)) == 1
+        assert recorder.runner_rules_modes == ["blocking"]
+
+    def test_the_runner_rules_keep_their_own_mode(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        recorder = _lint(monkeypatch, rc=0)
+        config = CIConfig(_raw={"quality": {"iac": "warn", "runner_rules": "warn"}})
+        assert dispatch._run_lint_iac(config) == 0
+        assert recorder.runner_rules_modes == ["warn"]
 
     def test_strict_promotes_warn_to_blocking(
         self, monkeypatch: pytest.MonkeyPatch
@@ -188,12 +217,26 @@ class TestModeCeiling:
 
 
 class TestQualityDimensions:
+    @pytest.mark.parametrize(
+        ("umbrella", "expected"),
+        [
+            ("blocking", [lint_iac.QUALITY_DIMENSIONS]),
+            ("warn", [_CAPPED, _RUNNERS_ONLY]),
+            ("disabled", [_RUNNERS_ONLY]),
+        ],
+    )
     def test_the_stage_passes_the_quality_set(
-        self, monkeypatch: pytest.MonkeyPatch
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        umbrella: str,
+        expected: list[tuple[str, ...]],
     ) -> None:
         recorder = _lint(monkeypatch, rc=0)
-        dispatch._run_lint_iac(_config())
-        assert recorder.calls[0][1] == lint_iac.QUALITY_DIMENSIONS
+        dispatch._run_lint_iac(_config(umbrella))
+        assert [dims for _, dims in recorder.calls] == expected
+
+    def test_the_runner_rules_are_a_quality_dimension(self) -> None:
+        assert lint_iac.RUNNERS in lint_iac.QUALITY_DIMENSIONS
 
     @pytest.mark.parametrize("dimension", ["dockerfile", "checkov"])
     def test_excludes_what_the_stage_must_not_run(self, dimension: str) -> None:
@@ -235,7 +278,13 @@ class TestStageWiring:
     ) -> None:
         recorder = _lint(monkeypatch, rc=1)
         assert dispatch.stage_quality("python", _config("warn")) == 0
-        assert len(recorder.calls) == 1
+        assert len(recorder.calls) == 2
+
+    def test_a_runner_rules_failure_fails_a_warn_stage(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _lint(monkeypatch, rc=0, runners_rc=1)
+        assert dispatch.stage_quality("python", _config("warn")) == 1
 
     def test_a_disabled_quality_stage_never_runs_lint_iac(
         self, monkeypatch: pytest.MonkeyPatch

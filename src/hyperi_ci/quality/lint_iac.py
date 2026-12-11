@@ -326,13 +326,18 @@ def _dockerfile(ctx: _Context) -> tuple[int, int]:
 
 def _workflows(ctx: _Context) -> tuple[int, int]:
     workflows = actionlint.discover_workflows(ctx.root)
-    lint_rc = actionlint.run(
+    rc = actionlint.run(
         ctx.config, sarif_path=ctx.sarif_path, root=ctx.root, timeout=ctx.timeout
     )
-    rules_rc = runner_rules.run(
+    return len(workflows), rc
+
+
+def _runners(ctx: _Context) -> tuple[int, int]:
+    workflows = actionlint.discover_workflows(ctx.root)
+    rc = runner_rules.run(
         workflows, ctx.config, root=ctx.root, sarif_path=ctx.sarif_path
     )
-    return len(workflows), lint_rc or rules_rc
+    return len(workflows), rc
 
 
 @dataclass(frozen=True, slots=True)
@@ -504,9 +509,13 @@ _RUNNERS: dict[str, Callable[[_Context], tuple[int, int]]] = {
     "ansible": _ansible,
     "generated": _generated,
     "workflows": _workflows,
+    "runners": _runners,
 }
 
 DIMENSIONS = tuple(_RUNNERS)
+
+# The org runner policy, which gates at its own mode whatever quality.iac says.
+RUNNERS = "runners"
 
 # What the quality stage runs. It already runs hadolint itself, and checkov
 # scans the whole tree on every run as an advisory only.

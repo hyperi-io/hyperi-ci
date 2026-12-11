@@ -119,23 +119,21 @@ class TestScan:
 
 
 class TestRun:
-    def test_blocking_fails_on_a_finding(self, tmp_path: Path) -> None:
+    @pytest.mark.parametrize(
+        ("mode", "code"),
+        [("blocking", 1), (None, 1), ("warn", 0), ("disabled", 0)],
+        ids=["blocking-fails", "default-is-blocking", "warn-reports", "disabled"],
+    )
+    def test_a_finding_gates_by_mode(
+        self, tmp_path: Path, mode: str | None, code: int
+    ) -> None:
         path = _workflow(tmp_path, "    runs-on: ubuntu-latest")
-        cfg = _cfg(runner_rules="blocking")
-        assert runner_rules.run([path], cfg, root=tmp_path) == 1
+        cfg = _cfg() if mode is None else _cfg(runner_rules=mode)
+        assert runner_rules.run([path], cfg, root=tmp_path) == code
 
     def test_blocking_passes_on_the_map(self, tmp_path: Path) -> None:
         path = _workflow(tmp_path, f"    runs-on: {_MAP}")
         cfg = _cfg(runner_rules="blocking")
-        assert runner_rules.run([path], cfg, root=tmp_path) == 0
-
-    def test_default_warn_does_not_gate(self, tmp_path: Path) -> None:
-        path = _workflow(tmp_path, "    runs-on: ubuntu-latest")
-        assert runner_rules.run([path], _cfg(), root=tmp_path) == 0
-
-    def test_disabled_skips(self, tmp_path: Path) -> None:
-        path = _workflow(tmp_path, "    runs-on: ubuntu-latest")
-        cfg = _cfg(runner_rules="disabled")
         assert runner_rules.run([path], cfg, root=tmp_path) == 0
 
     def test_no_workflows_is_not_a_failure(self, tmp_path: Path) -> None:

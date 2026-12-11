@@ -261,24 +261,27 @@ def _run_lint_iac(config: CIConfig) -> int:
 
     ``warn`` caps every dimension's mode at ``warn``, so a blocking tool reports
     warnings and the stage passes. ``blocking`` runs each dimension at its own
-    mode and returns the result, and ``disabled`` runs nothing. Each dimension
-    opens its own log group, so this opens none.
+    mode and returns the result, and ``disabled`` runs none of them. The runner
+    policy (``quality.runner_rules``) is outside the umbrella: it runs at its
+    own mode under all three. Each dimension opens its own log group, so this
+    opens none.
     """
     mode = resolve_tool_mode("iac", config, default="warn")
-    if mode == "disabled":
-        info("lint-iac: quality.iac is disabled - skipping")
-        return 0
     if mode == "blocking":
         return lint_iac.run(Path.cwd(), config, dimensions=lint_iac.QUALITY_DIMENSIONS)
-    with mode_ceiling("warn"):
-        rc = lint_iac.run(Path.cwd(), config, dimensions=lint_iac.QUALITY_DIMENSIONS)
-    if rc != 0:
-        warn(
-            "lint-iac: reported a failure it could not downgrade (a dimension "
-            "crashed or its config is invalid), which does not fail the "
-            "quality stage while quality.iac is warn"
-        )
-    return 0
+    capped = tuple(d for d in lint_iac.QUALITY_DIMENSIONS if d != lint_iac.RUNNERS)
+    if mode == "disabled":
+        info("lint-iac: quality.iac is disabled - running only the runner rules")
+    else:
+        with mode_ceiling("warn"):
+            rc = lint_iac.run(Path.cwd(), config, dimensions=capped)
+        if rc != 0:
+            warn(
+                "lint-iac: reported a failure it could not downgrade (a dimension "
+                "crashed or its config is invalid), which does not fail the "
+                "quality stage while quality.iac is warn"
+            )
+    return lint_iac.run(Path.cwd(), config, dimensions=(lint_iac.RUNNERS,))
 
 
 def stage_quality(language: str, config: CIConfig, *, local: bool = False) -> int:
