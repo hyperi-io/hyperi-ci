@@ -622,6 +622,7 @@ jobs:
       packages: write
       issues: write
       pull-requests: write
+      id-token: write
     uses: hyperi-io/hyperi-ci/.github/workflows/_release-tail.yml@main
     with:
       language: golang
