@@ -18,6 +18,7 @@ config, and a per-repo one with @semantic-release/git caused the issue #37
 tag-rewrite damage.
 """
 
+import json
 from itertools import chain
 from pathlib import Path
 from typing import Any
@@ -25,7 +26,7 @@ from typing import Any
 import yaml
 
 from hyperi_ci import licenses
-from hyperi_ci.common import error, info, success, warn
+from hyperi_ci.common import error, info, run_cmd, success, warn
 from hyperi_ci.detect import detect_language
 from hyperi_ci.schedule import (
     ScheduleResult,
@@ -380,90 +381,79 @@ def _render_workflow(
     return base
 
 
-def _render_contributing(project_name: str) -> str:
-    """Render CONTRIBUTING.md, with maintainer and external-contributor paths."""
-    return (
-        f"# Contributing to {project_name}\n"
-        "\n"
-        "Two audiences, two paths.\n"
-        "\n"
-        "## External contributors - the short path\n"
-        "\n"
-        "**You do NOT need to install `hyperi-ci` or activate any\n"
-        "repo-local git hooks.** Standard tooling is enough.\n"
-        "\n"
-        "1. Fork the repository, clone your fork, create a topic branch.\n"
-        "2. Make your change. Run the project's tests with whatever the\n"
-        "   language ecosystem provides (`pytest`, `cargo test`,\n"
-        "   `npm test`, `go test ./...`). Lint via the standard tools\n"
-        "   the project declares in its manifest (`ruff`, `clippy`,\n"
-        "   `eslint`, `golangci-lint`, etc.). The project's pyproject /\n"
-        "   Cargo.toml / package.json carries the lint config; your IDE\n"
-        "   picks it up without further setup.\n"
-        "3. Commit with whatever message format your workflow uses.\n"
-        "   Open a PR against `main`.\n"
-        "\n"
-        "**What happens to your PR's CI checks:**\n"
-        "\n"
-        "PRs from forks intentionally do not auto-trigger this repo's\n"
-        "full CI pipeline. You will see green checks because all jobs\n"
-        "are skipped, not because they ran and passed. A maintainer\n"
-        "will pull your PR locally to validate it against the full\n"
-        "pipeline. This avoids exposing internal CI credentials and\n"
-        "self-hosted runners to fork-originated workflows, which is the\n"
-        "standard GitHub-side security recommendation.\n"
-        "\n"
-        "If a maintainer requests changes, push to the same branch on\n"
-        "your fork. They will re-validate.\n"
-        "\n"
-        "## Maintainers - the strict path\n"
-        "\n"
-        "Maintainers opt in to the project's stricter tooling:\n"
-        "\n"
-        "```bash\n"
-        "# install the CLI\n"
-        "uv tool install hyperi-ci          # or: pipx install hyperi-ci\n"
-        "\n"
-        "# activate the repo-local git hooks (commit-msg validation +\n"
-        "# pre-push enforcement of `hyperi-ci push` over bare `git push`)\n"
-        "git config core.hooksPath .githooks\n"
-        "\n"
-        "# verify\n"
-        "hyperi-ci --version\n"
-        "hyperi-ci check                    # quality + test, pre-push gate\n"
-        "```\n"
-        "\n"
-        "Maintainer workflow:\n"
-        "\n"
-        "1. Land changes on `main` via PR or direct push (your call).\n"
-        "2. `hyperi-ci push` instead of `git push`. The pre-push hook\n"
-        "   enforces this; bypass with `HYPERCI_PUSH=1 git push` if you\n"
-        "   know what you are doing.\n"
-        "3. `hyperi-ci push --release` when you want to ship a release.\n"
-        "   Amends a `Release: true` trailer to HEAD; the CI pipeline\n"
-        "   picks that up, predicts the next version, stamps it, and\n"
-        "   publishes.\n"
-        "\n"
-        "## What happens when you push commits to your fork\n"
-        "\n"
-        "Nothing on this repo's side. Your fork has its own GitHub\n"
-        "Actions context; this repo's workflows are not triggered until\n"
-        "you open a PR. Your fork's own CI (if you enabled it) runs in\n"
-        "your namespace.\n"
-        "\n"
-        "## Commit message conventions\n"
-        "\n"
-        "Maintainers follow Conventional Commits and the hooks enforce\n"
-        "it. External contributors do not need to follow this format --\n"
-        "the maintainer who merges your PR rewrites the merge commit\n"
-        "as needed.\n"
-        "\n"
-        "## Security disclosures\n"
-        "\n"
-        "Do NOT open a public issue or PR for security vulnerabilities.\n"
-        "See the repository's `SECURITY.md` (if present) or the\n"
-        "organisation's security contact for the disclosure process.\n"
+# A repo whose bundle ships no CONTRIBUTING.md (BUSL) points at the org guide.
+GUIDE_POINTER = (
+    "This repository follows the [HyperI contributing guide]"
+    "(https://github.com/hyperi-io/.github/blob/main/.github/CONTRIBUTING.md).\n"
+)
+
+
+def _bundle_contributing(source: str) -> str | None:
+    """Return the CONTRIBUTING.md bundle ``source`` ships, None when it has none.
+
+    Raises:
+        RuntimeError: gh could not read the bundle.
+
+    """
+    owner, repo, *rest = source.strip("/").split("/")
+    where = f"repos/{owner}/{repo}/contents" + "".join(f"/{part}" for part in rest)
+    listing = run_cmd(["gh", "api", where], check=False, capture=True)
+    if listing.returncode != 0:
+        raise RuntimeError(f"gh api {where}: {listing.stderr.strip()}")
+    names = {str(e.get("name")) for e in json.loads(listing.stdout or "[]")}
+    if "CONTRIBUTING.md" not in names:
+        return None
+    raw = run_cmd(
+        [
+            "gh",
+            "api",
+            "-H",
+            "Accept: application/vnd.github.raw+json",
+            f"{where}/CONTRIBUTING.md",
+        ],
+        check=False,
+        capture=True,
     )
+    if raw.returncode != 0:
+        raise RuntimeError(f"gh api {where}/CONTRIBUTING.md: {raw.stderr.strip()}")
+    return raw.stdout
+
+
+def _context_section(text: str) -> str:
+    """Return the ``## Context`` section of ``text``, up to the next ``## `` heading."""
+    lines = text.splitlines(keepends=True)
+    try:
+        start = next(i for i, line in enumerate(lines) if line.rstrip() == "## Context")
+    except StopIteration:
+        return ""
+    end = next(
+        (i for i in range(start + 1, len(lines)) if lines[i].startswith("## ")),
+        len(lines),
+    )
+    return "".join(lines[start:end])
+
+
+def render_contributing(project_dir: Path, existing: str = "") -> str | None:
+    """Return the CONTRIBUTING.md the repo's classification ships, None for a fork.
+
+    The text comes from the classification's licence bundle, else the one-line
+    pointer to the org guide. An existing ``## Context`` section is kept as is.
+
+    Raises:
+        RuntimeError: gh could not read the bundle.
+
+    """
+    from hyperi_ci.classification import resolve_checkout
+
+    resolution, _ = resolve_checkout(project_dir)
+    if resolution.effective == "fork":
+        return None
+    source = licenses.outbound(resolution.effective).get("bundle")
+    body = (_bundle_contributing(str(source)) if source else None) or GUIDE_POINTER
+    context = _context_section(existing)
+    if not context:
+        return body
+    return body.rstrip("\n") + "\n\n" + context
 
 
 def _write_file(path: Path, content: str, *, force: bool) -> bool:
@@ -631,12 +621,19 @@ def init_project(
 
     contributing_path = project_dir / "CONTRIBUTING.md"
     if not contributing_path.exists() or force:
-        contributing_content = _render_contributing(project_name)
-        if _write_file(
-            contributing_path,
-            contributing_content,
-            force=force,
-        ):
+        existing = (
+            contributing_path.read_text(encoding="utf-8")
+            if contributing_path.exists()
+            else ""
+        )
+        try:
+            contributing_content = render_contributing(project_dir, existing)
+        except RuntimeError as exc:
+            warn(f"  Skipped CONTRIBUTING.md: {exc}")
+            contributing_content = None
+        if contributing_content is None:
+            info("  Skipped CONTRIBUTING.md (a fork keeps its upstream's)")
+        elif _write_file(contributing_path, contributing_content, force=force):
             files_written += 1
     else:
         info("  Skipped CONTRIBUTING.md (already exists)")
