@@ -1702,7 +1702,12 @@ def bench_perf_stat_cmd(
 
 @bench_app.command(name="table")
 def bench_table_cmd(
-    out: Annotated[Path, typer.Option("--out", help="The bundle directory")],
+    out: Annotated[
+        Path | None, typer.Option("--out", help="The bundle directory to build")
+    ] = None,
+    reuse: Annotated[
+        Path | None, typer.Option("--reuse", help="Run a built bundle and compare")
+    ] = None,
     project_dir: ProjectDirOpt = None,
     before: Annotated[
         str | None, typer.Option("--before", help="The baseline revision")
@@ -1717,13 +1722,29 @@ def bench_table_cmd(
     """Build two revisions' benches the same way, into one bundle.
 
     `--build-only` extracts each revision in turn into one directory, saves
-    its lockfile and bench: block, builds every bench source with --locked and
-    writes executables, runners, fixtures, a manifest and MD5SUMS to --out.
+    its lockfile, bench: block and docs/performance.tsv, builds every bench
+    source with --locked and writes executables, runners, fixtures, a manifest
+    and MD5SUMS to --out. `--reuse DIR` checks the sums, runs both sides
+    interleaved three times under the caller's pin, and writes DIR/table.tsv:
+    every required arm of the BEFORE baseline with a status. A missing arm
+    fails.
     """
+    if reuse is not None:
+        from hyperi_ci.languages.rust.bench_reuse import reuse as compare
+
+        rc, text = compare(reuse)
+        if text:
+            (reuse / "table.tsv").write_text(text, encoding="utf-8", newline="\n")
+            typer.echo(text, nl=False)
+        raise typer.Exit(rc)
     from hyperi_ci.languages.rust.bench_bundle import build_only as build
 
-    if not build_only or not before or not after:
-        typer.echo("bench table needs --before, --after and --build-only", err=True)
+    if not build_only or not before or not after or out is None:
+        typer.echo(
+            "bench table needs --before, --after, --build-only and --out, "
+            "or --reuse DIR",
+            err=True,
+        )
         raise typer.Exit(2)
     root = Path(project_dir) if project_dir else Path.cwd()
     raise typer.Exit(build(root, before, after, out))
