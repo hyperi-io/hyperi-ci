@@ -18,10 +18,6 @@ on:
         type: string
         default: ""
         description: "JSON merged over the org runner map HYPERCI_RUNNERS for this call, in place of the repo variable HYPERCI_RUNNERS_OVERRIDE. For a caller whose runs need different runners, such as the runner-image canary's scenarios."
-      runner-mode:
-        type: string
-        default: ""
-        description: "Ignored, with a warning. Repo visibility picks the pool: public runs on free GitHub runners, private on ARC and Namespace."
       publish-target:
         type: string
         default: "oss"
@@ -30,30 +26,6 @@ on:
         type: string
         default: "stable"
         description: "Rust toolchain version"
-      runner-quality:
-        type: string
-        default: ""
-        description: "Ignored, with a warning. The org runner map HYPERCI_RUNNERS picks every runner, and the repo variable HYPERCI_RUNNERS_OVERRIDE changes one repo's."
-      runner-test:
-        type: string
-        default: ""
-        description: "Ignored, with a warning. The org runner map HYPERCI_RUNNERS picks every runner, and the repo variable HYPERCI_RUNNERS_OVERRIDE changes one repo's."
-      runner-build:
-        type: string
-        default: ""
-        description: "Ignored, with a warning. The org runner map HYPERCI_RUNNERS picks every runner, and the repo variable HYPERCI_RUNNERS_OVERRIDE changes one repo's."
-      runner-build-arm64:
-        type: string
-        default: ""
-        description: "Ignored, with a warning. The org runner map HYPERCI_RUNNERS picks every runner, and the repo variable HYPERCI_RUNNERS_OVERRIDE changes one repo's."
-      runner-arm64-check:
-        type: string
-        default: ""
-        description: "Ignored, with a warning. The org runner map HYPERCI_RUNNERS picks every runner, and the repo variable HYPERCI_RUNNERS_OVERRIDE changes one repo's."
-      test-matrix:
-        type: string
-        default: ""
-        description: "Ignored, with a warning. The org runner map HYPERCI_RUNNERS picks every runner, and the repo variable HYPERCI_RUNNERS_OVERRIDE changes one repo's."
       tag:
         type: string
         default: ""
@@ -114,10 +86,6 @@ on:
         type: string
         default: ""
         description: "The project's directory inside the repo, for a repo holding one project per directory. Empty (default) is the repo root."
-      runner-default:
-        type: string
-        default: ""
-        description: "Ignored, with a warning. The org runner map HYPERCI_RUNNERS picks every runner, and the repo variable HYPERCI_RUNNERS_OVERRIDE changes one repo's."
     secrets:
       ALERT_BRIDGE_TOKEN:
         required: false
@@ -262,12 +230,10 @@ jobs:
           bump: ${{ inputs.bump }}
           test-tier: ${{ inputs.test-tier }}
           branch-build: ${{ inputs.branch-build || vars.HYPERCI_BRANCH_BUILD }}
-          runner-mode: ${{ inputs.runner-mode }}
           project-dir: ${{ inputs.project-dir }}
           runners: ${{ vars.HYPERCI_RUNNERS }}
           runners-override: ${{ inputs.runners-override || vars.HYPERCI_RUNNERS_OVERRIDE }}
           language: rust
-          ignored-runner-inputs: ${{ format('{0} {1} {2} {3} {4} {5} {6}', inputs.runner-default && 'runner-default' || '', inputs.runner-quality && 'runner-quality' || '', inputs.runner-test && 'runner-test' || '', inputs.runner-build && 'runner-build' || '', inputs.runner-build-arm64 && 'runner-build-arm64' || '', inputs.runner-arm64-check && 'runner-arm64-check' || '', inputs.test-matrix && 'test-matrix' || '') }}
 
       - name: Install uv (preflight)
         if: steps.predict.outputs.will-release == 'true'

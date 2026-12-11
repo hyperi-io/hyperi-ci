@@ -1293,9 +1293,7 @@ def _runners(
     mode: str = "self-hosted",
     private: str = "true",
     os_targets: str = "",
-    ignored: str = "",
     fork: str = "",
-    mode_input: str = "",
     repo: Path,
     returncode: int = 0,
 ) -> tuple[dict[str, str], str]:
@@ -1307,10 +1305,8 @@ def _runners(
             "inputs.runners-override": override,
             "steps.mode.outputs.runner-mode": mode,
             "github.event.pull_request.head.repo.fork": fork,
-            "inputs.runner-mode": mode_input,
             "inputs.language": "rust",
             "steps.targets.outputs.os-targets": os_targets,
-            "inputs.ignored-runner-inputs": ignored,
         },
         repo,
         returncode=returncode,
@@ -1455,22 +1451,6 @@ class TestTheRunnersStep:
 
     def test_a_caller_naming_no_language_skips_the_map(self) -> None:
         assert _steps()["runners"]["if"] == "inputs.language != ''"
-
-    @pytest.mark.parametrize(
-        ("ignored", "mode_input", "named"),
-        [
-            (" runner-build  test-matrix ", "", "runner-build test-matrix"),
-            ("", "free", "runner-mode"),
-        ],
-    )
-    def test_a_runner_input_is_named_and_ignored(
-        self, tmp_path: Path, ignored: str, mode_input: str, named: str
-    ) -> None:
-        outputs, stdout = _runners(
-            ignored=ignored, mode_input=mode_input, repo=tmp_path
-        )
-        assert json.loads(outputs["runners"])["build"] == "arc-large"
-        assert f"::warning title=runner inputs ignored::{named} no longer" in stdout
 
 
 class TestAChoreMergeThatEditsCode:
