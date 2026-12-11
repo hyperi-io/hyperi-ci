@@ -27,16 +27,16 @@
   },
   "public": {
     "linux-x64": {
-      "light": "ubuntu-26.04",
-      "small": "ubuntu-26.04",
-      "medium": "ubuntu-26.04",
-      "large": "ubuntu-26.04"
+      "light": "ubuntu-24.04",
+      "small": "ubuntu-24.04",
+      "medium": "ubuntu-24.04",
+      "large": "ubuntu-24.04"
     },
     "linux-arm64": {
-      "light": "ubuntu-26.04-arm",
-      "small": "ubuntu-26.04-arm",
-      "medium": "ubuntu-26.04-arm",
-      "large": "ubuntu-26.04-arm"
+      "light": "ubuntu-24.04-arm",
+      "small": "ubuntu-24.04-arm",
+      "medium": "ubuntu-24.04-arm",
+      "large": "ubuntu-24.04-arm"
     },
     "windows-x64": {
       "light": "windows-2025",

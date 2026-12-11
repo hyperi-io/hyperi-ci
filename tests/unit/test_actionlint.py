@@ -62,11 +62,11 @@ def test_parse_returns_nothing_for_empty_or_malformed(stdout: str) -> None:
 @pytest.mark.parametrize(
     ("own", "label", "known"),
     [
-        (None, "ubuntu-26.04", True),
+        (None, "ubuntu-24.04-arm", True),
         (None, "arc-native-8x16", True),
         (None, "my-box", False),
         ("self-hosted-runner:\n  labels: [my-box]\n", "my-box", True),
-        ("{}\n", "ubuntu-26.04", True),
+        ("{}\n", "ubuntu-24.04-arm", True),
     ],
     ids=["map-github-label", "map-arc-label", "unknown", "repo-config", "empty-config"],
 )
