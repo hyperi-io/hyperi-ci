@@ -342,9 +342,11 @@ class _Tools:
 
     def __init__(self) -> None:
         self.commands: dict[str, list[str]] = {}
+        self.modes: dict[str, str] = {}
 
     def run_tool(self, tool_name: str, cmd: list[str], mode: str, **_kw: Any) -> bool:
         self.commands[tool_name] = cmd
+        self.modes[tool_name] = mode
         return True
 
     def matrix_pass(
@@ -368,6 +370,7 @@ def tools(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> _Tools:
     monkeypatch.setattr(f"{QUALITY}.shutil.which", lambda n: f"/usr/bin/{n}")
     monkeypatch.setattr(f"{QUALITY}._ensure_cargo_hack", lambda: True)
     monkeypatch.setattr(f"{QUALITY}._has_lib_target", lambda *_a: True)
+    monkeypatch.setattr(f"{QUALITY}._has_example_target", lambda *_a: False)
     monkeypatch.setattr(f"{QUALITY}._package_lib_map", lambda *_a: {})
     monkeypatch.setattr(f"{QUALITY}.osv_scanner.run", lambda *_a, **_k: True)
     monkeypatch.setattr(f"{QUALITY}.cargo_flags.run", lambda *_a: 0)
@@ -457,6 +460,81 @@ class TestLintReadsTheManifest:
             *CLIPPY_DENY,
         ]
         assert tools.commands["cargo deny"] == ["cargo", "deny", "check"]
+
+
+class TestClippyExamples:
+    """Examples get the test relaxations, at a mode never above clippy's."""
+
+    @pytest.mark.parametrize(
+        ("has_examples", "rust", "expected"),
+        [
+            pytest.param(True, {}, "warn", id="default-warn"),
+            pytest.param(
+                True, {"clippy_examples": "blocking"}, "blocking", id="opted-blocking"
+            ),
+            pytest.param(
+                True,
+                {"clippy": "warn", "clippy_examples": "blocking"},
+                "warn",
+                id="capped-at-clippy",
+            ),
+            pytest.param(True, {"clippy": "disabled"}, None, id="clippy-off"),
+            pytest.param(True, {"clippy_examples": "disabled"}, None, id="off"),
+            pytest.param(False, {}, None, id="no-examples"),
+        ],
+    )
+    def test_examples_pass(
+        self,
+        tools: _Tools,
+        monkeypatch: pytest.MonkeyPatch,
+        has_examples: bool,
+        rust: dict[str, str],
+        expected: str | None,
+    ) -> None:
+        monkeypatch.setattr(f"{QUALITY}._has_example_target", lambda *_a: has_examples)
+        _write_manifest(Path.cwd(), ROOT_PACKAGE_WORKSPACE)
+        config = CIConfig(_raw={"quality": {"rust": {"package": "disabled", **rust}}})
+        rust_quality.run_clippy(config)
+        assert tools.modes.get("clippy examples (all)") == expected
+        if expected:
+            cmd = tools.commands["clippy examples (all)"]
+            assert cmd[:5] == [
+                "cargo",
+                "clippy",
+                "--workspace",
+                "--examples",
+                "--all-features",
+            ]
+            assert "-Aclippy::unwrap_used" in cmd
+
+    def test_a_crate_with_an_examples_dir_has_examples_without_metadata(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(f"{QUALITY}.cargo_metadata", lambda *_a: None)
+        (tmp_path / "Cargo.toml").write_text("[package]\n", encoding="utf-8")
+        assert not rust_quality._has_example_target(tmp_path)
+        (tmp_path / "examples").mkdir()
+        assert rust_quality._has_example_target(tmp_path)
+
+    @pytest.mark.parametrize(
+        ("kinds", "expected"),
+        [
+            pytest.param([["lib"], ["example"]], True, id="example"),
+            pytest.param([["lib"], ["bin"], ["bench"]], False, id="none"),
+        ],
+    )
+    def test_example_targets_come_from_metadata(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        kinds: list[list[str]],
+        expected: bool,
+    ) -> None:
+        targets = [{"kind": k} for k in kinds]
+        metadata = {"packages": [{"name": "a", "targets": targets}]}
+        monkeypatch.setattr(f"{QUALITY}.cargo_metadata", lambda *_a: metadata)
+        (tmp_path / "Cargo.toml").write_text("[package]\n", encoding="utf-8")
+        assert rust_quality._has_example_target(tmp_path) is expected
 
 
 class TestFeatureMatrixScope:
