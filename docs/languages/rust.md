@@ -238,6 +238,10 @@ A `BENCH_ROW` line carries `id`, `kind`, `tool`, `build_class`, `n`, `b`, `unit`
 
 A gungraun row's id is its summary's `module_path::id` (the module path alone when the benchmark has no id). Each arm's `observed` or `result` BENCH_ROW carries a `fingerprint` of the input it read, any JSON scalar compared as text. An arm fails when its two sides report different fingerprints, when one side's repeats disagree, or when a side reports none. `--allow-no-fingerprint` passes the last case with a status note, for a repo that doesn't emit one yet.
 
+Each arm's `verdict` follows the standard on its per-repeat deltas: `pass` below +2%, `owner's call` from +2% to +5%, `rework` above +5%, `inconclusive` otherwise. A `win` needs every delta below zero by more than the larger of the noise floor and the build floor. `--build-floor` builds `--before` twice more in two other paths, and `--reuse` reports their spread as each arm's `build_floor`. Without it a win reads `pass, win unproven`. A control arm (`control: true`, or the block's `control_arm`) that moves past its noise floor makes every verdict inconclusive.
+
+When the two lockfiles resolve different gungraun versions, the older side builds with an overlay that moves only the gungraun crates. The overlay lockfile is saved as `Cargo.overlay.lock`, and `table.tsv` names it. If moving gungraun moves any other entry, the pair is incomparable and the build fails. A clean `--reuse` writes `DIR/performance.tsv`, the AFTER side in the 29 committed columns, ready to review and commit as the next baseline. Pass `--host-class` to fill its CPU class.
+
 ## References
 
 - [`rust-tier2.md`](rust-tier2.md) - the Tier 2 opt-in, workload script contract, skipping it for one run, and opting out

@@ -85,6 +85,40 @@ ROW_SCHEMA: dict[str, Any] = {
     },
 }
 
+# The harness's static arm list, one line an arm in instr-inventory.jsonl. No metric.
+INVENTORY_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "required": ["id", "kind", "tool", "build_class", "n", "b", "unit", "workload"],
+    "properties": {
+        **{key: _TEXT for key in ("id", "kind", "tool", "build_class", "unit")},
+        "workload": _TEXT,
+        "path_label": {"type": "string"},
+        "n": {"type": "integer", "minimum": 1},
+        "b": {"type": "integer", "minimum": 1},
+        "required": {"type": "boolean"},
+        "control": {"type": "boolean"},
+    },
+}
+
+# What teardown saw, one line an arm. No metric.
+OBSERVED_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "required": ["id", "fingerprint"],
+    "properties": {
+        "id": _TEXT,
+        "fingerprint": {"type": ["string", "integer"]},
+        "count": {"type": "integer", "minimum": 0},
+        "digest": {"type": ["string", "integer"]},
+        "allocator": {"type": "string"},
+    },
+}
+
+RECORD_SCHEMAS: dict[str, dict[str, Any]] = {
+    "inventory": INVENTORY_SCHEMA,
+    "observed": OBSERVED_SCHEMA,
+    "result": ROW_SCHEMA,
+}
+
 
 class BenchConfigError(ValueError):
     """The bench: block or a BENCH_ROW line is not valid.
@@ -248,6 +282,35 @@ def parse_row(line: str) -> BenchRow:
         value=float(data["value"]),
         extra={k: v for k, v in data.items() if k not in known},
     )
+
+
+def parse_record(line: str) -> tuple[str, dict[str, Any]]:
+    """Parse one ``BENCH_ROW <json>`` line of any record kind.
+
+    Returns:
+        The record kind (``result`` when the line names none) and its fields.
+
+    Raises:
+        BenchConfigError: The line is not JSON, names an unknown record, or
+            fails its record's schema.
+
+    """
+    try:
+        data = json.loads(line.removeprefix(ROW_PREFIX))
+    except json.JSONDecodeError as exc:
+        raise BenchConfigError([f"BENCH_ROW is not JSON: {exc.msg}"]) from exc
+    if not isinstance(data, dict):
+        raise BenchConfigError(["BENCH_ROW is not a JSON object"])
+    record = data.get("record", "result")
+    schema = RECORD_SCHEMAS.get(record)
+    if schema is None:
+        raise BenchConfigError(
+            [f"BENCH_ROW record {record!r} is not one of {sorted(RECORD_SCHEMAS)}"]
+        )
+    problems = _problems(schema, data, f"BENCH_ROW {record}")
+    if problems:
+        raise BenchConfigError(problems)
+    return record, data
 
 
 def parse_rows(output: str) -> list[BenchRow]:

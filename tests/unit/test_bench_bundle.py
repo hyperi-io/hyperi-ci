@@ -96,3 +96,115 @@ def test_a_bad_side_fails(
     _commit(repo, "one", config)
     assert bb.build_only(repo, rev, rev, tmp_path / "bundle") == 1
     assert not (repo / bb.SRC_DIR).exists()
+
+
+def _lock(**versions: str) -> str:
+    blocks = [
+        f'[[package]]\nname = "{name.replace("_", "-")}"\nversion = "{version}"\n'
+        'source = "registry+https://github.com/rust-lang/crates.io-index"\n'
+        for name, version in versions.items()
+    ]
+    return "version = 4\n\n" + "\n".join(blocks)
+
+
+@pytest.mark.parametrize(
+    ("lock", "expected"),
+    [
+        pytest.param(_lock(gungraun="0.20.1", serde="1.0.0"), "0.20.1", id="resolved"),
+        pytest.param(_lock(serde="1.0.0"), "", id="no-gungraun"),
+        pytest.param("version = 4\n", "", id="no-packages"),
+    ],
+)
+def test_gungraun_version(lock: str, expected: str) -> None:
+    assert bb.gungraun_version(lock) == expected
+
+
+def test_two_gungraun_versions_in_one_lock_fail() -> None:
+    lock = (
+        _lock(gungraun="0.20.1") + "\n" + _lock(gungraun="0.21.0").split("\n\n", 1)[1]
+    )
+    with pytest.raises(bb.BundleError, match="several gungraun"):
+        bb.gungraun_version(lock)
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "expected"),
+    [
+        pytest.param("0.20.1", "0.20.1", ("", ""), id="same"),
+        pytest.param("0.20.1", "0.21.0", ("before", "0.21.0"), id="before-older"),
+        pytest.param("0.21.0", "0.20.1", ("after", "0.21.0"), id="after-older"),
+        pytest.param("0.9.0", "0.10.0", ("before", "0.10.0"), id="numeric-not-text"),
+        pytest.param("", "0.21.0", ("", ""), id="before-has-none"),
+    ],
+)
+def test_overlay_target(before: str, after: str, expected: tuple[str, str]) -> None:
+    assert bb.overlay_target(before, after) == expected
+
+
+@pytest.mark.parametrize(
+    ("new", "moved"),
+    [
+        pytest.param(
+            _lock(
+                gungraun="0.21.0",
+                gungraun_runner="0.21.0",
+                gungraun_macros="0.8.0",
+                serde="1.0.0",
+            ),
+            [],
+            id="family-only",
+        ),
+        pytest.param(
+            _lock(
+                gungraun="0.21.0",
+                gungraun_runner="0.21.0",
+                gungraun_macros="0.7.0",
+                serde="1.0.1",
+            ),
+            ["serde 1.0.0", "serde 1.0.1"],
+            id="serde-moved",
+        ),
+        pytest.param(
+            _lock(
+                gungraun="0.21.0",
+                gungraun_runner="0.21.0",
+                gungraun_macros="0.7.0",
+                serde="1.0.0",
+                libc="0.2.0",
+            ),
+            ["libc 0.2.0"],
+            id="dependency-added",
+        ),
+    ],
+)
+def test_the_overlay_may_move_only_the_gungraun_crates(
+    new: str, moved: list[str]
+) -> None:
+    old = _lock(
+        gungraun="0.20.1",
+        gungraun_runner="0.20.1",
+        gungraun_macros="0.7.0",
+        serde="1.0.0",
+    )
+    assert bb.moved_outside_family(old, new) == moved
+
+
+def test_plan_sides_puts_the_overlay_on_the_older_side_and_its_floors(
+    repo: Path,
+) -> None:
+    (repo / "Cargo.lock").write_text(_lock(gungraun="0.20.1"), encoding="utf-8")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "chore: old harness")
+    before = git(repo, "rev-parse", "HEAD")
+    (repo / "Cargo.lock").write_text(_lock(gungraun="0.21.0"), encoding="utf-8")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "chore: new harness")
+    after = git(repo, "rev-parse", "HEAD")
+    sides = bb.plan_sides(repo, before, after, build_floor=True)
+    assert [(s.name, s.overlay_to) for s in sides] == [
+        ("before", "0.21.0"),
+        ("after", ""),
+        ("floor-2", "0.21.0"),
+        ("floor-3", "0.21.0"),
+    ]
+    assert len({s.src_dir for s in sides}) == 3

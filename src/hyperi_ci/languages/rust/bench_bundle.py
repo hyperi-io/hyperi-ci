@@ -12,6 +12,11 @@ one path and differ only in their source. Its lockfile and ``bench:`` block are
 saved first, and every build runs ``--locked``. The bundle holds what
 ``table --reuse`` needs on a host with no checkout: executables, the
 gungraun-runner each lockfile resolves, the fixtures, a manifest and MD5SUMS.
+
+Where the two lockfiles resolve different gungraun versions, the older side
+builds with a bench-only overlay that moves only the gungraun crates to the
+newer version. ``--build-floor`` builds the BEFORE revision twice more, in two
+other paths, so ``--reuse`` can measure what a rebuild alone moves.
 """
 
 import hashlib
@@ -19,6 +24,7 @@ import json
 import os
 import shutil
 import tarfile
+import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -35,7 +41,12 @@ from hyperi_ci.languages.rust.bench_config import (
 )
 
 SIDES = ("before", "after")
+# Rebuilds of the BEFORE revision in other paths, for the build floor.
+FLOOR_SIDES = ("floor-2", "floor-3")
 SRC_DIR = ".bench-src"
+# The overlay moves the crates whose names start with this, and nothing else.
+GUNGRAUN_FAMILY = "gungraun"
+OVERLAY_LOCK = "Cargo.overlay.lock"
 MANIFEST = "manifest.json"
 SUMS = "MD5SUMS"
 # The committed baseline, one row an arm a revision (bench standard section 7).
@@ -51,13 +62,114 @@ class Side:
     """One revision of the comparison.
 
     Attributes:
-        name: ``before`` or ``after``.
+        name: ``before``, ``after`` or a floor rebuild.
         rev: The git revision.
+        src_dir: Where the revision is extracted and built, under the repo.
+        overlay_to: The gungraun version the overlay moves this side to.
 
     """
 
     name: str
     rev: str
+    src_dir: str = SRC_DIR
+    overlay_to: str = ""
+
+
+def lock_packages(text: str) -> set[tuple[str, str, str]]:
+    """Return every (name, version, source) entry of a Cargo.lock."""
+    packages = tomllib.loads(text).get("package", [])
+    return {(p["name"], p["version"], p.get("source", "")) for p in packages}
+
+
+def gungraun_version(text: str) -> str:
+    """Return the gungraun version a Cargo.lock resolves, empty when it has none.
+
+    Raises:
+        BundleError: The lockfile resolves more than one gungraun.
+
+    """
+    versions = {v for name, v, _ in lock_packages(text) if name == GUNGRAUN_FAMILY}
+    if len(versions) > 1:
+        raise BundleError(f"the lockfile resolves several gungraun: {sorted(versions)}")
+    return versions.pop() if versions else ""
+
+
+def _version_key(version: str) -> tuple[int, ...]:
+    core = version.split("-", 1)[0].split("+", 1)[0]
+    return tuple(int(part) for part in core.split(".") if part.isdigit())
+
+
+def overlay_target(before: str, after: str) -> tuple[str, str]:
+    """Return which side needs the overlay and the version it moves to.
+
+    Args:
+        before: The BEFORE lockfile's gungraun version, empty for none.
+        after: The AFTER lockfile's gungraun version, empty for none.
+
+    Returns:
+        ``("", "")`` when the sides agree or either has no gungraun.
+
+    """
+    if not before or not after or before == after:
+        return "", ""
+    if _version_key(before) < _version_key(after):
+        return "before", after
+    return "after", before
+
+
+def moved_outside_family(old: str, new: str) -> list[str]:
+    """Return each lock entry outside the gungraun crates that changed."""
+    changed = lock_packages(old) ^ lock_packages(new)
+    return sorted(
+        f"{name} {version}"
+        for name, version, _ in changed
+        if not name.startswith(GUNGRAUN_FAMILY)
+    )
+
+
+def apply_overlay(tree: Path, version: str) -> str:
+    """Move the tree's gungraun crates to ``version`` and return the new lockfile.
+
+    Raises:
+        BundleError: Cargo can't move them, or moving them moves anything else,
+            which makes the pair incomparable.
+
+    """
+    lock = tree / "Cargo.lock"
+    original = lock.read_text(encoding="utf-8")
+    for crate in (GUNGRAUN_FAMILY, f"{GUNGRAUN_FAMILY}-runner"):
+        resolved = {
+            v
+            for n, v, _ in lock_packages(lock.read_text(encoding="utf-8"))
+            if n == crate
+        }
+        if not resolved or resolved == {version}:
+            continue
+        result = run_cmd(
+            ["cargo", "update", "-p", crate, "--precise", version],
+            check=False,
+            capture=True,
+            cwd=tree,
+        )
+        if result.returncode != 0:
+            raise BundleError(
+                f"incomparable: cargo can't move {crate} to {version}\n"
+                f"{(result.stderr or '')[-1000:]}"
+            )
+    overlaid = lock.read_text(encoding="utf-8")
+    moved = moved_outside_family(original, overlaid)
+    if moved:
+        raise BundleError(
+            f"incomparable: moving gungraun to {version} moves {', '.join(moved)}"
+        )
+    return overlaid
+
+
+def _committed_lock(repo: Path, rev: str) -> str:
+    shown = run_cmd(
+        ["git", "show", f"{rev}:Cargo.lock"], check=False, capture=True, cwd=repo
+    )
+    return (shown.stdout or "") if shown.returncode == 0 else ""
 
 
 def extract(repo: Path, rev: str, dest: Path) -> str:
@@ -212,9 +324,31 @@ def _provenance(tree: Path, profile: str) -> dict[str, str]:
     }
 
 
+def _feature_digest(tree: Path, source: Source) -> str:
+    """Return a sha256 of the source's resolved feature graph, empty if cargo can't."""
+    graph = run_cmd(
+        [
+            "cargo",
+            "tree",
+            "-e",
+            "features",
+            "-p",
+            source.package,
+            *_features(source),
+            "--locked",
+        ],
+        check=False,
+        capture=True,
+        cwd=tree,
+    )
+    if graph.returncode != 0:
+        return ""
+    return hashlib.sha256((graph.stdout or "").encode()).hexdigest()
+
+
 def build_side(repo: Path, side: Side, out: Path) -> None:
     """Build every bench source of one revision into ``out/<side>``."""
-    tree = repo / SRC_DIR
+    tree = repo / side.src_dir
     commit = extract(repo, side.rev, tree)
     block = side_block(tree)
     dest = out / side.name
@@ -224,11 +358,25 @@ def build_side(repo: Path, side: Side, out: Path) -> None:
         if (tree / saved).is_file():
             (dest / saved).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(tree / saved, dest / saved)
+    lock = tree / "Cargo.lock"
+    overlay = ""
+    if side.overlay_to:
+        old = gungraun_version(lock.read_text(encoding="utf-8"))
+        (dest / OVERLAY_LOCK).write_text(
+            apply_overlay(tree, side.overlay_to), encoding="utf-8", newline="\n"
+        )
+        overlay = f"gungraun {old} -> {side.overlay_to}"
+        info(f"  bench table: {side.name} builds with the overlay {overlay}")
+    resolved = (
+        gungraun_version(lock.read_text(encoding="utf-8")) if lock.is_file() else ""
+    )
+    feature_digests: dict[str, str] = {}
     runner = ""
     for source in block.sources:
         info(f"  bench table: building {side.name} {source.name}")
         if source.kind == "gungraun":
             build_gungraun(tree, source, block.profile, dest / "bin")
+            feature_digests[source.name] = _feature_digest(tree, source)
             if not runner:
                 if gungraun.install_runner(
                     tree, feature_args=_features(source), copy_to=dest / "runner"
@@ -250,6 +398,9 @@ def build_side(repo: Path, side: Side, out: Path) -> None:
         "rev": side.rev,
         "commit": commit,
         "runner": runner,
+        "gungraun": resolved,
+        "overlay": overlay,
+        "feature_digests": feature_digests,
         "fixtures": fixtures,
         "sources": [s.name for s in block.sources],
         "provenance": _provenance(tree, block.profile),
@@ -260,23 +411,51 @@ def build_side(repo: Path, side: Side, out: Path) -> None:
     write_sums(dest)
 
 
-def build_only(repo: Path, before: str, after: str, out: Path) -> int:
-    """Build both revisions into ``out`` and return the exit code."""
+def plan_sides(
+    repo: Path, before: str, after: str, *, build_floor: bool = False
+) -> list[Side]:
+    """Return the sides to build, with the overlay on the older gungraun side.
+
+    Raises:
+        BundleError: A committed lockfile doesn't parse or is ambiguous.
+
+    """
     try:
-        for side in (Side("before", before), Side("after", after)):
+        needs, version = overlay_target(
+            gungraun_version(_committed_lock(repo, before)),
+            gungraun_version(_committed_lock(repo, after)),
+        )
+    except tomllib.TOMLDecodeError as exc:
+        raise BundleError(f"a committed Cargo.lock doesn't parse: {exc}") from exc
+    sides = [
+        Side("before", before, overlay_to=version if needs == "before" else ""),
+        Side("after", after, overlay_to=version if needs == "after" else ""),
+    ]
+    if build_floor:
+        sides += [
+            Side(name, before, f"{SRC_DIR}-{name}", sides[0].overlay_to)
+            for name in FLOOR_SIDES
+        ]
+    return sides
+
+
+def build_only(
+    repo: Path, before: str, after: str, out: Path, *, build_floor: bool = False
+) -> int:
+    """Build both revisions, and the floor rebuilds when asked, into ``out``."""
+    sides: list[Side] = []
+    try:
+        sides = plan_sides(repo, before, after, build_floor=build_floor)
+        for side in sides:
             build_side(repo, side, out)
     except BundleError as exc:
         error(f"  bench table: {exc}")
         return 1
     finally:
-        shutil.rmtree(repo / SRC_DIR, ignore_errors=True)
-    runners = {
-        json.loads((out / s / MANIFEST).read_text(encoding="utf-8"))["runner"]
-        for s in SIDES
-    }
-    if len(runners) > 1:
-        info(
-            f"  bench table: the sides resolve different gungraun versions ({', '.join(sorted(runners))}), so their gungraun rows are incomparable"
-        )
-    success(f"  bench table: both sides built into {out}")
+        for src_dir in {SRC_DIR, *(side.src_dir for side in sides)}:
+            shutil.rmtree(repo / src_dir, ignore_errors=True)
+    # A floor left by an earlier --build-floor run would be read as this one's.
+    for name in () if build_floor else FLOOR_SIDES:
+        shutil.rmtree(out / name, ignore_errors=True)
+    success(f"  bench table: {len(sides)} side(s) built into {out}")
     return 0
