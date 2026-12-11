@@ -157,12 +157,12 @@ tools:
   # code runs, so it cannot read this file. update-versions.py writes those
   # mirrors; never hand-edit a marked line.
   osv-scanner:
-    version: "v2.7.0"
+    version: "v2.7.1"
     repo: google/osv-scanner
     pin: .github/actions/setup-osv-scanner/action.yml
     sha256:
-      amd64: 160c6253e2922e9e0a6a9771c5c4c40a4b3c6090b34a3cdd5e80c96cc2e4218b
-      arm64: 4061ef4c021ed3c47f203b818f337e351336cc5cd67c0274fc36bd1dfc728dd7
+      amd64: fb7dab19a8bd9bbe5c3189f09d4b7ee1820c9553a23bac202648a56efd2f6ee8
+      arm64: 983d22fbad9724514e3fcc6acc83b5fa64c5ffa6b0d9f510028f22c1b223ff81
   golangci-lint:
     version: "v2.15.0"
     repo: golangci/golangci-lint
@@ -186,7 +186,7 @@ tools:
   # this pin current across four minors. The tags carry the truth; each one's
   # date comes from the commit it points at.
   govulncheck:
-    version: "v1.9.0"
+    version: "v1.10.0"
     repo: golang/vuln
     release_source: tags
     pin: .github/actions/setup-go-tools/action.yml
@@ -199,23 +199,23 @@ tools:
   # so its digests rest on our own download alone. The other four were each
   # cross-checked against upstream's published sums at pin time.
   cargo-audit:
-    version: v0.22.2
+    version: "v0.23.0"
     repo: rustsec/rustsec
     tag_prefix: cargo-audit/
     pin: .github/actions/setup-rust-tools/action.yml
     sha256:
       # amd64 is the musl build; arm64 is gnu, since no aarch64 musl is published.
-      amd64: 7fb9497f8594b389e5fce5ef9b92db08432996895b2e0c5a0167a69ed445c428
-      arm64: c6603814ddaa45e51263dafd31c0ac98808f688d26f7395804f9670b0fd599dd
+      amd64: 4f01c74ed84b2dffd0b1d37012a62cdf2a92c96e25bdf8eec7fcc0d4d3eb7811
+      arm64: 00eff3158429b9629abe8748e971f29f99ee53d4cff54a25072cbb15167bdda8
   # Upstream tags have NO leading `v` - keep it that way, the download URL is
   # built from this string verbatim.
   cargo-deny:
-    version: 0.20.2
+    version: "0.22.2"
     repo: EmbarkStudios/cargo-deny
     pin: .github/actions/setup-rust-tools/action.yml
     sha256:
-      amd64: 9f12ed4c49936e09b48bf862b595cde2fe64fcbd9d74dfacac6131ca824c8d5f
-      arm64: 995c82be0defc7a025cae49a2aa2644ce8245c9a3318fc4103907c6a285e8c7d
+      amd64: 9f831cfb5d03a5093c0810091a7bd3b5e4724a1288cbe5718d8ce8cef2590adf
+      arm64: e35a08517fd126a360361b316af76fbbbb55e608ce765010a9b5a537851b80fd
   # Fetched by a composite action like the tools above, but for the TEST job
   # rather than quality. Nothing else puts a pinned nextest on the Test
   # runner's PATH, so without this the runner the job resolves depends on what
@@ -229,17 +229,17 @@ tools:
   # Upstream publishes a `.sha256` per asset - these were cross-checked against
   # it at pin time.
   cargo-nextest:
-    version: "0.9.150"
+    version: "0.9.152"
     repo: nextest-rs/nextest
     tag_prefix: cargo-nextest-
     pin: .github/actions/setup-nextest/action.yml
     sha256:
       # Linux is musl (static) on both arches. `macos` (one universal build) and
       # `windows` (x86_64-pc-windows-msvc) are platform keys, not arches.
-      amd64: 84f0f9ba75d0b6fa117bc418d49747ba78e20e4583057f6fa628f1b17c17234d
-      arm64: 5a7fe62b64a9006e1e47422021df7b1d308cc76c528c9eaf4649a488615ed6fb
-      macos: 82a759b4d218d38359424196ab244c470e8f7c7d149c814fbbeef4d67c3c301a
-      windows: b7a8bf567140b8b366716f2dea27b32e088dc12f53597315f976d0dbf7c6ade8
+      amd64: 521c5f790ed07ee69d0a88403d9d86a8c8ab27977f12fc73f22aa4e7e14a0f71
+      arm64: f168dbfe9c9c3a4b247cf10d9c260f3dac90a1373f5c4b1bfd3b0b8ac8d77095
+      macos: 2fadf57df4243e691f088ee3bff4f4ab9af16da0c95a1db84b5cb1685e098a76
+      windows: 0384fc89a5a547d4fd5e183fcc101d31dba2837feafd8e64d5ea003a0ddb1941
   # Coverage for the TEST job, not quality -- `test.coverage` was honoured up
   # to the point a tool would run and then found none, so coverage had never
   # run on any repo (issue #140). Chosen over cargo-tarpaulin because
@@ -249,13 +249,13 @@ tools:
   # Publishes no checksum file, so these digests rest on our own download.
   # Binary sits at the tarball root, so the install strips no component.
   cargo-llvm-cov:
-    version: v0.9.1
+    version: "v0.9.2"
     repo: taiki-e/cargo-llvm-cov
     pin: .github/actions/setup-nextest/action.yml
     sha256:
       # musl on both arches, static, same as cargo-nextest alongside it.
-      amd64: 3fca950394a3c49457657c158b1619cec8dfd2647ae5b48746734c0ab969a522
-      arm64: 49c0085628392a8d727c4464d91ec417c613c5015f5197cd16d5c05aa3fb5ad1
+      amd64: 8d863ab2df1fb53d4f41052b3fa4627ac003d00c46a6388ce037d17472c504ef
+      arm64: dab1bfd1f25f7fcd3d6fc6abf9d71b40217a7a103e1da88c1a23111960aa4a40
   # Public-API break detector for library crates (issue #186). Prebuilt gnu
   # binaries, so no `cargo install` on the release path. Unlike the other three
   # cargo tools here the tarball has no directory nesting - the binary is at
@@ -289,11 +289,11 @@ tools:
   # RUSTC_WRAPPER=sccache and no CI step installs it. musl on both arches.
   # Digests cross-checked against upstream's `.sha256` files at pin time.
   sccache:
-    version: "v0.19.0"
+    version: "v0.20.1"
     repo: mozilla/sccache
     sha256:
-      x86_64: aa73c7270c997894038c0d8f0d297865f57569e1687883322bc431713d4bb9dd
-      aarch64: 3e47fc4a71b1ddd1b4294a0de9d34498922fdf41e3cd0bda5df3954e3d6deb9d
+      x86_64: c9f6c5a3ae84d9da0956b28c357a365827bda33f3383647fc0b67484c74a5ea9
+      aarch64: 505324daad5fcbb1a3cab5d57d26ef42baf4d10b236df7de93a008196f1f2230
   # The bake runs this rustup-init from static.rust-lang.org/rustup/archive/
   # rather than the sh.rustup.rs script. The toolchains it then installs still
   # track the channels in bootstrap.yaml. Bare-semver tags and no GitHub
@@ -352,18 +352,18 @@ tools:
   # bare semver on the v2 branch and the repo cuts no GitHub Releases, so
   # `--stable` reads the tags.
   aws-cli:
-    version: "2.39.3"
+    version: "2.42.6"
     repo: aws/aws-cli
     release_source: tags
   # lint-iac fetches these two through native_tools.py on Linux CI when the
   # runner has none. Digests cross-checked against upstream's SHA256SUMS and
   # checksums.txt at pin time.
   tofu:
-    version: "v1.13.2"
+    version: "v1.13.10"
     repo: opentofu/opentofu
     sha256:
-      amd64: ac05d9952662c7db28dd57e93f0a68018837bfdf9342384ec0987977c16a9645
-      arm64: 88e2d9e3f94f97b76ab2faf55ade87578f56aed19c5e45fa139d70e994366d1f
+      amd64: f606b6117ee03177374806d56d580bde7b512aff69f86d2b9f3148dced4ca375
+      arm64: 9dcdabf93c5209feaa35a7bb6d41f4d71b0880c4c4dfaf275d612f5b6facc28a
   # MONOREPO like rustsec: api/, kyaml/ and cmd/config/ tag from the same repo.
   kustomize:
     version: "v5.8.3"
@@ -402,7 +402,7 @@ tools:
   # reads PyPI's own upload times and applies the same 7-day cooldown. Python
   # reads these through hyperi_ci.versions, so there is no `pin:` and no copy.
   semgrep:
-    version: "1.183.0"
+    version: "1.187.0"
     pypi: semgrep
     # semgrep-core is killed on 3.15 (1.183.0 and 1.187.0 exit 2). Drop this
     # once a release scans clean on runtimes.python.
@@ -412,7 +412,7 @@ tools:
     pypi: pip-audit
   # diagram-check runs `merrow diagram lint --no-render`, which needs no browser.
   merrow:
-    version: "0.1.12"
+    version: "0.1.13"
     pypi: merrow
   pip-licenses:
     version: 5.5.5
@@ -432,7 +432,7 @@ tools:
     pypi: vulture
     pin: .github/workflows/ci.yml
   ty:
-    version: "0.0.95"
+    version: "0.0.113"
     pypi: ty
   # Builds a Rust repo's PyO3 bindings. The zig extra brings the ziglang it
   # supports, for manylinux and musllinux wheels.
@@ -440,12 +440,12 @@ tools:
     version: "1.16.0"
     pypi: maturin
   checkov:
-    version: "3.4.0"
+    version: "3.4.11"
     pypi: checkov
   # lint-iac's ansible dimension. ansible-galaxy runs from the ansible-lint
   # environment, so the ansible-core it installs with matches the linter's.
   ansible-lint:
-    version: "26.10.1"
+    version: "26.11.1"
     pypi: ansible-lint
   yamllint:
     version: 1.38.0
@@ -455,7 +455,7 @@ tools:
   # Mirrored into that composite's `default:`, which GitHub parses before our
   # code runs. uv fetches it from PyPI, so there is no release asset to digest.
   pyyaml:
-    version: 6.0.3
+    version: "6.0.4"
     pypi: pyyaml
     pin: .github/actions/predict-version/action.yml
 
@@ -511,22 +511,22 @@ tools:
 # neither, so its digest is of the tag archive, with `commit` pinning the tag.
 static_libs:
   openssl:
-    version: "3.5.9"
+    version: "3.5.10"
     lts: "3.5"
     repo: openssl/openssl
     tag_prefix: openssl-
     url: https://github.com/openssl/openssl/releases/download/openssl-{version}/openssl-{version}.tar.gz
-    sha256: 603f5602e2eef00d77fbd429d34dcd5822bb301757a1bc9cdb24c670f1eb859a
+    sha256: 809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03
   zlib:
     version: "1.4"
     repo: madler/zlib
     url: https://github.com/madler/zlib/releases/download/v{version}/zlib-{version}.tar.gz
     sha256: 02dd159783677a749c04adbdd02b55b8a2bcc7e054f51b76b549199a916ad584
   zstd:
-    version: "1.5.7"
+    version: "1.6.0"
     repo: facebook/zstd
     url: https://github.com/facebook/zstd/releases/download/v{version}/zstd-{version}.tar.gz
-    sha256: eb33e51f49a15e023950cd7825ca74a4a2b43db8354825ac24fc1b7ee09e6fa3
+    sha256: 2ba599ae2a257976278e7e71e998433a387bfd18aa7b78678229fd5d84f5e9b8
   librdkafka:
     version: "2.16.0"
     repo: confluentinc/librdkafka

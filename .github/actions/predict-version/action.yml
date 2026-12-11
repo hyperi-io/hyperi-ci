@@ -85,7 +85,7 @@ inputs:
     description: "PyYAML the config-reading helpers run with. Set by config/versions.yaml; not a caller setting."
     required: false
     # hyperi-ci:pin tools.pyyaml
-    default: "6.0.3"
+    default: "6.0.4"
 
 outputs:
   will-release:
