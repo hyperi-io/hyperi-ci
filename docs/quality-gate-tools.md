@@ -238,7 +238,8 @@ hadolint and droast auto-detect Dockerfiles inside `hyperi-ci run quality`, like
 | tofu | `.tf` / `.tofu` | `fmt -check`; `init -backend=false` and `validate` per root | `tofu` (blocking) |
 | ansible | `ansible.cfg`, or `playbooks/` + `roles/` | `ansible-galaxy install -r`, ansible-lint, yamllint if `.yamllint*` exists | `ansible_lint` (warn) |
 | generated | `iac.generated` entries | run the command, fail if its paths change | `iac_generated` (blocking) |
-| workflows | `.github/workflows/*.yml` | actionlint, pinned in `versions.yaml`: expressions, contexts, reusable-workflow inputs and secrets, ShellCheck on `run:` scripts. Only error severity gates. Runner rules: a `GH_RUNNER_*` read, `repository.private &&`, a `*-latest` label, or an `arc-*` / `nscloud-*` label without a `# runner-literal: <why>` comment ([runtime/runners.md](runtime/runners.md)) | `actionlint` (warn), `runner_rules` (warn) |
+| workflows | `.github/workflows/*.yml` | actionlint, pinned in `versions.yaml`: expressions, contexts, reusable-workflow inputs and secrets, ShellCheck on `run:` scripts. Only error severity gates | `actionlint` (warn) |
+| runners | `.github/workflows/*.yml` | a `GH_RUNNER_*` read, `repository.private &&`, a `*-latest` label, or an `arc-*` / `nscloud-*` label without a `# runner-literal: <why>` comment ([runtime/runners.md](runtime/runners.md)) | `runner_rules` (blocking) |
 
 compose-config resolves every file alone first. A file named `docker-compose.<x>.yml` or `compose.<x>.yml` (`.yaml` too) that fails alone is retried together with the base `docker-compose.yml` or `compose.yml` beside it, and the retry's result is reported. When `<x>` has dots (`dfe.dev`) the file named by its last segment (`docker-compose.dev.yml`) is stacked between them. The reported error is the last line that is not a `level=warning` variable notice.
 
@@ -246,7 +247,7 @@ compose-config resolves every file alone first. A file named `docker-compose.<x>
 
 ## Where lint-iac runs
 
-- **Inside `hyperi-ci run quality`**, for a language repo. Every dimension runs except dockerfile (hadolint already runs in the stage) and checkov. One umbrella mode, `quality.iac`, decides whether a gate failure fails the stage. It ships `warn`, which caps every tool at `warn`: findings show as warnings and the stage passes. `blocking` runs each tool at its own mode from the table, so a blocking tool's failure fails the stage. `disabled` skips lint-iac.
+- **Inside `hyperi-ci run quality`**, for a language repo. Every dimension runs except dockerfile (hadolint already runs in the stage) and checkov. One umbrella mode, `quality.iac`, decides whether a gate failure fails the stage. It ships `warn`, which caps every tool at `warn`: findings show as warnings and the stage passes. `blocking` runs each tool at its own mode from the table, so a blocking tool's failure fails the stage. `disabled` skips lint-iac. The runners dimension is the org runner policy, not IaC lint: it runs at its own mode (`quality.runner_rules`) whatever `quality.iac` says.
 - **In `iac-ci.yml`**, for a repo with no language pipeline. It runs `hyperi-ci lint-iac .` with every dimension, checkov included, on the runner map's `jobs.default` runner ([runtime/runners.md](runtime/runners.md#the-runner-map)). It takes no secrets and builds, tags and publishes nothing. `quality.iac` does not apply there.
 
 ```yaml

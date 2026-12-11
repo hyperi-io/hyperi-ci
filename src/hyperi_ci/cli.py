@@ -343,7 +343,8 @@ def lint_iac_cmd(
     twice, kubeconform -strict), kustomizations, plain manifests, kube-linter
     and Checkov (advisory), OpenTofu (fmt, init, validate per root), ansible
     (galaxy install, ansible-lint, yamllint), ``iac.generated`` entries
-    (regenerate and fail on a diff), and GitHub Actions workflows (actionlint).
+    (regenerate and fail on a diff), GitHub Actions workflows (actionlint), and
+    the org runner rules.
 
     Dimensions run one at a time with a per-tool timeout
     (``iac.timeout_seconds``). It never plans, applies, installs a chart or

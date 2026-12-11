@@ -121,7 +121,7 @@ Only that run moves. Once the canary passes, the map entry changes and `hyperi-c
 
 - Tests hold `runners.json` to the path: private Linux x64 is `arc-*`, the other private platforms are `nscloud-*`, public is GitHub-hosted, and no billed label sits outside the public pool. Another test holds the label table above to the file.
 - hyperi-ci's CI fails while `vars.HYPERCI_RUNNERS` differs from the file (`hyperi-ci runner sync --check`).
-- `hyperi-ci check` lints every workflow (`quality.runner_rules`, warn): a `GH_RUNNER_*` read, `repository.private &&`, a `*-latest` label or a self-hosted label without a `# runner-literal:` reason is a finding.
+- `hyperi-ci check` lints every workflow (`quality.runner_rules`, blocking, not capped by `quality.iac`): a `GH_RUNNER_*` read, `repository.private &&`, a `*-latest` label or a self-hosted label without a `# runner-literal:` reason is a finding.
 
 ## The public pool
 
