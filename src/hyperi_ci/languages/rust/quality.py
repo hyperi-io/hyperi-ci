@@ -795,10 +795,37 @@ def _run_matrix_pass(
     return True
 
 
+def _doc_feature_args(config: CIConfig, project_dir: Path | None = None) -> list[str]:
+    """Return cargo doc's feature flags: every feature less the matrix's excludes.
+
+    cargo doc has no ``--exclude-features``, so an exclude list becomes an
+    explicit ``--features`` of each member's other features, as ``pkg/feature``.
+    A feature that directly enables an excluded one is left out with it.
+    """
+    exclude = config.setting("quality.rust.feature_matrix.exclude")
+    if not isinstance(exclude, list) or not exclude:
+        return ["--all-features"]
+    metadata = cargo_metadata(project_dir or Path.cwd())
+    if metadata is None:
+        return ["--all-features"]
+    excluded = {str(name) for name in exclude}
+    members = set(metadata.get("workspace_members", []))
+    wanted = []
+    for package in metadata.get("packages", []):
+        if package.get("id") not in members:
+            continue
+        for feature, enables in (package.get("features") or {}).items():
+            if feature in excluded or excluded & set(enables):
+                continue
+            wanted.append(f"{package['name']}/{feature}")
+    return ["--features", ",".join(sorted(wanted))] if wanted else []
+
+
 def _run_rustdoc(config: CIConfig, *, workspace: bool = False) -> bool:
     """Run cargo doc on every feature and report doc warnings by the gate's mode.
 
-    ``quality.rust.rustdoc`` sets the mode, ``warn`` by default.
+    Features in ``quality.rust.feature_matrix.exclude`` are left out
+    (:func:`_doc_feature_args`). ``quality.rust.rustdoc`` sets the mode, ``warn`` by default.
     ``quality.rust.rustdoc_hint.enabled: false`` turns it off as ``disabled``
     does. A cargo doc that fails is reported with its first error.
 
@@ -828,7 +855,7 @@ def _run_rustdoc(config: CIConfig, *, workspace: bool = False) -> bool:
             *(["--workspace"] if workspace else []),
             "--no-deps",
             "--lib",
-            "--all-features",
+            *_doc_feature_args(config),
         ],
         check=False,
         capture=True,
