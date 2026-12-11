@@ -7,11 +7,12 @@
 
 """Run a bundle ``table --build-only`` wrote, interleaved, and compare by arm.
 
-Every side runs in turns, before then after (then any floor rebuilds), three
-times. Rows join by id. The arms that must be present come from the BEFORE
-revision's committed ``docs/performance.tsv``, never the candidate's, so a
-candidate can add arms but never drop one. Both sides of an arm must report the
-same input fingerprint, so a speed change is never two different corpora.
+The sides run in ABBA blocks (before, after, after, before, then any floor
+rebuilds), three blocks by default, so each side gets six reads. Rows join by
+id. The arms that must be present come from the BEFORE revision's committed
+``docs/performance.tsv``, never the candidate's, so a candidate can add arms
+but drops one only on the owner's approval. Both sides of an arm must report
+the same input fingerprint, so a speed change is never two different corpora.
 Pinning, the lease and the load check stay with the caller.
 """
 
@@ -47,15 +48,19 @@ from hyperi_ci.languages.rust.bench_config import (
 )
 
 REPEATS = 3
+ABBA = ("before", "after", "after", "before")
 GUNGRAUN_ARGS = ("--bench", "--default-tool=perf", "--output-format=json")
 INVENTORY = "instr-inventory.jsonl"
 # Regression thresholds on the per-repeat delta range, in percent (standard section 5).
 REGRESSION_PASS = 2.0
 REGRESSION_REWORK = 5.0
+JUDGED_PAIRS = "pairs"
+JUDGED_ABBA = "ABBA deltas (halves drifted)"
 COLUMNS = (
     "id",
     "status",
     "verdict",
+    "judged_on",
     "unit",
     "n",
     "b",
@@ -64,6 +69,7 @@ COLUMNS = (
     "delta_pct",
     "delta_min",
     "delta_max",
+    "pairs",
     "noise_floor",
     "build_floor",
     "fingerprint",
@@ -87,17 +93,21 @@ class SideRun:
         values: Value an operation per row id.
         fingerprints: Input fingerprint per row id.
         meta: Every record's fields per row id, and the source that made it.
+        inventory: The ids the static inventory lists.
+        observed: The ids teardown or a metric reported.
 
     """
 
     values: dict[str, float] = field(default_factory=dict)
     fingerprints: dict[str, str] = field(default_factory=dict)
     meta: dict[str, dict[str, Any]] = field(default_factory=dict)
+    inventory: set[str] = field(default_factory=set)
+    observed: set[str] = field(default_factory=set)
 
 
 @dataclass(frozen=True, slots=True)
 class Arm:
-    """One required arm from the baseline TSV.
+    """One required arm.
 
     Attributes:
         id: The arm id.
@@ -109,11 +119,36 @@ class Arm:
     unit: str
 
 
+@dataclass(frozen=True, slots=True)
+class Deltas:
+    """One arm's deltas from its ABBA reads, in percent.
+
+    Attributes:
+        pairs: The pair deltas in run order, two a block.
+        judged: What the verdict reads: the pairs, or one ABBA delta a block
+            when the halves drifted.
+        drift: The first and second pairs moved apart by more than the noise floor.
+
+    """
+
+    pairs: tuple[float, ...]
+    judged: tuple[float, ...]
+    drift: bool
+
+    @property
+    def median(self) -> float:
+        """Return the judged deltas' median, the middle two's mean when even."""
+        return statistics.median(self.judged)
+
+
 def required_arms(side_dir: Path) -> list[Arm]:
     """Return the required arms the side's committed baseline TSV lists."""
     path = side_dir / BASELINE_TSV
     if not path.is_file():
-        raise ReuseError(f"{side_dir.name} has no committed {BASELINE_TSV}")
+        raise ReuseError(
+            f"{side_dir.name} has no committed {BASELINE_TSV} "
+            "(--first-baseline builds the first one)"
+        )
     with path.open(encoding="utf-8", newline="") as handle:
         rows = list(csv.DictReader(handle, delimiter="\t"))
     arms = {
@@ -218,9 +253,13 @@ def _collect(run: SideRun, source: str, lines: Sequence[str]) -> None:
         row_id = str(data["id"])
         meta = run.meta.setdefault(row_id, {"source": source})
         meta.update({k: v for k, v in data.items() if k not in ("record", "value")})
+        if kind == "inventory":
+            run.inventory.add(row_id)
+            continue
+        run.observed.add(row_id)
         if kind == "result":
             run.values[row_id] = float(data["value"])
-        if kind in ("observed", "result") and data.get("fingerprint") is not None:
+        if data.get("fingerprint") is not None:
             run.fingerprints[row_id] = str(data["fingerprint"])
 
 
@@ -268,6 +307,7 @@ def run_side(side_dir: Path, block: BenchBlock) -> SideRun:
         n_of = {i: int(m["n"]) for i, m in run.meta.items() if "n" in m}
         for row_id, value in gungraun_counts(result.stdout or "", n_of).items():
             run.values[row_id] = value
+            run.observed.add(row_id)
             run.meta.setdefault(row_id, {"source": source.name})
     return run
 
@@ -282,25 +322,67 @@ def fingerprint_check(
         allow_missing: Pass an arm a side reported no fingerprint for.
 
     """
-    for side in SIDES:
-        if len(seen[side]) > 1:
+    for side, prints in seen.items():
+        if len(prints) > 1:
             return f"fingerprint changes between repeats on {side}", True, ""
-    missing = [side for side in SIDES if not seen[side]]
+    missing = [side for side, prints in seen.items() if not prints]
     if missing:
         where = " and ".join(missing)
         if allow_missing:
             return f"ok (no fingerprint on {where})", False, ""
         return f"no fingerprint on {where}", True, ""
-    before, after = (next(iter(seen[side])) for side in SIDES)
-    if before != after:
-        return f"fingerprint differs (before {before}, after {after})", True, ""
-    return "ok", False, before
+    found = {side: next(iter(prints)) for side, prints in seen.items()}
+    if len(set(found.values())) > 1:
+        status = (
+            f"fingerprint differs (before {found['before']}, after {found['after']})"
+        )
+        return status, True, ""
+    return "ok", False, next(iter(found.values()))
 
 
 def spread_pct(values: Sequence[float]) -> float | None:
     """Return ``100 x (max - min) / median``, None when the median is zero."""
     middle = statistics.median(values)
     return 100 * (max(values) - min(values)) / middle if middle else None
+
+
+def _change(before: float, after: float) -> float:
+    if not before:
+        raise ValueError("a before read is zero")
+    return 100 * (after - before) / before
+
+
+def abba_deltas(
+    before: Sequence[float], after: Sequence[float], noise: float
+) -> Deltas:
+    """Return one arm's deltas from reads taken in ABBA blocks.
+
+    Reads ``2k`` and ``2k + 1`` of each side come from block ``k``, so its pairs
+    are the first A with the first B and the second B with the second A. A
+    steady drift moves those two halves opposite ways. Where their medians
+    differ by more than the noise floor, each block's
+    ``100 x ((B1 + B2) - (A1 + A2)) / (A1 + A2)`` is judged instead, which
+    cancels it.
+
+    Raises:
+        ValueError: The sides differ in read count, the count is odd, or a
+            before read is zero.
+
+    """
+    if len(before) != len(after) or len(before) % 2:
+        raise ValueError(f"{len(before)} before and {len(after)} after reads")
+    first: list[float] = []
+    second: list[float] = []
+    pairs: list[float] = []
+    blocks: list[float] = []
+    for k in range(0, len(before), 2):
+        a1, a2, b1, b2 = before[k], before[k + 1], after[k], after[k + 1]
+        first.append(_change(a1, b1))
+        second.append(_change(a2, b2))
+        pairs += [first[-1], second[-1]]
+        blocks.append(_change(a1 + a2, b1 + b2))
+    drift = abs(statistics.median(first) - statistics.median(second)) > noise
+    return Deltas(tuple(pairs), tuple(blocks if drift else pairs), drift)
 
 
 def verdict(pairs: Sequence[float], noise: float, build: float | None) -> str:
@@ -334,17 +416,22 @@ class _Runs:
     values: dict[str, dict[str, list[float]]]
     prints: dict[str, dict[str, set[str]]]
     meta: dict[str, dict[str, dict[str, Any]]]
+    inventory: dict[str, set[str]]
+    observed: dict[str, set[str]]
 
 
 def _run_all(out: Path, sides: Sequence[str], repeats: int) -> _Runs:
     blocks = {side: _block(out / side) for side in sides}
+    floors = [side for side in sides if side not in SIDES]
     runs = _Runs(
         values={side: defaultdict(list) for side in sides},
         prints={side: defaultdict(set) for side in sides},
         meta={side: {} for side in sides},
+        inventory={side: set() for side in sides},
+        observed={side: set() for side in sides},
     )
     for _ in range(repeats):
-        for side in sides:
+        for side in (*ABBA, *floors):
             run = run_side(out / side, blocks[side])
             for row_id, value in run.values.items():
                 runs.values[side][row_id].append(value)
@@ -352,7 +439,13 @@ def _run_all(out: Path, sides: Sequence[str], repeats: int) -> _Runs:
                 runs.prints[side][row_id].add(fingerprint)
             for row_id, meta in run.meta.items():
                 runs.meta[side].setdefault(row_id, {}).update(meta)
+            runs.inventory[side] |= run.inventory
+            runs.observed[side] |= run.observed
     return runs
+
+
+def _reads(side: str, repeats: int) -> int:
+    return repeats * ABBA.count(side) if side in SIDES else repeats
 
 
 def _control_ids(out: Path, runs: _Runs) -> set[str]:
@@ -361,23 +454,145 @@ def _control_ids(out: Path, runs: _Runs) -> set[str]:
     return ids | ({control} if control else set())
 
 
+def _first_baseline(runs: _Runs) -> tuple[list[Arm], list[dict[str, str]]]:
+    """Return the inventory's observed arms, and a failed row for each mismatch."""
+    inventory, observed = runs.inventory["after"], runs.observed["after"]
+    if not inventory:
+        raise ReuseError("the after side reports an empty static inventory")
+    problems = [
+        {"id": i, "status": "in the static inventory, never observed"}
+        for i in sorted(inventory - observed)
+    ]
+    problems += [
+        {"id": i, "status": "observed, not in the static inventory"}
+        for i in sorted(observed - inventory)
+    ]
+    arms = [
+        Arm(i, str(runs.meta["after"].get(i, {}).get("unit", "")))
+        for i in sorted(inventory & observed)
+    ]
+    return arms, problems
+
+
+@dataclass(frozen=True, slots=True)
+class _Compared:
+    line: dict[str, str]
+    failed: bool
+    baseline: bench_tsv.Arm | None = None
+
+
+def _compare(
+    arm: Arm,
+    runs: _Runs,
+    floors: Sequence[str],
+    repeats: int,
+    *,
+    allow_no_fingerprint: bool,
+    first: bool,
+) -> _Compared:
+    """Compare one arm, or on a first baseline read the AFTER side alone."""
+    sides = (*SIDES, *floors)
+    got = {side: runs.values[side].get(arm.id, []) for side in sides}
+    needed = ("after",) if first else sides
+    missing = [side for side in needed if not got[side]]
+    short = [
+        f"{side} ({len(got[side])} of {_reads(side, repeats)})"
+        for side in needed
+        if got[side] and len(got[side]) != _reads(side, repeats)
+    ]
+    if missing or short:
+        status = (
+            f"missing on {' and '.join(missing)}"
+            if missing
+            else f"short reads on {', '.join(short)}"
+        )
+        return _Compared({"id": arm.id, "status": status, "unit": arm.unit}, True)
+    noise = spread_pct(got["after"])
+    rebuilt = ("before", *floors)
+    build = (
+        spread_pct([statistics.median(got[side]) for side in rebuilt])
+        if floors and all(len(got[s]) == _reads(s, repeats) for s in rebuilt)
+        else None
+    )
+    compared_sides = ("after",) if first else SIDES
+    status, failed, fingerprint = fingerprint_check(
+        {side: runs.prints[side].get(arm.id, set()) for side in compared_sides},
+        allow_no_fingerprint,
+    )
+    meta = runs.meta["after"].get(arm.id, {})
+    line = {
+        "id": arm.id,
+        "status": f"{status} (first baseline)" if first and not failed else status,
+        "unit": arm.unit,
+        "n": str(meta.get("n", "")),
+        "b": str(meta.get("b", "")),
+        "after": f"{statistics.median(got['after']):.1f}",
+        "noise_floor": _pct(noise),
+        "build_floor": _pct(build),
+        "fingerprint": fingerprint,
+    }
+    if not first:
+        try:
+            deltas = abba_deltas(got["before"], got["after"], noise or 0.0)
+        except ValueError as exc:
+            line["status"] = str(exc)
+            return _Compared(line, True)
+        line |= {
+            "verdict": verdict(deltas.judged, noise or 0.0, build),
+            "judged_on": JUDGED_ABBA if deltas.drift else JUDGED_PAIRS,
+            "before": f"{statistics.median(got['before']):.1f}",
+            "delta_pct": _pct(deltas.median),
+            "delta_min": _pct(min(deltas.judged)),
+            "delta_max": _pct(max(deltas.judged)),
+            "pairs": ",".join(f"{p:.3f}" for p in deltas.pairs),
+        }
+    baseline = bench_tsv.Arm(
+        id=arm.id,
+        values=got["after"],
+        meta=meta,
+        required=bool(meta.get("required", True)) if first else True,
+        noise_floor=_pct(noise),
+        build_floor=_pct(build),
+    )
+    return _Compared(line, failed, baseline)
+
+
+def _drop(arms: list[Arm], drops: Mapping[str, str]) -> list[Arm]:
+    unknown = sorted(set(drops) - {a.id for a in arms})
+    if unknown:
+        raise ReuseError(
+            f"an approved drop names no required arm: {', '.join(unknown)}"
+        )
+    empty = sorted(i for i, why in drops.items() if not why.strip())
+    if empty:
+        raise ReuseError(f"an approved drop needs its reason: {', '.join(empty)}")
+    return [a for a in arms if a.id not in drops]
+
+
 def reuse(
     out: Path,
     repeats: int = REPEATS,
     *,
     allow_no_fingerprint: bool = False,
     host_class: str = "",
+    drops: Mapping[str, str] | None = None,
+    first_baseline: bool = False,
 ) -> tuple[int, str]:
     """Run the bundle in ``out`` and return the exit code and the comparison TSV.
 
     Any missing required arm, failed checksum, failed run, invalid record or
     fingerprint mismatch fails the comparison, and every required arm prints
     with a status. ``allow_no_fingerprint`` passes an arm a side reports no
-    fingerprint for, never one whose fingerprints differ. When the bundle holds
-    the floor rebuilds, each arm's build floor is their spread. A comparison
-    with no failure also writes ``out/performance.tsv``: the AFTER side as
+    fingerprint for, never one whose fingerprints differ. ``drops`` maps each
+    required arm the owner approved dropping to the reason, which reports it as
+    dropped and writes the reason to its baseline row. ``first_baseline`` takes
+    the required set from the AFTER side's static inventory when the BEFORE
+    revision has no baseline, and fails each arm the two disagree on. When the
+    bundle holds the floor rebuilds, each arm's build floor is their spread. A
+    comparison with no failure writes ``out/performance.tsv``: the AFTER side as
     baseline rows for the owner to commit.
     """
+    drops = dict(drops or {})
     floors = tuple(name for name in FLOOR_SIDES if (out / name).is_dir())
     sides = (*SIDES, *floors)
     bad = [name for side in sides for name in check_sums(out / side)]
@@ -385,76 +600,42 @@ def reuse(
         error(f"  bench table: the bundle fails its MD5SUMS: {', '.join(bad)}")
         return 1, ""
     load_1m = os.getloadavg()[0]
+    lines: list[dict[str, str]] = []
+    arms: list[Arm] = []
     try:
-        arms = required_arms(out / "before")
+        if first_baseline and drops:
+            raise ReuseError("a first baseline has no required arm to drop")
+        if first_baseline and (out / "before" / BASELINE_TSV).is_file():
+            raise ReuseError(f"before has a {BASELINE_TSV}: not a first baseline")
+        if not first_baseline:
+            arms = _drop(required_arms(out / "before"), drops)
         runs = _run_all(out, sides, repeats)
         controls = _control_ids(out, runs)
+        if first_baseline:
+            arms, lines = _first_baseline(runs)
     except (ReuseError, BenchConfigError, OSError, ValueError, KeyError) as exc:
         error(f"  bench table: {exc}")
         return 1, ""
     manifests = {side: _manifest(out / side) for side in SIDES}
-    lines: list[dict[str, str]] = []
+    failed = len(lines)
     baseline: list[bench_tsv.Arm] = []
-    failed = 0
     for arm in arms:
-        got = {side: runs.values[side].get(arm.id, []) for side in sides}
-        missing = [side for side in sides if not got[side]]
-        if missing:
-            lines.append(
-                {
-                    "id": arm.id,
-                    "status": f"missing on {' and '.join(missing)}",
-                    "unit": arm.unit,
-                }
-            )
-            failed += 1
-            continue
-        before, after = (statistics.median(got[side]) for side in SIDES)
-        pairs = [
-            100 * (a - b) / b
-            for b, a in zip(got["before"], got["after"], strict=False)
-            if b
-        ]
-        noise = spread_pct(got["after"])
-        build = (
-            spread_pct([statistics.median(got[side]) for side in ("before", *floors)])
-            if floors
-            else None
+        compared = _compare(
+            arm,
+            runs,
+            floors,
+            repeats,
+            allow_no_fingerprint=allow_no_fingerprint,
+            first=first_baseline,
         )
-        status, bad_input, fingerprint = fingerprint_check(
-            {side: runs.prints[side].get(arm.id, set()) for side in SIDES},
-            allow_no_fingerprint,
-        )
-        failed += bad_input
-        meta = runs.meta["after"].get(arm.id, {})
-        lines.append(
-            {
-                "id": arm.id,
-                "status": status,
-                "verdict": verdict(pairs, noise or 0.0, build) if pairs else "",
-                "unit": arm.unit,
-                "n": str(meta.get("n", "")),
-                "b": str(meta.get("b", "")),
-                "before": f"{before:.1f}",
-                "after": f"{after:.1f}",
-                "delta_pct": f"{100 * (after - before) / before:.3f}" if before else "",
-                "delta_min": _pct(min(pairs)) if pairs else "",
-                "delta_max": _pct(max(pairs)) if pairs else "",
-                "noise_floor": _pct(noise),
-                "build_floor": _pct(build),
-                "fingerprint": fingerprint,
-            }
-        )
-        baseline.append(
-            bench_tsv.Arm(
-                id=arm.id,
-                values=got["after"],
-                meta=meta,
-                required=True,
-                noise_floor=_pct(noise),
-                build_floor=_pct(build),
-            )
-        )
+        lines.append(compared.line)
+        failed += compared.failed
+        if compared.baseline is not None:
+            baseline.append(compared.baseline)
+    lines += [
+        {"id": i, "status": f"dropped (approved: {why})"}
+        for i, why in sorted(drops.items())
+    ]
     drifted = [
         line["id"]
         for line in lines
@@ -465,18 +646,19 @@ def reuse(
     for line in lines:
         if drifted and line.get("verdict"):
             line["verdict"] = f"inconclusive (control {drifted[0]} drifted)"
-    required = {a.id for a in arms}
-    extra = sorted(set(runs.values["after"]) - required)
-    lines += [{"id": i, "status": "new arm (not in the baseline)"} for i in extra]
-    baseline += [
-        bench_tsv.Arm(
-            id=i,
-            values=runs.values["after"][i],
-            meta=runs.meta["after"].get(i, {}),
-            noise_floor=_pct(spread_pct(runs.values["after"][i])),
-        )
-        for i in extra
-    ]
+    if not first_baseline:
+        known = {a.id for a in arms} | set(drops)
+        extra = sorted(set(runs.values["after"]) - known)
+        lines += [{"id": i, "status": "new arm (not in the baseline)"} for i in extra]
+        baseline += [
+            bench_tsv.Arm(
+                id=i,
+                values=runs.values["after"][i],
+                meta=runs.meta["after"].get(i, {}),
+                noise_floor=_pct(spread_pct(runs.values["after"][i])),
+            )
+            for i in extra
+        ]
     overlay = " / ".join(
         f"{side}: {m['overlay']}" for side, m in manifests.items() if m.get("overlay")
     )
@@ -497,10 +679,11 @@ def reuse(
         return 1, buffer.getvalue()
     host = bench_tsv.Host(host_class=host_class, load_1m=load_1m)
     rows = [bench_tsv.row(a, manifests["after"], host) for a in baseline]
-    rows += bench_tsv.dropped_rows(out / "before" / BASELINE_TSV)
+    before_tsv = out / "before" / BASELINE_TSV
+    rows += bench_tsv.dropped_rows(before_tsv) + bench_tsv.drop_rows(before_tsv, drops)
     (out / "performance.tsv").write_text(
         bench_tsv.render(rows), encoding="utf-8", newline="\n"
     )
-    info(f"  bench table: {len(arms)} required arm(s), {repeats} interleaved repeats")
+    info(f"  bench table: {len(arms)} required arm(s), {repeats} ABBA blocks")
     success("  bench table: every required arm compared")
     return 0, buffer.getvalue()

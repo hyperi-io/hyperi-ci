@@ -127,6 +127,7 @@ Solid arrows are run-order / data flow. Dashed arrows are "calls / uses".
 ### Languages
 
 - [languages/RUST.md](languages/rust.md) - what channel-gated optimisation buys (jemalloc + LTO, PGO, BOLT), the build-channel matrix, Tier 1, the Build job's time limit
+- [languages/rust-bench.md](languages/rust-bench.md) - instruction counts, the `bench:` block, and the ABBA before/after bench table with its verdicts
 - [languages/rust-tier2.md](languages/rust-tier2.md) - the Tier 2 (PGO + BOLT) `.hyperi-ci.yaml` opt-in, workload script contract, skip-optimize, opt-out
 - [languages/rust-llvm.md](languages/rust-llvm.md) - how the LLVM major for linking and BOLT is chosen, installed and pinned, and how to move to a new one
 - [languages/rust-static-libs.md](languages/rust-static-libs.md) - static librdkafka, OpenSSL, zstd and zlib: the build, the pkg-config link interface, the pins and the release tag

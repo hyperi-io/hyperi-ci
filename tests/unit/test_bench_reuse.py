@@ -14,7 +14,9 @@ import sys
 from pathlib import Path
 
 import pytest
+from typer.testing import CliRunner
 
+from hyperi_ci.cli import app
 from hyperi_ci.languages.rust import bench_bundle as bb
 from hyperi_ci.languages.rust import bench_reuse as br
 from hyperi_ci.languages.rust import bench_tsv as bt
@@ -54,9 +56,10 @@ def _commit(
     prints: dict[str, str | None] | None = None,
     extra: dict[str, dict] | None = None,
     dropped: dict[str, str] | None = None,
+    inventory: list[str] | None = None,
 ) -> str:
     prints = prints or {}
-    arms = []
+    arms: list[dict] = [{**_INVENTORY, "id": arm} for arm in inventory or []]
     for arm, value in values.items():
         row = {**_ROW, "id": arm, "value": value, "record": "result"}
         row.update((extra or {}).get(arm, {}))
@@ -105,21 +108,187 @@ def test_every_required_arm_compares(repo: Path, tmp_path: Path) -> None:
         rows["W1/a"]["delta_pct"],
     ) == ("100.0", "110.0", "10.000")
     assert rows["W1/a"]["noise_floor"] == "0.000"
+    assert (rows["W1/a"]["pairs"], rows["W1/a"]["judged_on"]) == (
+        "10.000,10.000,10.000,10.000",
+        "pairs",
+    )
     assert rows["W1/a"]["fingerprint"] == "fp-W1/a"
     assert rows["W3/new"]["status"] == "new arm (not in the baseline)"
     assert rows["W1/a"]["before_revision"] == before[:12]
 
 
-def test_a_dropped_arm_fails_even_when_the_candidate_drops_it_from_its_tsv(
-    repo: Path, tmp_path: Path
+@pytest.mark.parametrize(
+    ("drops", "rc", "status"),
+    [
+        pytest.param(None, 1, "missing on after", id="unapproved"),
+        pytest.param(
+            {"W2/b": "merged into W1/a"},
+            0,
+            "dropped (approved: merged into W1/a)",
+            id="approved",
+        ),
+    ],
+)
+def test_a_dropped_arm_fails_unless_the_owner_approved_it(
+    repo: Path, tmp_path: Path, drops: dict[str, str] | None, rc: int, status: str
 ) -> None:
     before = _commit(repo, {"W1/a": 100.0, "W2/b": 200.0}, ["W1/a", "W2/b"])
     after = _commit(repo, {"W1/a": 100.0}, ["W1/a"])
     out = tmp_path / "bundle"
     assert bb.build_only(repo, before, after, out) == 0
-    rc, text = br.reuse(out, repeats=1)
-    assert rc == 1
-    assert _table(text)["W2/b"]["status"] == "missing on after"
+    got_rc, text = br.reuse(out, repeats=1, drops=drops)
+    assert got_rc == rc
+    assert _table(text)["W2/b"]["status"] == status
+    if drops:
+        written = _table((out / "performance.tsv").read_text(encoding="utf-8"))
+        assert written["W2/b"]["dropped_reason"] == "merged into W1/a"
+
+
+@pytest.mark.parametrize(
+    "item",
+    ["W2/b", "W2/b=", "=merged", "W2/b=  "],
+    ids=["no-sep", "no-reason", "no-id", "blank"],
+)
+def test_the_drop_flag_needs_an_id_and_a_reason(tmp_path: Path, item: str) -> None:
+    result = CliRunner().invoke(
+        app, ["bench", "table", "--reuse", str(tmp_path), "--drop", item]
+    )
+    assert result.exit_code == 2
+    assert "--drop needs ID=REASON" in result.output
+
+
+@pytest.mark.parametrize(
+    "drops",
+    [
+        pytest.param({"W9/typo": "gone"}, id="not-required"),
+        pytest.param({"W1/a": " "}, id="no-reason"),
+    ],
+)
+def test_an_approved_drop_must_name_a_required_arm_and_a_reason(
+    repo: Path, tmp_path: Path, drops: dict[str, str]
+) -> None:
+    rev = _commit(repo, {"W1/a": 100.0}, ["W1/a"])
+    out = tmp_path / "bundle"
+    assert bb.build_only(repo, rev, rev, out) == 0
+    assert br.reuse(out, repeats=1, drops=drops) == (1, "")
+
+
+@pytest.mark.parametrize(
+    ("inventory", "values", "rc", "statuses"),
+    [
+        pytest.param(
+            ["W1/a", "W2/b"],
+            {"W1/a": 90.0, "W2/b": 20.0},
+            0,
+            {"W1/a": "ok (first baseline)", "W2/b": "ok (first baseline)"},
+            id="agrees",
+        ),
+        pytest.param(
+            ["W1/a", "W2/gone"],
+            {"W1/a": 90.0, "W3/stray": 1.0},
+            1,
+            {
+                "W1/a": "ok (first baseline)",
+                "W2/gone": "in the static inventory, never observed",
+                "W3/stray": "observed, not in the static inventory",
+            },
+            id="disagrees",
+        ),
+        pytest.param([], {"W1/a": 90.0}, 1, {}, id="empty-inventory"),
+    ],
+)
+def test_a_first_baseline_requires_the_static_inventory(
+    repo: Path,
+    tmp_path: Path,
+    inventory: list[str],
+    values: dict[str, float],
+    rc: int,
+    statuses: dict[str, str],
+) -> None:
+    before = _commit(repo, {"W1/a": 100.0}, None)
+    after = _commit(repo, values, None, inventory=inventory)
+    out = tmp_path / "bundle"
+    assert bb.build_only(repo, before, after, out) == 0
+    got_rc, text = br.reuse(out, repeats=1, first_baseline=True)
+    assert got_rc == rc
+    rows = _table(text)
+    assert {i: r["status"] for i, r in rows.items()} == statuses
+    if rc == 0:
+        assert rows["W1/a"]["delta_pct"] == ""
+        written = _table((out / "performance.tsv").read_text(encoding="utf-8"))
+        assert {i: r["required"] for i, r in written.items()} == {
+            "W1/a": "true",
+            "W2/b": "true",
+        }
+
+
+def test_a_first_baseline_refuses_a_revision_with_a_baseline(
+    repo: Path, tmp_path: Path
+) -> None:
+    rev = _commit(repo, {"W1/a": 100.0}, ["W1/a"], inventory=["W1/a"])
+    out = tmp_path / "bundle"
+    assert bb.build_only(repo, rev, rev, out) == 0
+    assert br.reuse(out, repeats=1, first_baseline=True) == (1, "")
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "noise", "judged", "median", "drift"),
+    [
+        pytest.param(
+            [100.0] * 6,
+            [101.0, 102.0, 103.0, 104.0, 105.0, 106.0],
+            1.5,
+            (1.0, 2.0, 3.0, 4.0, 5.0, 6.0),
+            3.5,
+            False,
+            id="median-of-six-is-the-middle-two-mean",
+        ),
+        pytest.param(
+            [100.0] * 6,
+            [101.0, 102.0, 103.0, 104.0, 105.0, 106.0],
+            1.0,
+            (1.0, 2.0, 3.0, 4.0, 5.0, 6.0),
+            3.5,
+            False,
+            id="halves-apart-by-exactly-the-floor",
+        ),
+        pytest.param(
+            [100.0, 104.0, 100.0, 104.0, 100.0, 104.0],
+            [102.0, 102.0, 102.0, 102.0, 102.0, 102.0],
+            0.5,
+            (0.0, 0.0, 0.0),
+            0.0,
+            True,
+            id="steady-drift-judged-on-abba",
+        ),
+    ],
+)
+def test_abba_deltas(
+    before: list[float],
+    after: list[float],
+    noise: float,
+    judged: tuple[float, ...],
+    median: float,
+    drift: bool,
+) -> None:
+    deltas = br.abba_deltas(before, after, noise=noise)
+    assert (deltas.judged, deltas.median, deltas.drift) == (judged, median, drift)
+    assert len(deltas.pairs) == 6
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "match"),
+    [
+        pytest.param([1.0, 2.0, 3.0], [1.0, 2.0, 3.0], "3 before", id="odd"),
+        pytest.param([1.0, 2.0], [1.0, 2.0, 3.0, 4.0], "2 before", id="uneven"),
+        pytest.param([0.0, 2.0], [1.0, 2.0], "zero", id="zero-before"),
+    ],
+)
+def test_abba_deltas_rejects_unpaired_reads(
+    before: list[float], after: list[float], match: str
+) -> None:
+    with pytest.raises(ValueError, match=match):
+        br.abba_deltas(before, after, noise=0.0)
 
 
 @pytest.mark.parametrize(
