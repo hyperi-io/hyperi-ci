@@ -17,6 +17,8 @@ import pytest
 
 from hyperi_ci.languages.rust import bench_bundle as bb
 from hyperi_ci.languages.rust import bench_reuse as br
+from hyperi_ci.languages.rust import bench_tsv as bt
+from hyperi_ci.languages.rust.bench_config import BenchConfigError
 from tests.git_helpers import git, init_repo
 
 _ROW = {
@@ -50,11 +52,14 @@ def _commit(
     values: dict[str, float],
     required: list[str] | None,
     prints: dict[str, str | None] | None = None,
+    extra: dict[str, dict] | None = None,
+    dropped: dict[str, str] | None = None,
 ) -> str:
     prints = prints or {}
     arms = []
     for arm, value in values.items():
         row = {**_ROW, "id": arm, "value": value, "record": "result"}
+        row.update((extra or {}).get(arm, {}))
         fingerprint = prints.get(arm, f"fp-{arm}")
         if fingerprint is not None:
             row["fingerprint"] = fingerprint
@@ -63,7 +68,9 @@ def _commit(
     (repo / ".hyperi-ci.yaml").write_text(_CONFIG, encoding="utf-8")
     if required is not None:
         (repo / "docs").mkdir(exist_ok=True)
-        lines = ["id\tunit\trequired"] + [f"{arm}\trecord\ttrue" for arm in required]
+        lines = ["id\tunit\trequired\tdropped_reason"]
+        lines += [f"{arm}\trecord\ttrue\t" for arm in required]
+        lines += [f"{arm}\trecord\ttrue\t{why}" for arm, why in (dropped or {}).items()]
         (repo / "docs" / "performance.tsv").write_text(
             "\n".join(lines) + "\n", encoding="utf-8"
         )
@@ -166,16 +173,140 @@ def test_fingerprint_changing_between_repeats_fails() -> None:
     assert (status, failed) == ("fingerprint changes between repeats on before", True)
 
 
+_INVENTORY = {
+    "record": "inventory",
+    "id": "b",
+    "kind": "instructions",
+    "tool": "perf",
+    "build_class": "bench",
+    "n": 4,
+    "b": 1,
+    "unit": "record",
+    "workload": "W",
+    "fingerprint": 1,
+}
+
+
 def test_fingerprints_read_observed_and_result_rows_only() -> None:
     output = "\n".join(
         [
             'BENCH_ROW {"id": "a", "record": "observed", "fingerprint": 18446744073709551615}',
-            'BENCH_ROW {"id": "b", "record": "inventory", "fingerprint": 1}',
-            'BENCH_ROW {"id": "c", "record": "result"}',
+            "BENCH_ROW " + json.dumps(_INVENTORY),
+            "BENCH_ROW " + json.dumps({**_ROW, "id": "c", "value": 1}),
             'noise {"id": "d", "fingerprint": 2}',
         ]
     )
     assert br.fingerprints(output) == {"a": "18446744073709551615"}
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        pytest.param('{"id": "a", "record": "observed"}', id="observed-no-fingerprint"),
+        pytest.param(
+            '{"id": "b", "record": "inventory", "n": 1}', id="inventory-short"
+        ),
+        pytest.param('{"id": "c", "record": "result"}', id="result-no-metric"),
+        pytest.param('{"id": "d", "record": "teardown"}', id="unknown-record"),
+        pytest.param("[1, 2]", id="not-an-object"),
+    ],
+)
+def test_a_malformed_record_fails(line: str) -> None:
+    with pytest.raises(BenchConfigError):
+        br.fingerprints("BENCH_ROW " + line)
+
+
+def test_build_floor_overlay_free_bundle_writes_the_baseline(
+    repo: Path, tmp_path: Path
+) -> None:
+    before = _commit(
+        repo,
+        {"W1/a": 100.0, "W1/ctl": 50.0},
+        ["W1/a", "W1/ctl"],
+        dropped={"W0/old": "merged into W1/a"},
+    )
+    after = _commit(
+        repo,
+        {"W1/a": 90.0, "W1/ctl": 50.0, "W2/new": 7.0},
+        ["W1/a"],
+        extra={"W1/a": {"workload": "W1", "digest": "d1", "allocator": "mimalloc"}},
+    )
+    out = tmp_path / "bundle"
+    assert bb.build_only(repo, before, after, out, build_floor=True) == 0
+    assert all((out / side / bb.MANIFEST).is_file() for side in bb.FLOOR_SIDES)
+    rc, text = br.reuse(out, repeats=2, host_class="x86_64 hybrid")
+    assert rc == 0
+    row = _table(text)["W1/a"]
+    assert (row["build_floor"], row["delta_min"], row["delta_max"]) == (
+        "0.000",
+        "-10.000",
+        "-10.000",
+    )
+    assert row["verdict"] == "win"
+    written = _table((out / "performance.tsv").read_text(encoding="utf-8"))
+    assert list(next(iter(written.values()))) == list(bt.COLUMNS)
+    assert set(written) == {"W1/a", "W1/ctl", "W2/new", "W0/old"}
+    baseline = written["W1/a"]
+    assert (baseline["median"], baseline["workload"], baseline["allocator"]) == (
+        "90.0",
+        "W1",
+        "mimalloc",
+    )
+    assert (baseline["required"], baseline["revision"]) == ("true", after[:12])
+    assert baseline["host_class"] == "x86_64 hybrid"
+    assert written["W2/new"]["required"] == "false"
+    assert written["W0/old"]["dropped_reason"] == "merged into W1/a"
+
+
+def test_without_floor_rebuilds_a_win_stays_unproven(
+    repo: Path, tmp_path: Path
+) -> None:
+    before = _commit(repo, {"W1/a": 100.0}, ["W1/a"])
+    after = _commit(repo, {"W1/a": 90.0}, ["W1/a"])
+    out = tmp_path / "bundle"
+    assert bb.build_only(repo, before, after, out, build_floor=True) == 0
+    assert bb.build_only(repo, before, after, out) == 0
+    assert not any((out / side).exists() for side in bb.FLOOR_SIDES)
+    rc, text = br.reuse(out, repeats=1)
+    assert rc == 0
+    row = _table(text)["W1/a"]
+    assert (row["build_floor"], row["verdict"]) == (
+        "",
+        "pass, win unproven (no build floor)",
+    )
+
+
+def test_a_drifting_control_arm_makes_every_verdict_inconclusive(
+    repo: Path, tmp_path: Path
+) -> None:
+    control = {"W1/ctl": {"control": True}}
+    before = _commit(
+        repo, {"W1/a": 100.0, "W1/ctl": 50.0}, ["W1/a", "W1/ctl"], extra=control
+    )
+    after = _commit(
+        repo, {"W1/a": 100.0, "W1/ctl": 60.0}, ["W1/a", "W1/ctl"], extra=control
+    )
+    out = tmp_path / "bundle"
+    assert bb.build_only(repo, before, after, out) == 0
+    rc, text = br.reuse(out, repeats=1)
+    assert rc == 0
+    assert _table(text)["W1/a"]["verdict"] == "inconclusive (control W1/ctl drifted)"
+
+
+@pytest.mark.parametrize(
+    ("pairs", "noise", "build", "expected"),
+    [
+        pytest.param([1.0, 1.9], 0.1, 0.1, "pass", id="under-2"),
+        pytest.param([2.0, 4.0], 0.1, 0.1, "owner's call", id="2-to-5"),
+        pytest.param([5.1, 9.0], 0.1, 0.1, "rework", id="over-5"),
+        pytest.param([1.0, 6.0], 0.1, 0.1, "inconclusive", id="crosses-thresholds"),
+        pytest.param([-3.0, -2.0], 0.5, 1.0, "win", id="clears-both-floors"),
+        pytest.param([-3.0, -0.8], 0.5, 1.0, "pass", id="inside-build-floor"),
+        pytest.param([-3.0, 0.5], 0.1, 0.1, "pass", id="crosses-zero"),
+    ],
+)
+def test_verdict(pairs: list[float], noise: float, build: float, expected: str) -> None:
+    assert br.verdict(pairs, noise, build) == expected
 
 
 @pytest.mark.parametrize(
@@ -248,3 +379,24 @@ def test_gungraun_counts_sum_instruction_events_over_n() -> None:
 )
 def test_bench_key_joins_module_path_and_id(summary: dict, key: str) -> None:
     assert br.bench_key(summary) == key
+
+
+def test_inventory_lines_default_to_the_inventory_record(tmp_path: Path) -> None:
+    path = tmp_path / br.INVENTORY
+    bare = {k: v for k, v in _INVENTORY.items() if k != "record"}
+    path.write_text(
+        json.dumps(bare) + "\n\nBENCH_ROW " + json.dumps({**bare, "id": "c"}) + "\n",
+        encoding="utf-8",
+    )
+    got = [data for _, data in br.records(br.inventory_lines(path))]
+    assert [(d["id"], d["record"]) for d in got] == [
+        ("b", "inventory"),
+        ("c", "inventory"),
+    ]
+
+
+def test_an_inventory_line_that_is_not_json_fails(tmp_path: Path) -> None:
+    path = tmp_path / br.INVENTORY
+    path.write_text("not json\n", encoding="utf-8")
+    with pytest.raises(BenchConfigError, match="not JSON"):
+        br.inventory_lines(path)

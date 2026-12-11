@@ -1725,6 +1725,19 @@ def bench_table_cmd(
             help="Pass an arm a side reports no input fingerprint for",
         ),
     ] = False,
+    build_floor: Annotated[
+        bool,
+        typer.Option(
+            "--build-floor",
+            help="Also build the --before revision in two more paths",
+        ),
+    ] = False,
+    host_class: Annotated[
+        str,
+        typer.Option(
+            "--host-class", help="CPU class and arch for performance.tsv rows"
+        ),
+    ] = "",
 ) -> None:
     """Build two revisions' benches the same way, into one bundle.
 
@@ -1733,13 +1746,19 @@ def bench_table_cmd(
     source with --locked and writes executables, runners, fixtures, a manifest
     and MD5SUMS to --out. `--reuse DIR` checks the sums, runs both sides
     interleaved three times under the caller's pin, and writes DIR/table.tsv:
-    every required arm of the BEFORE baseline with a status. A missing arm, or
-    an arm whose two sides report different input fingerprints, fails.
+    every required arm of the BEFORE baseline with a status and verdict. A
+    missing arm, or an arm whose two sides report different input fingerprints,
+    fails. `--build-floor` adds two rebuilds of --before for each arm's build
+    floor. A clean comparison writes DIR/performance.tsv, the AFTER side as
+    baseline rows. Older gungraun on one side builds with an overlay that moves
+    only the gungraun crates.
     """
     if reuse is not None:
         from hyperi_ci.languages.rust.bench_reuse import reuse as compare
 
-        rc, text = compare(reuse, allow_no_fingerprint=allow_no_fingerprint)
+        rc, text = compare(
+            reuse, allow_no_fingerprint=allow_no_fingerprint, host_class=host_class
+        )
         if text:
             (reuse / "table.tsv").write_text(text, encoding="utf-8", newline="\n")
             typer.echo(text, nl=False)
@@ -1754,7 +1773,7 @@ def bench_table_cmd(
         )
         raise typer.Exit(2)
     root = Path(project_dir) if project_dir else Path.cwd()
-    raise typer.Exit(build(root, before, after, out))
+    raise typer.Exit(build(root, before, after, out, build_floor=build_floor))
 
 
 mirror_app = typer.Typer(help="Docker Hub images served from the GHCR mirror")
