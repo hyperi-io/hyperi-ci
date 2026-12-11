@@ -3,6 +3,13 @@
 Rendered by CI and committed back at the end of a release -- do not edit by
 hand. Release notes also appear on the GitHub Releases page, one per tag.
 
+## [2.17.30](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.29...v2.17.30) (2026-12-11)
+
+### Bug Fixes
+
+* **quality:** check DCO sign-offs on general-oss pull requests ([8c6a069](https://github.com/hyperi-io/hyperi-ci/commit/8c6a0697a52957de7352c80ffce6c19cf0ffaa10)), closes [#1087](https://github.com/hyperi-io/hyperi-ci/issues/1087)
+* **quality:** skip GitHub App commits in the DCO check ([6d44c59](https://github.com/hyperi-io/hyperi-ci/commit/6d44c59d44f7e92ef4ad73b80c0a5f5cbda13d60))
+
 ## [2.17.29](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.28...v2.17.29) (2026-12-11)
 
 ### Bug Fixes
