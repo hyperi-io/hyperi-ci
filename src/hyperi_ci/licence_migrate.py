@@ -8,10 +8,10 @@
 
 The classification is the human's choice, so this only conforms a repo to it:
 the bundle's licence files, the ``License:`` and ``SPDX-License-Identifier``
-header lines, the root manifest licence fields, and a ``license.workspace``
-line in each Cargo workspace member that sets no licence. A header is changed only
-where its copyright names HYPERI PTY LIMITED, and a copied-in directory
-(``quality.dep_licenses.vendored``) never is.
+header lines, the root manifest licence fields, and the ``license.workspace``
+line in each Cargo workspace member that sets no licence of its own. A header
+is changed only where its copyright names HYPERI PTY LIMITED, and a copied-in
+directory (``quality.dep_licenses.vendored``) never is.
 """
 
 import json
@@ -175,6 +175,11 @@ def _workspace_members(root: Path, workspace: Mapping[str, Any]) -> list[str]:
     return sorted(found)
 
 
+def _inherits(value: object) -> bool:
+    """Return whether a member's licence value is ``{ workspace = true }``."""
+    return isinstance(value, Mapping) and value.get("workspace") is True
+
+
 def inherit_member_licences(
     root: Path, cargo: str
 ) -> list[tuple[str, str, list[tuple[str, str]]]]:
@@ -182,10 +187,16 @@ def inherit_member_licences(
 
     crates.io wants a licence in every published crate's own manifest, and the
     root's ``[workspace.package]`` value reaches a member only through
-    ``license.workspace = true``. A member with its own licence keeps it.
+    ``license.workspace = true``. A member inheriting the key the root no
+    longer sets fails cargo metadata, so that key is renamed in place. A
+    member with its own licence keeps it.
 
     Returns:
         ``(manifest, new text, changes)`` for each member manifest changed.
+
+    Raises:
+        MigrateError: A member inherits the old key in a form that cannot be
+            renamed in place.
 
     """
     workspace = tomlkit.parse(cargo).get("workspace")
@@ -197,16 +208,32 @@ def inherit_member_licences(
     key = next((k for k in ("license", "license-file") if k in shared), None)
     if key is None:
         return []
+    other = "license-file" if key == "license" else "license"
+    stale = re.compile(
+        rf"^(\s*){re.escape(other)}(?=\s*(?:\.\s*workspace|=\s*\{{\s*workspace)\s*=)",
+        re.MULTILINE,
+    )
     changed = []
     for name in _workspace_members(root, workspace):
-        member = tomlkit.parse((root / name).read_text(encoding="utf-8"))
+        text = (root / name).read_text(encoding="utf-8")
+        member = tomlkit.parse(text)
         package = member.get("package")
-        if package is None or "license" in package or "license-file" in package:
+        if package is None or key in package:
             continue
-        package.add(tomlkit.key([key, "workspace"]), True)
-        changed.append(
-            (name, tomlkit.dumps(member), [("None", f"{key}.workspace = true")])
-        )
+        if other not in package:
+            package.add(tomlkit.key([key, "workspace"]), True)
+            new, before = tomlkit.dumps(member), "None"
+        elif _inherits(package[other]):
+            new, count = stale.subn(rf"\g<1>{key}", text, count=1)
+            if not count:
+                raise MigrateError(
+                    f"{name} inherits {other} from the workspace, which now sets "
+                    f"{key}: change it to {key}.workspace = true"
+                )
+            before = f"{other}.workspace = true"
+        else:
+            continue
+        changed.append((name, new, [(before, f"{key}.workspace = true")]))
     return changed
 
 

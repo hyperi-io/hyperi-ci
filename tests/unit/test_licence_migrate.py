@@ -246,3 +246,56 @@ def test_workspace_members_inherit_the_licence(tmp_path):
     assert member == '[package]\nname = "a"  # keep\nlicense.workspace = true\n'
     again = plan(tmp_path, files, entry, OWN, fetch=lambda source: _APACHE)
     assert again.changes == []
+
+
+@pytest.mark.parametrize(
+    ("classification", "bundle", "root", "member", "expected"),
+    [
+        (
+            "product",
+            _BUNDLE,
+            'license = "LicenseRef-HyperI-Proprietary"\n',
+            '[package]\nname = "a"\nlicense.workspace = true  # keep\nedition = "2024"\n',
+            '[package]\nname = "a"\nlicense-file.workspace = true  # keep\nedition = "2024"\n',
+        ),
+        (
+            "product",
+            _BUNDLE,
+            'license = "LicenseRef-HyperI-Proprietary"\n',
+            '[package]\nname = "a"\nlicense = { workspace = true }\n',
+            '[package]\nname = "a"\nlicense-file = { workspace = true }\n',
+        ),
+        (
+            "general-oss",
+            _APACHE,
+            'license-file = "LICENSE"\n',
+            '[package]\nname = "a"\nlicense-file.workspace = true\n',
+            '[package]\nname = "a"\nlicense.workspace = true\n',
+        ),
+        # A member's own licence is never replaced.
+        (
+            "product",
+            _BUNDLE,
+            'license = "LicenseRef-HyperI-Proprietary"\n',
+            '[package]\nname = "a"\nlicense = "MIT"\n',
+            None,
+        ),
+    ],
+)
+def test_a_member_inheriting_the_replaced_key_follows_the_root(
+    tmp_path, classification, bundle, root, member, expected
+):
+    files = _repo(
+        tmp_path,
+        {
+            "Cargo.toml": f'[workspace]\nmembers = ["crates/*"]\n\n[workspace.package]\n{root}',
+            "crates/a/Cargo.toml": member,
+        },
+    )
+    entry = licenses.outbound(classification)
+    migration = plan(tmp_path, files, entry, OWN, fetch=lambda source: bundle)
+    apply(tmp_path, migration)
+    got = (tmp_path / "crates/a/Cargo.toml").read_text()
+    assert got == (expected if expected is not None else member)
+    again = plan(tmp_path, files, entry, OWN, fetch=lambda source: bundle)
+    assert again.changes == []
