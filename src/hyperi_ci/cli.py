@@ -1718,6 +1718,13 @@ def bench_table_cmd(
     build_only: Annotated[
         bool, typer.Option("--build-only", help="Build both sides into --out")
     ] = False,
+    allow_no_fingerprint: Annotated[
+        bool,
+        typer.Option(
+            "--allow-no-fingerprint",
+            help="Pass an arm a side reports no input fingerprint for",
+        ),
+    ] = False,
 ) -> None:
     """Build two revisions' benches the same way, into one bundle.
 
@@ -1726,13 +1733,13 @@ def bench_table_cmd(
     source with --locked and writes executables, runners, fixtures, a manifest
     and MD5SUMS to --out. `--reuse DIR` checks the sums, runs both sides
     interleaved three times under the caller's pin, and writes DIR/table.tsv:
-    every required arm of the BEFORE baseline with a status. A missing arm
-    fails.
+    every required arm of the BEFORE baseline with a status. A missing arm, or
+    an arm whose two sides report different input fingerprints, fails.
     """
     if reuse is not None:
         from hyperi_ci.languages.rust.bench_reuse import reuse as compare
 
-        rc, text = compare(reuse)
+        rc, text = compare(reuse, allow_no_fingerprint=allow_no_fingerprint)
         if text:
             (reuse / "table.tsv").write_text(text, encoding="utf-8", newline="\n")
             typer.echo(text, nl=False)

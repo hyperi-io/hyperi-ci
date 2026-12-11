@@ -10,7 +10,9 @@
 Both sides run in turns, before then after, three times. Rows join by id. The
 arms that must be present come from the BEFORE revision's committed
 ``docs/performance.tsv``, never the candidate's, so a candidate can add arms but
-never drop one. Pinning, the lease and the load check stay with the caller.
+never drop one. Both sides of an arm must report the same input fingerprint, so
+a speed change is never two different corpora. Pinning, the lease and the load
+check stay with the caller.
 """
 
 import csv
@@ -19,6 +21,7 @@ import json
 import os
 import statistics
 from collections import defaultdict
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -53,6 +56,7 @@ COLUMNS = (
     "after",
     "delta_pct",
     "noise_floor",
+    "fingerprint",
     "before_revision",
     "after_revision",
     "runner_before",
@@ -62,6 +66,22 @@ COLUMNS = (
 
 class ReuseError(RuntimeError):
     """The bundle can't be compared."""
+
+
+@dataclass(slots=True)
+class SideRun:
+    """One run of one side.
+
+    Attributes:
+        values: Value an operation per row id.
+        n_of: Operations a measurement per row id.
+        fingerprints: Input fingerprint per row id.
+
+    """
+
+    values: dict[str, float]
+    n_of: dict[str, int]
+    fingerprints: dict[str, str]
 
 
 @dataclass(frozen=True, slots=True)
@@ -105,6 +125,33 @@ def _block(side_dir: Path) -> BenchBlock:
     return block
 
 
+def bench_key(summary: Mapping[str, object]) -> str:
+    """Return the row id gungraun's summary names: ``module_path::id``.
+
+    gungraun-runner writes the benchmark's own id beside its module path, and a
+    benchmark with no id has the module path alone.
+    """
+    path = str(summary.get("module_path") or "")
+    bench_id = summary.get("id")
+    if bench_id is None:
+        return path
+    return f"{path}::{bench_id}" if path else str(bench_id)
+
+
+def fingerprints(output: str) -> dict[str, str]:
+    """Return the input fingerprint per id from observed and result BENCH_ROW lines."""
+    found: dict[str, str] = {}
+    for line in output.splitlines():
+        if not line.startswith(ROW_PREFIX):
+            continue
+        data = json.loads(line[len(ROW_PREFIX) :])
+        if data.get("record", "result") in ("observed", "result") and (
+            data.get("fingerprint") is not None
+        ):
+            found[str(data["id"])] = str(data["fingerprint"])
+    return found
+
+
 def gungraun_counts(output: str, n_of: dict[str, int]) -> dict[str, float]:
     """Return instructions an operation per bench id from gungraun's perf JSON lines."""
     counts: dict[str, float] = {}
@@ -120,17 +167,16 @@ def gungraun_counts(output: str, n_of: dict[str, int]) -> dict[str, float]:
                 for event, got in part["metrics"].items():
                     if "instructions" in event:
                         total += got["values"]["new"]["value"]
-        bench_id = str(summary["id"])
+        bench_id = bench_key(summary)
         counts[bench_id] = total / n_of.get(bench_id, 1)
     return counts
 
 
-def run_side(
-    side_dir: Path, block: BenchBlock
-) -> tuple[dict[str, float], dict[str, int]]:
-    """Run every source of one side once and return value and N per row id."""
+def run_side(side_dir: Path, block: BenchBlock) -> SideRun:
+    """Run every source of one side once."""
     values: dict[str, float] = {}
     n_of: dict[str, int] = {}
+    prints: dict[str, str] = {}
     runner_dir = side_dir / "runner"
     env = {
         "PATH": f"{runner_dir}{os.pathsep}{os.environ.get('PATH', '')}",
@@ -157,6 +203,7 @@ def run_side(
                     row = parse_row(line)
                     values[row.id] = row.value
                     n_of[row.id] = row.n
+            prints.update(fingerprints(result.stdout or ""))
             continue
         home = side_dir / "gungraun-home" / source.name
         home.mkdir(parents=True, exist_ok=True)
@@ -179,18 +226,48 @@ def run_side(
                 entry = json.loads(line.removeprefix(ROW_PREFIX))
                 n_of[entry["id"]] = int(entry["n"])
         values.update(gungraun_counts(result.stdout or "", n_of))
-    return values, n_of
+        prints.update(fingerprints(result.stdout or ""))
+    return SideRun(values, n_of, prints)
+
+
+def fingerprint_check(
+    seen: dict[str, set[str]], allow_missing: bool
+) -> tuple[str, bool, str]:
+    """Return the status, whether it fails, and the fingerprint for one arm.
+
+    Args:
+        seen: The fingerprints each side reported over its repeats.
+        allow_missing: Pass an arm a side reported no fingerprint for.
+
+    """
+    for side in SIDES:
+        if len(seen[side]) > 1:
+            return f"fingerprint changes between repeats on {side}", True, ""
+    missing = [side for side in SIDES if not seen[side]]
+    if missing:
+        where = " and ".join(missing)
+        if allow_missing:
+            return f"ok (no fingerprint on {where})", False, ""
+        return f"no fingerprint on {where}", True, ""
+    before, after = (next(iter(seen[side])) for side in SIDES)
+    if before != after:
+        return f"fingerprint differs (before {before}, after {after})", True, ""
+    return "ok", False, before
 
 
 def _manifest(side_dir: Path) -> dict[str, str]:
     return json.loads((side_dir / MANIFEST).read_text(encoding="utf-8"))
 
 
-def reuse(out: Path, repeats: int = REPEATS) -> tuple[int, str]:
+def reuse(
+    out: Path, repeats: int = REPEATS, *, allow_no_fingerprint: bool = False
+) -> tuple[int, str]:
     """Run the bundle in ``out`` and return the exit code and the TSV.
 
-    Any missing required arm, failed checksum, failed run or missing metric
-    fails the comparison, and every required arm prints with a status.
+    Any missing required arm, failed checksum, failed run, missing metric or
+    fingerprint mismatch fails the comparison, and every required arm prints
+    with a status. ``allow_no_fingerprint`` passes an arm a side reports no
+    fingerprint for, never one whose fingerprints differ.
     """
     bad = [name for side in SIDES for name in check_sums(out / side)]
     if bad:
@@ -202,13 +279,18 @@ def reuse(out: Path, repeats: int = REPEATS) -> tuple[int, str]:
         runs: dict[str, dict[str, list[float]]] = {
             side: defaultdict(list) for side in SIDES
         }
+        prints: dict[str, dict[str, set[str]]] = {
+            side: defaultdict(set) for side in SIDES
+        }
         n_of: dict[str, int] = {}
         for _ in range(repeats):
             for side in SIDES:
-                values, sizes = run_side(out / side, blocks[side])
-                n_of.update(sizes)
-                for row_id, value in values.items():
+                run = run_side(out / side, blocks[side])
+                n_of.update(run.n_of)
+                for row_id, value in run.values.items():
                     runs[side][row_id].append(value)
+                for row_id, fingerprint in run.fingerprints.items():
+                    prints[side][row_id].add(fingerprint)
     except (ReuseError, BenchConfigError, OSError, ValueError, KeyError) as exc:
         error(f"  bench table: {exc}")
         return 1, ""
@@ -230,16 +312,22 @@ def reuse(out: Path, repeats: int = REPEATS) -> tuple[int, str]:
             continue
         before, after = (statistics.median(got[side]) for side in SIDES)
         spread = max(got["after"]) - min(got["after"])
+        status, bad_input, fingerprint = fingerprint_check(
+            {side: prints[side].get(arm.id, set()) for side in SIDES},
+            allow_no_fingerprint,
+        )
+        failed += bad_input
         lines.append(
             {
                 "id": arm.id,
-                "status": "ok",
+                "status": status,
                 "unit": arm.unit,
                 "n": str(n_of.get(arm.id, "")),
                 "before": f"{before:.1f}",
                 "after": f"{after:.1f}",
                 "delta_pct": f"{100 * (after - before) / before:.3f}" if before else "",
                 "noise_floor": f"{100 * spread / after:.3f}" if after else "",
+                "fingerprint": fingerprint,
             }
         )
     extra = sorted(set(runs["after"]) - {a.id for a in arms})
@@ -258,7 +346,7 @@ def reuse(out: Path, repeats: int = REPEATS) -> tuple[int, str]:
     writer.writeheader()
     writer.writerows(lines)
     if failed:
-        error(f"  bench table: {failed} required arm(s) missing")
+        error(f"  bench table: {failed} required arm(s) missing or failed")
         return 1, buffer.getvalue()
     info(f"  bench table: {len(arms)} required arm(s), {repeats} interleaved repeats")
     success("  bench table: every required arm compared")

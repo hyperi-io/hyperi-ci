@@ -45,11 +45,20 @@ _CONFIG = (
 )
 
 
-def _commit(repo: Path, values: dict[str, float], required: list[str] | None) -> str:
-    arms = [
-        {**_ROW, "id": arm, "value": value, "record": "result"}
-        for arm, value in values.items()
-    ]
+def _commit(
+    repo: Path,
+    values: dict[str, float],
+    required: list[str] | None,
+    prints: dict[str, str | None] | None = None,
+) -> str:
+    prints = prints or {}
+    arms = []
+    for arm, value in values.items():
+        row = {**_ROW, "id": arm, "value": value, "record": "result"}
+        fingerprint = prints.get(arm, f"fp-{arm}")
+        if fingerprint is not None:
+            row["fingerprint"] = fingerprint
+        arms.append(row)
     (repo / "arms.json").write_text(json.dumps(arms), encoding="utf-8")
     (repo / ".hyperi-ci.yaml").write_text(_CONFIG, encoding="utf-8")
     if required is not None:
@@ -89,6 +98,7 @@ def test_every_required_arm_compares(repo: Path, tmp_path: Path) -> None:
         rows["W1/a"]["delta_pct"],
     ) == ("100.0", "110.0", "10.000")
     assert rows["W1/a"]["noise_floor"] == "0.000"
+    assert rows["W1/a"]["fingerprint"] == "fp-W1/a"
     assert rows["W3/new"]["status"] == "new arm (not in the baseline)"
     assert rows["W1/a"]["before_revision"] == before[:12]
 
@@ -103,6 +113,69 @@ def test_a_dropped_arm_fails_even_when_the_candidate_drops_it_from_its_tsv(
     rc, text = br.reuse(out, repeats=1)
     assert rc == 1
     assert _table(text)["W2/b"]["status"] == "missing on after"
+
+
+@pytest.mark.parametrize(
+    ("before_print", "after_print", "allow", "rc", "status"),
+    [
+        pytest.param("7", "7", False, 0, "ok", id="same"),
+        pytest.param(
+            "7", "8", False, 1, "fingerprint differs (before 7, after 8)", id="differ"
+        ),
+        pytest.param(
+            "7",
+            "8",
+            True,
+            1,
+            "fingerprint differs (before 7, after 8)",
+            id="differ-allowed",
+        ),
+        pytest.param("7", None, False, 1, "no fingerprint on after", id="missing"),
+        pytest.param(
+            None,
+            None,
+            True,
+            0,
+            "ok (no fingerprint on before and after)",
+            id="missing-allowed",
+        ),
+    ],
+)
+def test_both_sides_must_read_the_same_input(
+    repo: Path,
+    tmp_path: Path,
+    before_print: str | None,
+    after_print: str | None,
+    allow: bool,
+    rc: int,
+    status: str,
+) -> None:
+    before = _commit(repo, {"W1/a": 100.0}, ["W1/a"], {"W1/a": before_print})
+    after = _commit(repo, {"W1/a": 90.0}, ["W1/a"], {"W1/a": after_print})
+    out = tmp_path / "bundle"
+    assert bb.build_only(repo, before, after, out) == 0
+    got_rc, text = br.reuse(out, repeats=1, allow_no_fingerprint=allow)
+    assert got_rc == rc
+    assert _table(text)["W1/a"]["status"] == status
+
+
+def test_fingerprint_changing_between_repeats_fails() -> None:
+    status, failed, _ = br.fingerprint_check(
+        {"before": {"1", "2"}, "after": {"1"}}, allow_missing=True
+    )
+    assert (status, failed) == ("fingerprint changes between repeats on before", True)
+
+
+def test_fingerprints_read_observed_and_result_rows_only() -> None:
+    output = "\n".join(
+        [
+            'BENCH_ROW {"id": "a", "record": "observed", "fingerprint": 18446744073709551615}',
+            'BENCH_ROW {"id": "b", "record": "inventory", "fingerprint": 1}',
+            'BENCH_ROW {"id": "c", "record": "result"}',
+            'noise {"id": "d", "fingerprint": 2}',
+        ]
+    )
+    assert br.fingerprints(output) == {"a": "18446744073709551615"}
 
 
 @pytest.mark.parametrize(
@@ -128,7 +201,8 @@ def test_a_bundle_that_cannot_compare_fails(
 
 def test_gungraun_counts_sum_instruction_events_over_n() -> None:
     summary = {
-        "id": "loader_parse",
+        "module_path": "instr::loader",
+        "id": "parse",
         "profiles": [
             {
                 "tool": "Perf",
@@ -156,4 +230,21 @@ def test_gungraun_counts_sum_instruction_events_over_n() -> None:
         ],
     }
     output = "Running bench\n" + json.dumps(summary) + "\n"
-    assert br.gungraun_counts(output, {"loader_parse": 9}) == {"loader_parse": 1000.0}
+    assert br.gungraun_counts(output, {"instr::loader::parse": 9}) == {
+        "instr::loader::parse": 1000.0
+    }
+
+
+@pytest.mark.parametrize(
+    ("summary", "key"),
+    [
+        pytest.param({"module_path": "instr::g", "id": "w"}, "instr::g::w", id="both"),
+        pytest.param(
+            {"module_path": "instr::g::f", "id": None}, "instr::g::f", id="no-id"
+        ),
+        pytest.param({"module_path": "instr::g::f"}, "instr::g::f", id="id-absent"),
+        pytest.param({"id": "w"}, "w", id="no-module-path"),
+    ],
+)
+def test_bench_key_joins_module_path_and_id(summary: dict, key: str) -> None:
+    assert br.bench_key(summary) == key
