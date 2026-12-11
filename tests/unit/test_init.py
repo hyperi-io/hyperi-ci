@@ -11,15 +11,17 @@ from pathlib import Path
 import pytest
 import yaml
 
+from hyperi_ci import init as init_module
 from hyperi_ci.init import (
+    GUIDE_POINTER,
     _has_releaserc,
     _makefile_has_ci_targets,
-    _render_contributing,
     _render_hyperi_ci_yaml,
     _render_makefile,
     _render_workflow,
     detect_license,
     init_project,
+    render_contributing,
 )
 from hyperi_ci.versions import runtime_version
 
@@ -236,55 +238,77 @@ class TestRenderTemplates:
             )
 
 
+_OSS = "# Contributing\n\n## Licence\n\nInbound equals outbound.\n"
+_INTERNAL = "# Contributing\n\n## Confidentiality\n\nInternal only.\n"
+_BUNDLES = {
+    "hyperi-io/hyperi-licensing/private/general-oss-template": _OSS,
+    "hyperi-io/hyperi-licensing/private/internal-template": _INTERNAL,
+    "hyperi-io/licensing": None,
+}
+
+
 class TestRenderContributing:
-    """CONTRIBUTING.md template tells external contributors they don't
-    need any HyperI tooling, and tells maintainers exactly what to set
-    up to get the strict workflow.
-    """
+    """CONTRIBUTING.md comes from the classification's licence bundle."""
 
-    def test_includes_project_name(self) -> None:
-        content = _render_contributing("my-project")
-        assert "my-project" in content
+    @pytest.fixture(autouse=True)
+    def _bundles(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(init_module, "_bundle_contributing", _BUNDLES.__getitem__)
+        monkeypatch.delenv("HYPERCI_CLASSIFICATION", raising=False)
 
-    def test_has_two_audiences(self) -> None:
-        # The whole point of this template: separate paths for the
-        # two reader profiles.
-        content = _render_contributing("my-project")
-        assert "External contributors" in content
-        assert "Maintainers" in content
+    @pytest.mark.parametrize(
+        ("classification", "expected"),
+        [
+            pytest.param("oss", _OSS, id="general-oss-template"),
+            pytest.param("hyperi", _INTERNAL, id="internal-template"),
+            pytest.param(None, _INTERNAL, id="undeclared-is-internal"),
+            pytest.param("product", GUIDE_POINTER, id="busl-pointer"),
+            pytest.param("fork", None, id="fork-keeps-upstream"),
+        ],
+    )
+    def test_by_classification(
+        self, tmp_path: Path, classification: str | None, expected: str | None
+    ) -> None:
+        if classification:
+            (tmp_path / ".hyperi-classification").write_text(
+                f"{classification}\n", encoding="utf-8"
+            )
+        assert render_contributing(tmp_path) == expected
 
-    def test_external_contributors_do_not_need_hyperi_ci(self) -> None:
-        # If we ever drift back to "everyone must install hyperi-ci",
-        # this test catches it.
-        content = _render_contributing("my-project")
-        assert (
-            "do NOT need to install" in content or "do not need to install" in content
-        )
+    @pytest.mark.parametrize(
+        ("existing", "kept"),
+        [
+            pytest.param(
+                "old\n\n## Context\n\n### Purpose\nkeep me\n\n## Other\nx\n",
+                "## Context\n\n### Purpose\nkeep me\n\n",
+                id="section-before-another",
+            ),
+            pytest.param(
+                "old\n## Context\n### Purpose\nlast\n",
+                "## Context\n### Purpose\nlast\n",
+                id="section-at-end",
+            ),
+            pytest.param("old\n## Contextual\nno\n", "", id="no-section"),
+        ],
+    )
+    def test_an_existing_context_section_is_kept(
+        self, tmp_path: Path, existing: str, kept: str
+    ) -> None:
+        (tmp_path / ".hyperi-classification").write_text("product\n", encoding="utf-8")
+        rendered = render_contributing(tmp_path, existing)
+        assert rendered is not None
+        assert rendered.startswith(GUIDE_POINTER.rstrip("\n"))
+        assert rendered.endswith(kept) if kept else rendered == GUIDE_POINTER
 
-    def test_maintainers_install_hyperi_ci_via_uv_tool(self) -> None:
-        # The maintainer section must show the install path so newcomers
-        # to the maintainer role have the bootstrap right there.
-        content = _render_contributing("my-project")
-        assert "uv tool install hyperi-ci" in content
+    def test_a_failed_fetch_skips_the_file(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        def fail(_source: str) -> str | None:
+            raise RuntimeError("gh api: HTTP 401")
 
-    def test_maintainers_activate_hooks(self) -> None:
-        # The hooks are opt-in. Maintainer section must document the
-        # activation command.
-        content = _render_contributing("my-project")
-        assert "git config core.hooksPath .githooks" in content
-
-    def test_documents_fork_pr_skipped_ci(self) -> None:
-        # The fork-PR gate in the workflows means contributors see
-        # green checks for non-runs. We surface that explicitly so
-        # they aren't misled.
-        content = _render_contributing("my-project")
-        # Substring of the relevant explanation, robust to wording
-        # tweaks but anchored on the key concept.
-        assert "skipped" in content.lower()
-
-    def test_documents_hyperi_ci_push_for_maintainers(self) -> None:
-        content = _render_contributing("my-project")
-        assert "hyperi-ci push" in content
+        monkeypatch.setattr(init_module, "_bundle_contributing", fail)
+        (tmp_path / ".hyperi-classification").write_text("oss\n", encoding="utf-8")
+        with pytest.raises(RuntimeError, match="401"):
+            render_contributing(tmp_path)
 
 
 class TestMakefileHasCiTargets:

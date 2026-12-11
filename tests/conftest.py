@@ -267,6 +267,14 @@ def isolated_channel_state(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> P
 
 
 @pytest.fixture(autouse=True)
+def no_contributing_fetch(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep init's CONTRIBUTING.md bundle fetch off the network in every test."""
+    from hyperi_ci import init
+
+    monkeypatch.setattr(init, "_bundle_contributing", lambda _source: None)
+
+
+@pytest.fixture(autouse=True)
 def no_auto_update(monkeypatch: pytest.MonkeyPatch) -> None:
     """Stop the CLI callback upgrading the installed tool inside a CliRunner test.
 
