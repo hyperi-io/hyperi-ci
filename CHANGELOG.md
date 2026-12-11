@@ -3,6 +3,14 @@
 Rendered by CI and committed back at the end of a release -- do not edit by
 hand. Release notes also appear on the GitHub Releases page, one per tag.
 
+## [2.17.34](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.33...v2.17.34) (2026-12-11)
+
+### Bug Fixes
+
+* **bench:** check ABBA pairs and accept arm drops ([35d1d05](https://github.com/hyperi-io/hyperi-ci/commit/35d1d05b280077de7cfd47bc4f717ca9567da9b7)), closes [#1099](https://github.com/hyperi-io/hyperi-ci/issues/1099)
+* **bench:** subtract sink reads and flag ungated arms ([607f8cb](https://github.com/hyperi-io/hyperi-ci/commit/607f8cbc8d9e40c86d991c52af4bcdaa6f406dad))
+* **quality:** lint Rust examples with clippy ([a5c3158](https://github.com/hyperi-io/hyperi-ci/commit/a5c3158ccd554d427f4e688c641661e4a1f37564))
+
 ## [2.17.33](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.32...v2.17.33) (2026-12-11)
 
 ### Bug Fixes
