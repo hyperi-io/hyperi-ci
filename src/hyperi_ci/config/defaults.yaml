@@ -104,6 +104,9 @@ quality:
   # Customer names (the HYPERCI_BLOCKED_WORDS org secret) in tracked files,
   # commit messages and PR text. Runs in the commit-check job.
   blocked_words: blocking
+  # DCO 1.1: each pull request commit carries its author's Signed-off-by.
+  # general-oss repos only. Runs in the commit-check job.
+  dco: blocking
   gitleaks: blocking
   semgrep: warn              # Semgrep SAST (cross-language) - runs once at dispatch, like gitleaks
   # Each shipped dependency's licence against config/licensing.yaml. A
