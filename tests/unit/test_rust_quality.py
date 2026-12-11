@@ -15,6 +15,7 @@ import pytest
 from hyperi_ci.config import CIConfig
 from hyperi_ci.languages.rust.quality import (
     _deny_warnings,
+    _doc_feature_args,
     _feature_set_findings,
     _run_feature_matrix,
     _run_feature_matrix_tests,
@@ -345,6 +346,52 @@ class TestFeatureMatrixLeavesTheTreeAlone:
         assert len(announced) == int(resolver_one)
         if resolver_one:
             assert 'resolver = "2"' in announced[0]
+
+
+_AGENT = {
+    "workspace_members": ["agent 1.0"],
+    "packages": [
+        {
+            "id": "agent 1.0",
+            "name": "agent",
+            "features": {
+                "default": ["tls"],
+                "tls": [],
+                "fips": ["dep:x"],
+                "full": ["tls", "fips"],
+            },
+        },
+        {"id": "dep 2.0", "name": "dep", "features": {"extra": []}},
+    ],
+}
+
+
+@pytest.mark.parametrize(
+    ("exclude", "metadata", "expected"),
+    [
+        pytest.param(None, _AGENT, ["--all-features"], id="no-exclude"),
+        pytest.param([], _AGENT, ["--all-features"], id="empty-exclude"),
+        pytest.param(
+            ["fips"],
+            _AGENT,
+            ["--features", "agent/default,agent/tls"],
+            id="drops-excluded-and-its-enablers",
+        ),
+        pytest.param(["fips"], None, ["--all-features"], id="no-metadata"),
+        pytest.param(["default", "tls", "fips"], _AGENT, [], id="all-excluded"),
+    ],
+)
+def test_doc_feature_args(
+    monkeypatch: pytest.MonkeyPatch,
+    exclude: list[str] | None,
+    metadata: dict[str, Any] | None,
+    expected: list[str],
+) -> None:
+    monkeypatch.setattr(
+        "hyperi_ci.languages.rust.quality.cargo_metadata", lambda _cwd: metadata
+    )
+    fm = None if exclude is None else {"exclude": exclude}
+    assert _doc_feature_args(_make_config(fm)) == expected
 
 
 @pytest.mark.usefixtures("_force_lib_target")
