@@ -141,6 +141,7 @@ class TestEveryToolIsPinned:
     @pytest.mark.parametrize(
         ("name", "arch", "tail"),
         [
+            ("actionlint", "arm64", "/{v}/actionlint_{bare}_linux_arm64.tar.gz"),
             ("gitleaks", "amd64", "/{v}/gitleaks_{bare}_linux_x64.tar.gz"),
             ("hadolint", "amd64", "/{v}/hadolint-linux-x86_64"),
             ("hadolint", "arm64", "/{v}/hadolint-linux-arm64"),

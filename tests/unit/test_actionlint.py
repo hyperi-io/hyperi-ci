@@ -1,0 +1,117 @@
+# Project:   HyperI CI
+# File:      tests/unit/test_actionlint.py
+# Purpose:   Tests for the actionlint workflow lint
+#
+# License:   BUSL-1.1 - HYPERI PTY LIMITED
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+"""Tests for hyperi_ci.quality.actionlint."""
+
+import json
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from hyperi_ci import tools
+from hyperi_ci.config import CIConfig
+from hyperi_ci.quality import actionlint
+from hyperi_ci.quality import findings as fdg
+
+_EXPR = {
+    "message": 'property "nope" is not defined in object type',
+    "filepath": ".github/workflows/ci.yml",
+    "line": 12,
+    "kind": "expression",
+}
+_SC_INFO = {
+    "message": "shellcheck reported issue in this script: SC2086:info:1:6: Double quote",
+    "filepath": ".github/workflows/ci.yml",
+    "line": 20,
+    "kind": "shellcheck",
+}
+
+
+@pytest.mark.parametrize(
+    ("item", "level", "rule", "url_tail"),
+    [
+        (_EXPR, "error", "expression", "checks.md#expression"),
+        (_SC_INFO, "notice", "SC2086", "wiki/SC2086"),
+        (
+            {**_SC_INFO, "message": "SC2005:warning:1:1: x"},
+            "warning",
+            "SC2005",
+            "SC2005",
+        ),
+        ({**_SC_INFO, "message": "no code here"}, "error", "shellcheck", "#shellcheck"),
+    ],
+)
+def test_finding_maps_kind_and_shellcheck_severity(
+    item: dict, level: str, rule: str, url_tail: str
+) -> None:
+    found = actionlint.finding(item)
+    assert (found.level, found.rule, found.line) == (level, rule, item["line"])
+    assert found.url.endswith(url_tail)
+    assert found.path == ".github/workflows/ci.yml"
+
+
+@pytest.mark.parametrize("stdout", ["", "not json", "{}", "[]", '["x"]'])
+def test_parse_returns_nothing_for_empty_or_malformed(stdout: str) -> None:
+    assert actionlint.parse(stdout) == []
+
+
+def test_discover_takes_yml_and_yaml_only(tmp_path: Path) -> None:
+    workflows = tmp_path / ".github" / "workflows"
+    workflows.mkdir(parents=True)
+    for name in ("b.yml", "a.yaml", "README.md"):
+        (workflows / name).write_text("x", encoding="utf-8")
+    assert [p.name for p in actionlint.discover_workflows(tmp_path)] == [
+        "a.yaml",
+        "b.yml",
+    ]
+    assert actionlint.discover_workflows(tmp_path / "none") == []
+
+
+@pytest.mark.parametrize(
+    ("mode", "items", "returncode", "ci", "rc"),
+    [
+        pytest.param(None, [_EXPR], 1, False, 0, id="default-warn-never-fails"),
+        pytest.param("blocking", [_EXPR], 1, False, 1, id="blocking-error-fails"),
+        pytest.param("blocking", [_SC_INFO], 1, False, 0, id="blocking-notice-passes"),
+        pytest.param("blocking", [], 0, False, 0, id="clean"),
+        pytest.param("blocking", None, 3, True, 1, id="tool-error-fails-in-ci"),
+        pytest.param("disabled", [_EXPR], 1, False, 0, id="disabled"),
+    ],
+)
+def test_run(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    mode: str | None,
+    items: list[dict] | None,
+    returncode: int,
+    ci: bool,
+    rc: int,
+) -> None:
+    workflows = tmp_path / ".github" / "workflows"
+    workflows.mkdir(parents=True)
+    (workflows / "ci.yml").write_text("on: push\n", encoding="utf-8")
+    stdout = "" if items is None else json.dumps(items)
+    monkeypatch.setattr(actionlint, "ci_binary", lambda _name: "/usr/bin/actionlint")
+    monkeypatch.setattr(
+        fdg,
+        "run_cmd",
+        lambda *a, **k: SimpleNamespace(stdout=stdout, returncode=returncode),
+    )
+    monkeypatch.setattr(fdg, "is_ci", lambda: ci)
+    raw = {"quality": {"actionlint": mode}} if mode else {}
+    assert actionlint.run(CIConfig(_raw=raw), root=tmp_path) == rc
+
+
+@pytest.mark.parametrize(("ci", "rc"), [(True, 0), (False, 0)])
+def test_a_missing_binary_at_warn_never_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ci: bool, rc: int
+) -> None:
+    (tmp_path / ".github" / "workflows").mkdir(parents=True)
+    (tmp_path / ".github" / "workflows" / "ci.yml").write_text("x", encoding="utf-8")
+    monkeypatch.setattr(actionlint, "ci_binary", lambda _name: None)
+    monkeypatch.setattr(tools, "is_ci", lambda: ci)
+    assert actionlint.run(CIConfig(_raw={}), root=tmp_path) == rc

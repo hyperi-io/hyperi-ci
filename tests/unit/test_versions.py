@@ -72,6 +72,7 @@ class TestEveryDownloadedToolIsPinnedAndVerifiable:
     """A tool we fetch ourselves needs a version AND a digest, or it is a hole."""
 
     DOWNLOADED = (
+        "actionlint",
         "gitleaks",
         "alint",
         "hadolint",

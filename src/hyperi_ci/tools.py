@@ -45,6 +45,15 @@ class ToolInfo:
 
 # External tools hyperi-ci shells out to, with copy-pasteable install lines.
 _REGISTRY: dict[str, ToolInfo] = {
+    "actionlint": ToolInfo(
+        purpose="GitHub Actions workflow linting (expressions, inputs, the shell in run:)",
+        # Linux CI auto-installs the pinned release, so this is for local dev.
+        install=(
+            "brew install actionlint",
+            "download a release binary: https://github.com/rhysd/actionlint/releases/latest",
+        ),
+        url="https://github.com/rhysd/actionlint/blob/main/docs/install.md",
+    ),
     "alint": ToolInfo(
         purpose="profile-aware repo-hygiene advice (.gitignore / .editorconfig / lockfiles / ...)",
         # Prebuilt binaries first: `cargo install` compiles from source (minutes).

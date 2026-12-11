@@ -101,6 +101,12 @@ _GITHUB_RELEASE_ASSET = re.compile(
 )
 
 _TOOLS: dict[str, NativeTool] = {
+    "actionlint": NativeTool(
+        url=(
+            "https://github.com/rhysd/actionlint/releases/download/"
+            "{version}/actionlint_{bare}_linux_{arch}.tar.gz"
+        ),
+    ),
     # PyPI's wheel carries the same static musl binary the GitHub release did.
     "alint": NativeTool(
         url=(
