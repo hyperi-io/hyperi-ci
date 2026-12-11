@@ -19,13 +19,14 @@ These are the labels each pool and size resolves to, from [`runners.json`](../..
 | private | linux-arm64 | nscloud-ubuntu-24.04-arm64-4x8 | nscloud-ubuntu-24.04-arm64-4x8 | nscloud-ubuntu-24.04-arm64-8x16 | nscloud-ubuntu-24.04-arm64-16x32 |
 | private | windows-x64 | nscloud-windows-2022-amd64-8x16 | nscloud-windows-2022-amd64-8x16 | nscloud-windows-2022-amd64-8x16 | nscloud-windows-2022-amd64-8x16 |
 | private | macos-arm64 | nscloud-macos-tahoe-arm64-6x14 | nscloud-macos-tahoe-arm64-6x14 | nscloud-macos-tahoe-arm64-6x14 | nscloud-macos-tahoe-arm64-6x14 |
-| public | linux-x64 | ubuntu-26.04 | ubuntu-26.04 | ubuntu-26.04 | ubuntu-26.04 |
-| public | linux-arm64 | ubuntu-26.04-arm | ubuntu-26.04-arm | ubuntu-26.04-arm | ubuntu-26.04-arm |
+| public | linux-x64 | ubuntu-24.04 | ubuntu-24.04 | ubuntu-24.04 | ubuntu-24.04 |
+| public | linux-arm64 | ubuntu-24.04-arm | ubuntu-24.04-arm | ubuntu-24.04-arm | ubuntu-24.04-arm |
 | public | windows-x64 | windows-2025 | windows-2025 | windows-2025 | windows-2025 |
 | public | macos-arm64 | macos-26 | macos-26 | macos-26 | macos-26 |
 
 - A private repo never runs on a billed GitHub runner. A billed label in a private run needs `"allow_paid": true` in that repo's override, else Plan fails before any billed job starts.
 - A fork PR always takes the public pool and ignores every override, so outside code never reaches ARC or Namespace.
+- Public Linux runs Ubuntu 24.04, the ARC image's distro. 26.04's glibc start files are marked x86-64-v3, so a release binary linked there can refuse a pre-Haswell CPU. Both are 4 vCPU, 16 GB and free on a public repo.
 - arm64 never runs under emulation on an x64 runner. The container stage refuses one in CI.
 - Every build ships x64 and arm64 by default: binaries, packages and GHCR images (`release.container.platforms` lists `linux/amd64` and `linux/arm64`). Single-arch is a project exception.
 
@@ -51,7 +52,7 @@ Every runner label lives in [`src/hyperi_ci/config/runners.json`](../../src/hype
     "linux-arm64": {"light": "nscloud-ubuntu-24.04-arm64-4x8", "...": "..."},
     "windows-x64": {"...": "..."}, "macos-arm64": {"...": "..."}
   },
-  "public": {"linux-x64": {"light": "ubuntu-26.04", "...": "..."}, "...": "..."},
+  "public": {"linux-x64": {"light": "ubuntu-24.04", "...": "..."}, "...": "..."},
   "jobs": {
     "default": "light",
     "rust": {"quality": "medium", "test": "medium", "build": "large", "build-arm64": "large", "check-arm64": "large"},
