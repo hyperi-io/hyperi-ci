@@ -210,6 +210,30 @@ It runs the same locally and through `hyperi-ai remote run`.
 
 On a hybrid CPU perf prints one line per core type. Only the lines for the core types the process is pinned to count, and each must have counted (`cpu_core` for CPU 0 on desktop-ubuntu). Pinning a CPU and holding the bench host are yours: run it under `taskset -c 0` on desktop-ubuntu with its lease held. A `--test` pass carries about 1.4M instructions of criterion start-up, so compare a benchmark only with itself.
 
+## The bench: block
+
+`.hyperi-ci.yaml` names where a repo's bench rows come from, for the bench table verbs. Each source is a gungraun bench, which hyperi-ci builds and reads, or a `command` that builds its own binaries and prints one `BENCH_ROW <json>` line per row.
+
+```yaml
+bench:
+  version: 1
+  profile: release          # the cargo profile every bench builds with
+  fixtures: bench/fixtures  # relative to the repo root
+  control_arm: W0/noop      # its delta checks for drift
+  sources:
+    - kind: gungraun
+      package: grippo-bench
+      target: app
+      features: [fast]
+      default_features: true
+    - kind: command
+      name: vs_crates
+      build: [cargo, bench, --no-run, -p, grippo, --bench, vs_crates]
+      run: [scripts/vs_crates_rows.py]
+```
+
+A `BENCH_ROW` line carries `id`, `kind`, `tool`, `build_class`, `n`, `b`, `unit`, `path_label`, `metric` and `value`, and ids are unique in a run. Both shapes are JSON Schemas, so a bad block or line lists every problem with its path. A misspelled key fails too.
+
 ## References
 
 - [`rust-tier2.md`](rust-tier2.md) - the Tier 2 opt-in, workload script contract, skipping it for one run, and opting out
