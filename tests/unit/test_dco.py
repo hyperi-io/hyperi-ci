@@ -44,6 +44,38 @@ def test_unsigned(tmp_path: Path, message: str, missing: bool) -> None:
     assert dco.unsigned(f"{base}..HEAD", repo) == expected
 
 
+@pytest.mark.parametrize(
+    ("name", "email", "skipped"),
+    [
+        pytest.param(
+            "renovate[bot]",
+            "29139614+renovate[bot]@users.noreply.github.com",
+            True,
+            id="renovate",
+        ),
+        pytest.param(
+            "dependabot[bot]",
+            "49699333+dependabot[bot]@users.noreply.github.com",
+            True,
+            id="dependabot",
+        ),
+        pytest.param("evil[bot]", "evil[bot]@example.com", False, id="lookalike"),
+        pytest.param(
+            "someone", "123+someone@users.noreply.github.com", False, id="person"
+        ),
+    ],
+)
+def test_github_app_commits_are_skipped(
+    tmp_path: Path, name: str, email: str, skipped: bool
+) -> None:
+    repo = init_repo(tmp_path / "repo")
+    base = commit(repo, "chore: base")
+    author = {"GIT_AUTHOR_NAME": name, "GIT_AUTHOR_EMAIL": email}
+    sha = commit(repo, "fix(deps): bump x", env=author)
+    expected = [] if skipped else [(sha, f"{name} <{email}>")]
+    assert dco.unsigned(f"{base}..HEAD", repo) == expected
+
+
 def test_merge_commits_are_skipped(tmp_path: Path) -> None:
     repo = init_repo(tmp_path / "repo", branch="main")
     base = commit(repo, "chore: base")

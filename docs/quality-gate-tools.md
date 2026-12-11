@@ -205,7 +205,7 @@ hyperi-ci refuses to report success from a rule-less scan: `blocking` fails the 
 
 ## DCO sign-off
 
-A general-oss repo (Apache-2.0 or MIT) takes outside contributions under [DCO 1.1](https://developercertificate.org/). `quality.dco` (default `blocking`) fails a pull request when a non-merge commit lacks `Signed-off-by: <author name> <author email>`, matching the commit's author exactly. Internal, product and fork repos skip it, and so do pushes, because the PR is where a contributor can still fix the branch.
+A general-oss repo (Apache-2.0 or MIT) takes outside contributions under [DCO 1.1](https://developercertificate.org/). `quality.dco` (default `blocking`) fails a pull request when a non-merge commit lacks `Signed-off-by: <author name> <author email>`, matching the commit's author exactly. Internal, product and fork repos skip it, and so do pushes, because the PR is where a contributor can still fix the branch. A GitHub App's commits (`renovate[bot]`, `dependabot[bot]`) are skipped too: a bot is not a person who can certify the DCO.
 
 The fix is `git rebase --signoff <base>`, then push. The sign-off is the contributor's own certification, so an agent never adds one.
 

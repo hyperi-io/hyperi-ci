@@ -29,10 +29,16 @@ FIX = "git rebase --signoff <base>, then push the branch"
 _FIELD = "\x1f"
 _RECORD = "\x1e"
 _FORMAT = f"%H{_FIELD}%an <%ae>{_FIELD}%(trailers:key=Signed-off-by,valueonly,separator=%x1f){_RECORD}"
+# GitHub's noreply address for a GitHub App's commits: <id>+<app>[bot]@...
+_BOT_EMAIL = "[bot]@users.noreply.github.com>"
 
 
 def unsigned(git_range: str, root: Path) -> list[tuple[str, str]]:
-    """Return ``(sha, author)`` for each non-merge commit its author never signed off."""
+    """Return ``(sha, author)`` for each non-merge commit its author never signed off.
+
+    A GitHub App's commits (Renovate, Dependabot) are skipped: a bot is not a
+    person who can certify the DCO.
+    """
     out = git_out(["log", "--no-merges", f"--format={_FORMAT}", git_range], root)
     missing = []
     for record in out.split(_RECORD):
@@ -41,6 +47,8 @@ def unsigned(git_range: str, root: Path) -> list[tuple[str, str]]:
             continue
         author, _, trailers = rest.partition(_FIELD)
         signers = {s.strip() for s in trailers.split(_FIELD)}
+        if author.endswith(_BOT_EMAIL):
+            continue
         if author not in signers:
             missing.append((sha, author))
     return missing
