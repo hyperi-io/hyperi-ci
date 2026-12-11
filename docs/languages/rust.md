@@ -202,6 +202,12 @@ gungraun's harness refuses a `gungraun-runner` of any other version. `hyperi-ci 
 
 It runs the same locally and through `hyperi-ai remote run`.
 
+## Instruction counts for criterion benches
+
+`hyperi-ci bench perf-stat` counts each criterion benchmark's user-space instructions (`perf stat -e instructions:u`), with no change to the benches. Criterion picks its iteration count from timing, so a normal run's count moves with load. Each benchmark runs once instead (`<bench> --test --exact <id>`), which repeats: one iteration plus harness start-up, the same on both sides of a diff.
+
+It writes a JSON list of `binary`, `benchmark` and `instructions` to stdout or `--out`, and `--bench` limits it to named targets. Pinning a CPU and holding the bench host are yours: run it under `taskset -c 0` on desktop-ubuntu with its lease held.
+
 ## References
 
 - [`rust-tier2.md`](rust-tier2.md) - the Tier 2 opt-in, workload script contract, skipping it for one run, and opting out
