@@ -54,13 +54,14 @@ INVENTORY = "instr-inventory.jsonl"
 # Regression thresholds on the per-repeat delta range, in percent (standard section 5).
 REGRESSION_PASS = 2.0
 REGRESSION_REWORK = 5.0
-JUDGED_PAIRS = "pairs"
-JUDGED_ABBA = "ABBA deltas (halves drifted)"
+# An arm with a noise or build floor over this, in percent, is ungated (section 5).
+GATE_FLOOR = 1.0
+SPLIT = "inconclusive (halves split, rerun)"
 COLUMNS = (
     "id",
     "status",
     "verdict",
-    "judged_on",
+    "gate",
     "unit",
     "n",
     "b",
@@ -70,8 +71,15 @@ COLUMNS = (
     "delta_min",
     "delta_max",
     "pairs",
+    "sink_arm",
+    "sink_before",
+    "sink_after",
+    "gross_before",
+    "gross_after",
+    "gross_delta_pct",
     "noise_floor",
     "build_floor",
+    "net_floor",
     "fingerprint",
     "before_revision",
     "after_revision",
@@ -125,20 +133,18 @@ class Deltas:
 
     Attributes:
         pairs: The pair deltas in run order, two a block.
-        judged: What the verdict reads: the pairs, or one ABBA delta a block
-            when the halves drifted.
-        drift: The first and second pairs moved apart by more than the noise floor.
+        split: The first and second pairs' medians differ by more than the
+            noise floor.
 
     """
 
     pairs: tuple[float, ...]
-    judged: tuple[float, ...]
-    drift: bool
+    split: bool
 
     @property
     def median(self) -> float:
-        """Return the judged deltas' median, the middle two's mean when even."""
-        return statistics.median(self.judged)
+        """Return the pair deltas' median, the middle two's mean when even."""
+        return statistics.median(self.pairs)
 
 
 def required_arms(side_dir: Path) -> list[Arm]:
@@ -358,11 +364,9 @@ def abba_deltas(
     """Return one arm's deltas from reads taken in ABBA blocks.
 
     Reads ``2k`` and ``2k + 1`` of each side come from block ``k``, so its pairs
-    are the first A with the first B and the second B with the second A. A
-    steady drift moves those two halves opposite ways. Where their medians
-    differ by more than the noise floor, each block's
-    ``100 x ((B1 + B2) - (A1 + A2)) / (A1 + A2)`` is judged instead, which
-    cancels it.
+    are the first A with the first B and the second B with the second A. Drift
+    and interference on one read a block both move those halves apart, and the
+    reads can't tell which, so halves more than the noise floor apart are split.
 
     Raises:
         ValueError: The sides differ in read count, the count is odd, or a
@@ -374,15 +378,12 @@ def abba_deltas(
     first: list[float] = []
     second: list[float] = []
     pairs: list[float] = []
-    blocks: list[float] = []
     for k in range(0, len(before), 2):
-        a1, a2, b1, b2 = before[k], before[k + 1], after[k], after[k + 1]
-        first.append(_change(a1, b1))
-        second.append(_change(a2, b2))
+        first.append(_change(before[k], after[k]))
+        second.append(_change(before[k + 1], after[k + 1]))
         pairs += [first[-1], second[-1]]
-        blocks.append(_change(a1 + a2, b1 + b2))
-    drift = abs(statistics.median(first) - statistics.median(second)) > noise
-    return Deltas(tuple(pairs), tuple(blocks if drift else pairs), drift)
+    split = abs(statistics.median(first) - statistics.median(second)) > noise
+    return Deltas(tuple(pairs), split)
 
 
 def verdict(pairs: Sequence[float], noise: float, build: float | None) -> str:
@@ -401,6 +402,59 @@ def verdict(pairs: Sequence[float], noise: float, build: float | None) -> str:
     if low >= REGRESSION_PASS and high <= REGRESSION_REWORK:
         return "owner's call"
     return "inconclusive"
+
+
+def gate(noise: float | None, build: float | None, net: float | None = None) -> str:
+    """Return whether one arm is gated, and the floors that ungate it.
+
+    A net row (an arm less its sink arm) is gated on its net floor alone.
+    """
+    if net is not None:
+        if net > GATE_FLOOR:
+            return f"ungated (net floor {net:.3f}% over {GATE_FLOOR:g}%)"
+        return "gated" if build is not None else "gated (no build floor)"
+    floors = (("noise", noise), ("build", build))
+    over = [
+        f"{name} floor {value:.3f}%"
+        for name, value in floors
+        if value is not None and value > GATE_FLOOR
+    ]
+    if over:
+        return f"ungated ({' and '.join(over)} over {GATE_FLOOR:g}%)"
+    if noise is None:
+        return "ungated (no noise floor)"
+    return "gated" if build is not None else "gated (no build floor)"
+
+
+def less_sink(
+    reads: Mapping[str, Sequence[float]],
+    sink: Mapping[str, Sequence[float]],
+    sink_arm: str,
+) -> dict[str, list[float]]:
+    """Return each side's reads less the sink-only arm's read from the same run.
+
+    A fixed sink cost shrinks a percentage, so an arm whose output the sink
+    drops is judged on what it adds over the sink alone.
+
+    Raises:
+        ValueError: The sink-only arm has a different read count on a side, or
+            a read is at or below the sink's.
+
+    """
+    net: dict[str, list[float]] = {}
+    for side, got in reads.items():
+        if not got:
+            net[side] = []
+            continue
+        floor = sink.get(side, ())
+        if len(floor) != len(got):
+            raise ValueError(
+                f"sink arm {sink_arm} has {len(floor)} of {len(got)} reads on {side}"
+            )
+        net[side] = [value - s for value, s in zip(got, floor, strict=True)]
+        if any(value <= 0 for value in net[side]):
+            raise ValueError(f"{side} reads at or below sink arm {sink_arm}")
+    return net
 
 
 def _manifest(side_dir: Path) -> dict[str, Any]:
@@ -487,6 +541,7 @@ def _compare(
     floors: Sequence[str],
     repeats: int,
     *,
+    controls: set[str],
     allow_no_fingerprint: bool,
     first: bool,
 ) -> _Compared:
@@ -507,54 +562,179 @@ def _compare(
             else f"short reads on {', '.join(short)}"
         )
         return _Compared({"id": arm.id, "status": status, "unit": arm.unit}, True)
-    noise = spread_pct(got["after"])
-    rebuilt = ("before", *floors)
-    build = (
-        spread_pct([statistics.median(got[side]) for side in rebuilt])
-        if floors and all(len(got[s]) == _reads(s, repeats) for s in rebuilt)
-        else None
-    )
+    meta = runs.meta["after"].get(arm.id, {})
+    gross = got
+    try:
+        got, sink_columns, sink_reads = _take_sink(meta, got, runs, controls)
+    except ValueError as exc:
+        return _Compared({"id": arm.id, "status": str(exc), "unit": arm.unit}, True)
+    noise, build = _floors(gross, floors, repeats)
+    net = None
+    judge_noise, judge_build = noise, build
+    if sink_reads is not None:
+        net = _net_floor(gross, sink_reads, got, floors, repeats)
+        judge_noise, judge_build = net, (net if build is not None else None)
     compared_sides = ("after",) if first else SIDES
     status, failed, fingerprint = fingerprint_check(
         {side: runs.prints[side].get(arm.id, set()) for side in compared_sides},
         allow_no_fingerprint,
     )
-    meta = runs.meta["after"].get(arm.id, {})
     line = {
         "id": arm.id,
         "status": f"{status} (first baseline)" if first and not failed else status,
+        "gate": gate(noise, build, net),
         "unit": arm.unit,
         "n": str(meta.get("n", "")),
         "b": str(meta.get("b", "")),
         "after": f"{statistics.median(got['after']):.1f}",
         "noise_floor": _pct(noise),
         "build_floor": _pct(build),
+        "net_floor": _pct(net),
         "fingerprint": fingerprint,
+        **sink_columns,
     }
     if not first:
         try:
-            deltas = abba_deltas(got["before"], got["after"], noise or 0.0)
+            line |= _delta_columns(
+                got,
+                gross if sink_reads is not None else None,
+                judge_noise,
+                judge_build,
+            )
         except ValueError as exc:
             line["status"] = str(exc)
             return _Compared(line, True)
-        line |= {
-            "verdict": verdict(deltas.judged, noise or 0.0, build),
-            "judged_on": JUDGED_ABBA if deltas.drift else JUDGED_PAIRS,
-            "before": f"{statistics.median(got['before']):.1f}",
-            "delta_pct": _pct(deltas.median),
-            "delta_min": _pct(min(deltas.judged)),
-            "delta_max": _pct(max(deltas.judged)),
-            "pairs": ",".join(f"{p:.3f}" for p in deltas.pairs),
-        }
     baseline = bench_tsv.Arm(
         id=arm.id,
-        values=got["after"],
+        values=gross["after"],
         meta=meta,
         required=bool(meta.get("required", True)) if first else True,
         noise_floor=_pct(noise),
         build_floor=_pct(build),
     )
     return _Compared(line, failed, baseline)
+
+
+def _median(values: Sequence[float]) -> str:
+    return f"{statistics.median(values):.1f}" if values else ""
+
+
+def _take_sink(
+    meta: Mapping[str, Any],
+    got: dict[str, list[float]],
+    runs: _Runs,
+    controls: set[str],
+) -> tuple[dict[str, list[float]], dict[str, str], dict[str, list[float]] | None]:
+    """Return the reads to judge, the sink columns, and the reads taken off.
+
+    An instruction row is judged less its sink-only arm. Any other row, such as
+    CPU time, is judged whole with the sink-only arm's medians beside it, and
+    nothing is taken off.
+
+    Raises:
+        ValueError: The sink-only arm is a control, or can't be taken off.
+
+    """
+    sink = str(meta.get("sink_arm") or "")
+    if not sink:
+        return got, {}, None
+    if sink in controls:
+        raise ValueError(f"sink arm {sink} is the workload's control")
+    sink_reads = {side: runs.values[side].get(sink, []) for side in got}
+    columns = {
+        "sink_arm": sink,
+        "sink_before": _median(sink_reads["before"]),
+        "sink_after": _median(sink_reads["after"]),
+    }
+    if "instructions" not in str(meta.get("metric") or "instructions"):
+        return got, columns, None
+    columns |= {
+        "gross_before": _median(got["before"]),
+        "gross_after": _median(got["after"]),
+    }
+    return less_sink(got, sink_reads, sink), columns, sink_reads
+
+
+def net_floor(
+    arm_floors: Sequence[float | None],
+    sink_floors: Sequence[float | None],
+    arm_count: float,
+    sink_count: float,
+    net_count: float,
+) -> float | None:
+    """Return a net row's floor, in percent of the net count.
+
+    Each arm's larger floor is converted to instructions and the two summed: a
+    200-instruction arm and a 100-instruction sink, each at 0.5%, give 1.5
+    instructions on a net of 100, a 1.5% floor. None when either arm has no floor.
+    """
+    arm = [f for f in arm_floors if f is not None]
+    sink = [f for f in sink_floors if f is not None]
+    if not arm or not sink:
+        return None
+    return (max(arm) * arm_count + max(sink) * sink_count) / net_count
+
+
+def _net_floor(
+    gross: Mapping[str, Sequence[float]],
+    sink: Mapping[str, Sequence[float]],
+    net: Mapping[str, Sequence[float]],
+    floors: Sequence[str],
+    repeats: int,
+) -> float | None:
+    """Return a net row's floor from both arms' floors and their after medians."""
+    return net_floor(
+        _floors(gross, floors, repeats),
+        _floors(sink, floors, repeats),
+        statistics.median(gross["after"]),
+        statistics.median(sink["after"]),
+        statistics.median(net["after"]),
+    )
+
+
+def _floors(
+    got: Mapping[str, Sequence[float]], floors: Sequence[str], repeats: int
+) -> tuple[float | None, float | None]:
+    """Return the noise floor of the after reads and the build floor, if rebuilt."""
+    rebuilt = ("before", *floors)
+    build = (
+        spread_pct([statistics.median(got[side]) for side in rebuilt])
+        if floors and all(len(got[s]) == _reads(s, repeats) for s in rebuilt)
+        else None
+    )
+    return spread_pct(got["after"]), build
+
+
+def _delta_columns(
+    got: Mapping[str, Sequence[float]],
+    gross: Mapping[str, Sequence[float]] | None,
+    noise: float | None,
+    build: float | None,
+) -> dict[str, str]:
+    """Return the judged columns, and the gross delta when a sink was taken off.
+
+    Raises:
+        ValueError: The reads don't pair (see ``abba_deltas``).
+
+    """
+    deltas = abba_deltas(got["before"], got["after"], noise or 0.0)
+    columns = {
+        "verdict": (
+            SPLIT if deltas.split else verdict(deltas.pairs, noise or 0.0, build)
+        ),
+        "before": f"{statistics.median(got['before']):.1f}",
+        "delta_pct": _pct(deltas.median),
+        "delta_min": _pct(min(deltas.pairs)),
+        "delta_max": _pct(max(deltas.pairs)),
+        "pairs": ",".join(f"{p:.3f}" for p in deltas.pairs),
+    }
+    if gross is not None:
+        gross_pairs = abba_deltas(gross["before"], gross["after"], 0.0).pairs
+        columns |= {
+            "gross_before": f"{statistics.median(gross['before']):.1f}",
+            "gross_delta_pct": _pct(statistics.median(gross_pairs)),
+        }
+    return columns
 
 
 def _drop(arms: list[Arm], drops: Mapping[str, str]) -> list[Arm]:
@@ -588,7 +768,8 @@ def reuse(
     dropped and writes the reason to its baseline row. ``first_baseline`` takes
     the required set from the AFTER side's static inventory when the BEFORE
     revision has no baseline, and fails each arm the two disagree on. When the
-    bundle holds the floor rebuilds, each arm's build floor is their spread. A
+    bundle holds the floor rebuilds, each arm's build floor is their spread. An
+    arm naming a ``sink_arm`` is judged on its reads less that arm's. A
     comparison with no failure writes ``out/performance.tsv``: the AFTER side as
     baseline rows for the owner to commit.
     """
@@ -625,6 +806,7 @@ def reuse(
             runs,
             floors,
             repeats,
+            controls=controls,
             allow_no_fingerprint=allow_no_fingerprint,
             first=first_baseline,
         )

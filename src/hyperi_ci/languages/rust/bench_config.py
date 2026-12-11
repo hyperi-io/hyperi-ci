@@ -82,6 +82,7 @@ ROW_SCHEMA: dict[str, Any] = {
         "n": {"type": "integer", "minimum": 1},
         "b": {"type": "integer", "minimum": 1},
         "value": {"type": "number"},
+        "sink_arm": _TEXT,
     },
 }
 
@@ -97,6 +98,8 @@ INVENTORY_SCHEMA: dict[str, Any] = {
         "b": {"type": "integer", "minimum": 1},
         "required": {"type": "boolean"},
         "control": {"type": "boolean"},
+        # The workload's sink-only arm, for an arm whose output the sink drops.
+        "sink_arm": _TEXT,
     },
 }
 

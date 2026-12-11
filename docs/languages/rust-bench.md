@@ -19,7 +19,7 @@ For criterion benches, `hyperi-ci bench perf-stat` counts each criterion benchma
 
 `--package`, `--bench` and `--features` select what builds. It writes a JSON list of `package`, `target`, `benchmark` and `instructions` to stdout or `--out`. An empty result, a failed `--list`, a requested target with no executable, a duplicate id or an uncounted benchmark fails.
 
-On a hybrid CPU perf prints one line per core type. Only the lines for the core types the process is pinned to count, and each must have counted (`cpu_core` for CPU 0 on desktop-ubuntu). Pinning a CPU and holding the bench host are yours: run it under `taskset -c 0` on desktop-ubuntu with its lease held. A `--test` pass carries about 1.4M instructions of criterion start-up, so compare a benchmark only with itself.
+On a hybrid CPU perf prints one line per core type. Only the lines for the core types the process is pinned to count, and each must have counted (`cpu_core` for CPUs 0 and 2, the P-cores on desktop-ubuntu). Pinning and holding the bench host are yours: run it under `taskset -c 0,2` on desktop-ubuntu with its lease held. A `--test` pass carries about 1.4M instructions of criterion start-up, so compare a benchmark only with itself.
 
 ## The bench: block
 
@@ -53,10 +53,16 @@ An owner-approved drop goes in as `--drop ID=REASON`: the arm reports as dropped
 
 A gungraun row's id is its summary's `module_path::id` (the module path alone when the benchmark has no id). Each arm's `observed` or `result` BENCH_ROW carries a `fingerprint` of the input it read, any JSON scalar compared as text. An arm fails when its two sides report different fingerprints, when one side's repeats disagree, or when a side reports none. `--allow-no-fingerprint` passes the last case with a status note, for a repo that doesn't emit one yet.
 
-Each ABBA block gives two pairs, the first A with the first B and the second B with the second A. `delta_pct` is the median of the six pair deltas, and `pairs` keeps them raw. A steady drift moves the first and second pairs opposite ways. When their medians differ by more than the noise floor, the row is judged on each block's `100 x ((B1 + B2) - (A1 + A2)) / (A1 + A2)` instead, and `judged_on` says so.
+Each ABBA block gives two pairs, the first A with the first B and the second B with the second A. `delta_pct` is the median of the six pair deltas, and `pairs` keeps them raw. When the first and second pairs' medians differ by more than the noise floor, the verdict is `inconclusive (halves split, rerun)`. Drift and interference on one read a block both split the halves, and six reads a side can't tell them apart.
+
+## Sink arms
+
+An arm whose output an in-process sink drops names the workload's sink-only arm in `sink_arm` (an inventory or result field). `sink_before` and `sink_after` show that arm's medians beside it. On an instruction row each read, on both sides, has the sink arm's read from the same run taken off, because a fixed sink cost shrinks the percentage. `before`, `after` and the deltas are then on the net reads, and `gross_before`, `gross_after` and `gross_delta_pct` keep the raw ones.
+
+A net row's `net_floor` takes each arm's larger floor (noise or build), converts both to instructions, sums them and divides by the net count: a 200-instruction arm and a 100-instruction sink at 0.5% each give 1.5 on a net of 100, a 1.5% floor. The win rule and `gate` read that floor on these rows. `noise_floor` and `build_floor` stay the arm's own. A CPU-time row is judged whole. A sink arm that is a control, is missing from a run, or reads at or above the arm fails the row.
 
 ## Verdicts and the baseline
 
-Each arm's `verdict` follows the standard on the judged deltas: `pass` below +2%, `owner's call` from +2% to +5%, `rework` above +5%, `inconclusive` otherwise. A `win` needs every delta below zero by more than the larger of the noise floor and the build floor. `--build-floor` builds `--before` twice more in two other paths, and `--reuse` reports their spread as each arm's `build_floor`. Without it a win reads `pass, win unproven`. A control arm (`control: true`, or the block's `control_arm`) that moves past its noise floor makes every verdict inconclusive.
+Each arm's `verdict` follows the standard on the judged deltas: `pass` below +2%, `owner's call` from +2% to +5%, `rework` above +5%, `inconclusive` otherwise. A `win` needs every delta below zero by more than the larger of the noise floor and the build floor. `--build-floor` builds `--before` twice more in two other paths, and `--reuse` reports their spread as each arm's `build_floor`. Without it a win reads `pass, win unproven`. A control arm (`control: true`, or the block's `control_arm`) that moves past its noise floor makes every verdict inconclusive. `gate` reads `ungated` when the noise floor or the build floor is over 1%, naming which: the arm stays in the table and needs the owner's call at each GA.
 
 When the two lockfiles resolve different gungraun versions, the older side builds with an overlay that moves only the gungraun crates. The overlay lockfile is saved as `Cargo.overlay.lock`, and `table.tsv` names it. If moving gungraun moves any other entry, the pair is incomparable and the build fails. A clean `--reuse` writes `DIR/performance.tsv`, the AFTER side in the 29 committed columns, ready to review and commit as the next baseline. Pass `--host-class` to fill its CPU class.
