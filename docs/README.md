@@ -143,7 +143,7 @@ Solid arrows are run-order / data flow. Dashed arrows are "calls / uses".
 
 ### Runtime & build environment
 
-- [runtime/RUNNERS.md](runtime/runners.md) - ARC vs free mode, scale-set names,
+- [runtime/RUNNERS.md](runtime/runners.md) - the runner path by visibility, the runner map, scale-set names,
   runner tiers, the NFS sccache/ccache cache, split-runner multi-arch, no
   cross-compilation
 - [runtime/lockdown.md](runtime/lockdown.md) - `hyperi-ci lockdown`: every public caller private together while hyperi-ci is private, and back

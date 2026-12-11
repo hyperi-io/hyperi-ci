@@ -48,7 +48,7 @@ The release build, PGO and BOLT included:
 
 scalo-rs publishes a crate with no PGO or BOLT build, so it has no row here. On free runners a build runs 4 cargo jobs, and each rustc peaked at 3.5-3.7 GiB, so the free builds above ran with 5-9% memory headroom.
 
-dfe-transform-elastic fits a free runner only with swap. Without it the arm64 build was cancelled at 33 min. Free mode adds a swap file up to twice the runner's memory, capped at 32 GiB and a quarter of free disk, on top of the 3 GiB the runner image already has. The peak column counts memory only, so elastic's rows sit at the runner's limit and the rest went to swap.
+dfe-transform-elastic fits a free runner only with swap. Without it the arm64 build was cancelled at 33 min. The public pool adds a swap file up to twice the runner's memory, capped at 32 GiB and a quarter of free disk, on top of the 3 GiB the runner image already has. The peak column counts memory only, so elastic's rows sit at the runner's limit and the rest went to swap.
 
 Quality and Test on free runners:
 
