@@ -10,8 +10,8 @@
 # tag.
 #
 # NO `command -v` SHORT-CIRCUIT, DELIBERATELY. A "skip if already present" guard
-# makes the pin a no-op where it matters most: the ARC runner image (the org
-# default, vars.GH_RUNNER_GOLANG = arc-runner-4cpu) bakes all three with
+# makes the pin a no-op where it matters most: the ARC runner image, which private
+# repos get from the org runner map, bakes all three with
 # `go install ...@latest` on PATH, so every guard would hit, nothing would
 # download, and the job would run whatever @latest resolved to on image-bake day
 # while versions.yaml claimed a cooldown that never applied. A warm cache does

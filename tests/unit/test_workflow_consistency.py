@@ -2313,7 +2313,6 @@ class TestRunnerSelection:
             ({}, "arc-light"),
             ({"github.event.pull_request.head.repo.fork": True}, "gh-light"),
             ({"vars.GH_RUNNER_MODE": "free"}, "arc-light"),
-            ({"inputs.runner-mode": "free"}, "arc-light"),
             (
                 {
                     "vars.GH_RUNNER_MODE": "self-hosted",
@@ -2350,7 +2349,6 @@ class TestRunnerSelection:
             "no-payload-repo",
             "fork-pr",
             "var-mode-ignored",
-            "input-mode-ignored",
             "var-mode-cannot-move-public",
             "repo-override-var-ignored",
             "call-override-moves-plan",
@@ -2386,24 +2384,6 @@ class TestRunnerSelection:
         )
         assert predict["with"]["language"] == self.LANGUAGE[workflow_name]
         assert plan["outputs"]["runners"] == "${{ steps.predict.outputs.runners }}"
-
-    @pytest.mark.parametrize("workflow_name", LANGUAGE_WORKFLOWS)
-    def test_every_legacy_runner_input_is_named_when_set(
-        self, workflow_name: str
-    ) -> None:
-        wf = _load_workflow(workflow_name)
-        legacy = [
-            name
-            for name in wf[True]["workflow_call"]["inputs"]
-            if (name.startswith("runner-") and name != "runner-mode")
-            or name == "test-matrix"
-        ]
-        plan = wf["jobs"]["plan"]
-        predict = next(s for s in plan["steps"] if s.get("id") == "predict")
-        template = predict["with"]["ignored-runner-inputs"]
-        rendered = _gh_render(template, {f"inputs.{name}": "x" for name in legacy})
-        assert sorted(str(rendered).split()) == sorted(legacy)
-        assert not str(_gh_render(template, {})).split()
 
     @pytest.mark.parametrize("workflow_name", LANGUAGE_WORKFLOWS)
     def test_the_gate_reads_plans_labels_else_the_map(self, workflow_name: str) -> None:
@@ -2469,13 +2449,12 @@ class TestRunnerSelection:
 
     @pytest.mark.parametrize("workflow_name", LANGUAGE_WORKFLOWS)
     def test_plan_resolves_and_exports_the_mode(self, workflow_name: str) -> None:
-        # The caller's runner-mode input reaches the composite only to be warned about.
         plan = _load_workflow(workflow_name)["jobs"]["plan"]
         assert plan["outputs"]["runner-mode"] == (
             "${{ steps.predict.outputs.runner-mode }}"
         )
         predict = next(s for s in plan["steps"] if s.get("id") == "predict")
-        assert predict["with"]["runner-mode"] == "${{ inputs.runner-mode }}"
+        assert "runner-mode" not in predict["with"]
 
     def test_rust_jobs_export_the_resolved_mode_to_the_cli(self) -> None:
         # swap.py and the free memory floor read HYPERCI_RUNNER_MODE.

@@ -18,9 +18,8 @@ override's ``allow_paid`` it also fails on a free run, and when a label this
 run resolved is GitHub-hosted.
 
 Env: ``REPO_PRIVATE``, ``RUNNERS``, ``RUNNERS_OVERRIDE``, ``RUNNER_MODE`` (the
-resolved mode), ``FORK_PR``, ``RUNNER_LANGUAGE``, ``OS_TARGETS``
-(space-separated), ``IGNORED_INPUTS`` (the runner inputs a caller set, which
-the map replaces) and ``RUNNER_MODE_INPUT``.
+resolved mode), ``FORK_PR``, ``RUNNER_LANGUAGE`` and ``OS_TARGETS``
+(space-separated).
 """
 
 # KEEP: runs on the runner's python3, which may predate the 3.14 floor (#184).
@@ -82,14 +81,6 @@ def run() -> int:
     else:
         sys.stdout.write(lines)
 
-    ignored = os.environ.get("IGNORED_INPUTS", "").split()
-    if os.environ.get("RUNNER_MODE_INPUT", "").strip():
-        ignored.append("runner-mode")
-    if ignored:
-        print(
-            f"::warning title=runner inputs ignored::{' '.join(ignored)} no longer "
-            f"choose a runner. Set {OVERRIDE_VARIABLE} on the repo, or drop them"
-        )
     if os.environ.get("REPO_PRIVATE") == "true" and not allow_paid:
         paid = paid_labels(labels)
         if paid:

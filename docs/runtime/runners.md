@@ -103,7 +103,7 @@ An event with no repository in its payload lands on the private pool, which is n
 - `"allow_paid": true` counts only in the override.
 - A caller's `runners-override` input beats the repo variable.
 - A fork PR ignores both overrides.
-- The `runner-mode`, `runner-default`, `runner-quality`, `runner-test`, `runner-build`, `runner-build-arm64`, `runner-arm64-check` and `test-matrix` inputs are ignored, and Plan warns naming each one set. No `GH_RUNNER_*` variable is read.
+- The `runner-mode`, `runner-default`, `runner-quality`, `runner-test`, `runner-build`, `runner-build-arm64`, `runner-arm64-check` and `test-matrix` inputs are no longer declared by the language workflows, and `config/retired-interfaces.yaml` records each removal. No `GH_RUNNER_*` variable is read.
 
 ### Canary routing
 

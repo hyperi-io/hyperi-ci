@@ -48,10 +48,6 @@ inputs:
     description: "'true' to run build + container on pull_request events (branch-mode: PRs validate the full pipeline; whether the container also pushes a dev image is the separate publish.container.dev_push opt-in in .hyperi-ci.yaml)"
     required: false
     default: ""
-  runner-mode:
-    description: "The caller's runner-mode input, ignored with a warning. Repo visibility picks the pool: public free, private self-hosted."
-    required: false
-    default: ""
   project-dir:
     description: "The project's directory inside the repo, read for .hyperi-ci.yaml and the language manifests. Empty (default) is the repo root."
     required: false
@@ -66,10 +62,6 @@ inputs:
     default: ""
   language:
     description: "The workflow's key under the map's jobs: rust, python, golang, typescript or iac. Empty skips the runner map, for a caller whose jobs pick their own runners."
-    required: false
-    default: ""
-  ignored-runner-inputs:
-    description: "Space-separated names of runner inputs the caller set, which the map replaces. Each is warned about."
     required: false
     default: ""
   windows-runner:
@@ -673,6 +665,4 @@ runs:
         FORK_PR: ${{ github.event.pull_request.head.repo.fork }}
         RUNNER_LANGUAGE: ${{ inputs.language }}
         OS_TARGETS: ${{ steps.targets.outputs.os-targets }}
-        IGNORED_INPUTS: ${{ inputs.ignored-runner-inputs }}
-        RUNNER_MODE_INPUT: ${{ inputs.runner-mode }}
       run: python3 "$GITHUB_ACTION_PATH/runner_labels.py"

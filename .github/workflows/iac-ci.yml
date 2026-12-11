@@ -20,18 +20,10 @@ on:
         type: string
         default: ""
         description: "JSON merged over the org runner map HYPERCI_RUNNERS for this call, in place of the repo variable HYPERCI_RUNNERS_OVERRIDE. For a caller whose runs need different runners, such as the runner-image canary's scenarios."
-      runner-mode:
-        type: string
-        default: ""
-        description: "Ignored, with a warning. Repo visibility picks the pool: public runs on free GitHub runners, private on ARC and Namespace."
       project-dir:
         type: string
         default: ""
         description: "The project's directory inside the repo, for a repo holding one project per directory. Empty (default) is the repo root."
-      runner-default:
-        type: string
-        default: ""
-        description: "Ignored, with a warning. The org runner map HYPERCI_RUNNERS picks every runner, and the repo variable HYPERCI_RUNNERS_OVERRIDE changes one repo's."
 
 concurrency:
   # The literal keeps this group apart from a language workflow the same caller

@@ -29,4 +29,41 @@
 # baselines against the last release tag, so the entry stops clearing anything
 # at that point and reports itself prunable.
 
-retired: []
+retired:
+  - file: .github/workflows/rust-ci.yml
+    kind: input
+    name: runner-mode
+    reason: &ignored >-
+      Ignored since #1065, and only fed the ignored-input warning. No root caller
+      passes it: every root workflow of the 79 non-archived hyperi-io repos was read
+      on the default branch.
+    checked: "2026-12-11"
+  - {file: .github/workflows/rust-ci.yml, kind: input, name: runner-default, reason: *ignored, checked: "2026-12-11"}
+  - {file: .github/workflows/rust-ci.yml, kind: input, name: runner-quality, reason: *ignored, checked: "2026-12-11"}
+  - {file: .github/workflows/rust-ci.yml, kind: input, name: runner-test, reason: *ignored, checked: "2026-12-11"}
+  - {file: .github/workflows/rust-ci.yml, kind: input, name: runner-build, reason: *ignored, checked: "2026-12-11"}
+  - {file: .github/workflows/rust-ci.yml, kind: input, name: runner-build-arm64, reason: *ignored, checked: "2026-12-11"}
+  - {file: .github/workflows/rust-ci.yml, kind: input, name: runner-arm64-check, reason: *ignored, checked: "2026-12-11"}
+  - {file: .github/workflows/rust-ci.yml, kind: input, name: test-matrix, reason: *ignored, checked: "2026-12-11"}
+  - {file: .github/workflows/python-ci.yml, kind: input, name: runner-mode, reason: *ignored, checked: "2026-12-11"}
+  - {file: .github/workflows/python-ci.yml, kind: input, name: runner-default, reason: *ignored, checked: "2026-12-11"}
+  - {file: .github/workflows/python-ci.yml, kind: input, name: runner-quality, reason: *ignored, checked: "2026-12-11"}
+  - {file: .github/workflows/python-ci.yml, kind: input, name: runner-test, reason: *ignored, checked: "2026-12-11"}
+  - {file: .github/workflows/python-ci.yml, kind: input, name: runner-build, reason: *ignored, checked: "2026-12-11"}
+  - {file: .github/workflows/python-ci.yml, kind: input, name: test-matrix, reason: *ignored, checked: "2026-12-11"}
+  - {file: .github/workflows/go-ci.yml, kind: input, name: runner-mode, reason: *ignored, checked: "2026-12-11"}
+  - {file: .github/workflows/go-ci.yml, kind: input, name: runner-default, reason: *ignored, checked: "2026-12-11"}
+  - {file: .github/workflows/go-ci.yml, kind: input, name: runner-quality, reason: *ignored, checked: "2026-12-11"}
+  - {file: .github/workflows/go-ci.yml, kind: input, name: runner-test, reason: *ignored, checked: "2026-12-11"}
+  - {file: .github/workflows/go-ci.yml, kind: input, name: runner-build, reason: *ignored, checked: "2026-12-11"}
+  - {file: .github/workflows/go-ci.yml, kind: input, name: test-matrix, reason: *ignored, checked: "2026-12-11"}
+  - {file: .github/workflows/ts-ci.yml, kind: input, name: runner-mode, reason: *ignored, checked: "2026-12-11"}
+  - {file: .github/workflows/ts-ci.yml, kind: input, name: runner-default, reason: *ignored, checked: "2026-12-11"}
+  - {file: .github/workflows/ts-ci.yml, kind: input, name: runner-quality, reason: *ignored, checked: "2026-12-11"}
+  - {file: .github/workflows/ts-ci.yml, kind: input, name: runner-test, reason: *ignored, checked: "2026-12-11"}
+  - {file: .github/workflows/ts-ci.yml, kind: input, name: runner-build, reason: *ignored, checked: "2026-12-11"}
+  - {file: .github/workflows/ts-ci.yml, kind: input, name: test-matrix, reason: *ignored, checked: "2026-12-11"}
+  - {file: .github/workflows/iac-ci.yml, kind: input, name: runner-mode, reason: *ignored, checked: "2026-12-11"}
+  - {file: .github/workflows/iac-ci.yml, kind: input, name: runner-default, reason: *ignored, checked: "2026-12-11"}
+  - {file: .github/actions/predict-version/action.yml, kind: input, name: runner-mode, reason: *ignored, checked: "2026-12-11"}
+  - {file: .github/actions/predict-version/action.yml, kind: input, name: ignored-runner-inputs, reason: *ignored, checked: "2026-12-11"}
