@@ -529,7 +529,7 @@ def _select_platforms(
         if not kept:
             error(
                 f"Container build configured for {platforms} "
-                f"but no matching dist/{spec.image_name}-linux-<arch> binaries "
+                f"but no dist/<binary>-linux-<arch> binaries "
                 f"present. Build stage failed to produce artefacts OR the "
                 f"Container job can't see them (check "
                 f"actions/upload-artifact + actions/download-artifact "
@@ -891,10 +891,12 @@ def _filter_platforms_to_available_binaries(
     image_name: str,
     dist_dir: Path | None = None,
 ) -> list[str]:
-    """Return the ``platforms`` whose ``dist/<image>-<os>-<arch>`` binary exists.
+    """Return the ``platforms`` with a ``dist/<binary>-<os>-<arch>`` binary.
 
-    Platforms outside :data:`_PLATFORM_TO_OS_ARCH` (e.g. ``linux/s390x``) pass
-    through, so a build the project asked for is never dropped silently.
+    Any binary name counts, because the Dockerfile's COPY names the file and a
+    binary need not share the image's name (a monorepo scenario, a workspace
+    crate). Platforms outside :data:`_PLATFORM_TO_OS_ARCH` (e.g. ``linux/s390x``)
+    pass through, so a build the project asked for is never dropped silently.
     """
     cwd = dist_dir or Path("dist")
     kept: list[str] = []
@@ -903,12 +905,11 @@ def _filter_platforms_to_available_binaries(
         if os_arch is None:
             kept.append(platform)
             continue
-        candidate = cwd / f"{image_name}-{os_arch}"
-        if candidate.exists():
+        if any(path.is_file() for path in cwd.glob(f"*-{os_arch}")):
             kept.append(platform)
         else:
             info(
-                f"  Container: skipping {platform} -- "
-                f"{candidate} not present (not built by current Build job)"
+                f"  Container: skipping {platform} -- no {cwd}/*-{os_arch} "
+                f"binary (not built by current Build job, image {image_name})"
             )
     return kept
