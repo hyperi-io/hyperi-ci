@@ -3,6 +3,20 @@
 Rendered by CI and committed back at the end of a release -- do not edit by
 hand. Release notes also appear on the GitHub Releases page, one per tag.
 
+## [2.17.28](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.27...v2.17.28) (2026-12-11)
+
+### Bug Fixes
+
+* **ci:** allow scoped sweeps with no negative cases ([ebf1e16](https://github.com/hyperi-io/hyperi-ci/commit/ebf1e16d19697296d4845f18c525c11c15b63e12))
+* **ci:** fail the test stage when no language is detected ([c0bd800](https://github.com/hyperi-io/hyperi-ci/commit/c0bd800fc464601761c55a96559c7e2835dd5944))
+* **ci:** pick the runner pool from repo visibility alone ([6930788](https://github.com/hyperi-io/hyperi-ci/commit/6930788d4190fa90564ac3578b48bbb19952c317))
+* **ci:** retry fleet dispatches after a GitHub 5xx ([7e0d480](https://github.com/hyperi-io/hyperi-ci/commit/7e0d480f321090322439968f9296648fabcdc601))
+* **ci:** skip a jobless run queued over an hour ([1623b30](https://github.com/hyperi-io/hyperi-ci/commit/1623b3084cf43b7c29183698926cff8aad64ea0a))
+* **ci:** use Actions uv cache on GitHub-hosted runners only ([dab54da](https://github.com/hyperi-io/hyperi-ci/commit/dab54daf23697d786c98a0a98ee17eecfe5d11dd))
+* **deps:** relock the docs tools for css-what 8.1.0 ([e02ef67](https://github.com/hyperi-io/hyperi-ci/commit/e02ef6764240d8d1938bf98a02af11f1d54c1883))
+* **native-deps:** log Ubuntu archive addition at info ([061d35d](https://github.com/hyperi-io/hyperi-ci/commit/061d35d7a884bbed80300afa6b7ee8143c8eca32))
+* **quality:** lint GitHub Actions workflows with actionlint ([8c18078](https://github.com/hyperi-io/hyperi-ci/commit/8c180788448255080772aa6cd7a14b7e23344901))
+
 ## [2.17.27](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.26...v2.17.27) (2026-12-10)
 
 ### Bug Fixes
