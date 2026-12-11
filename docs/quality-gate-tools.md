@@ -16,6 +16,7 @@ What each quality tool covers and where it runs, then the tools that take their 
 | Tool | Scope | Where |
 |---|---|---|
 | blocked-words | customer names in files, commit messages and PR text | `check-commits` + local `check` (`quality/blocked_words.py`) |
+| dco | each PR commit's `Signed-off-by` from its author, general-oss repos | `check-commits` (`quality/dco.py`) |
 | gitleaks | cross-language secret scan | dispatch (`quality/gitleaks.py`) |
 | semgrep | cross-language SAST (`--config auto`) | dispatch (`quality/semgrep.py`) |
 | charset | typography a keyboard cannot type, ASCII-art | dispatch (`quality/charset.py`) |
@@ -201,6 +202,12 @@ hyperi-ci refuses to report success from a rule-less scan: `blocking` fails the 
 - A finding prints the file and line, the commit or the PR field, never the word.
 - A `quality.ignore` entry with `tool: blocked-words` leaves a path out of the file scan, such as test data copied from another project. Its `id` is the repo-relative path and its `reason` is required. Commit messages and PR text are still scanned.
 - PR text is read from the event that started the run, so a title edit after that is checked on the next push.
+
+## DCO sign-off
+
+A general-oss repo (Apache-2.0 or MIT) takes outside contributions under [DCO 1.1](https://developercertificate.org/). `quality.dco` (default `blocking`) fails a pull request when a non-merge commit lacks `Signed-off-by: <author name> <author email>`, matching the commit's author exactly. Internal, product and fork repos skip it, and so do pushes, because the PR is where a contributor can still fix the branch.
+
+The fix is `git rebase --signoff <base>`, then push. The sign-off is the contributor's own certification, so an agent never adds one.
 
 ## The gitleaks canary
 
