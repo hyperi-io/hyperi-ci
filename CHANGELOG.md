@@ -3,6 +3,17 @@
 Rendered by CI and committed back at the end of a release -- do not edit by
 hand. Release notes also appear on the GitHub Releases page, one per tag.
 
+## [2.17.31](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.30...v2.17.31) (2026-12-11)
+
+### Bug Fixes
+
+* **ci:** add the public-pool fixtures to the fleet ([61ff016](https://github.com/hyperi-io/hyperi-ci/commit/61ff016cf9e32691cbf456ff62e3290267bc1b48))
+* **ci:** drop the ignored runner inputs ([c9a1d1e](https://github.com/hyperi-io/hyperi-ci/commit/c9a1d1ea815fca670d412ffd83d61a4607b55081))
+* **init:** write CONTRIBUTING.md by classification ([afd5c40](https://github.com/hyperi-io/hyperi-ci/commit/afd5c403c2e7502fb4ec6d06584c1f37faec0a09)), closes [#1088](https://github.com/hyperi-io/hyperi-ci/issues/1088)
+* **quality:** remove the DCO sign-off check ([1a92901](https://github.com/hyperi-io/hyperi-ci/commit/1a929012142b682dc8f047f97dac9508afbb6148))
+* **rust:** honour the feature exclude list in the rustdoc gate ([ddc9e7e](https://github.com/hyperi-io/hyperi-ci/commit/ddc9e7e1c801486b67942d644d92c05dbc13cf19))
+* **rust:** install the runner matching the workspace's gungraun version ([c3e6666](https://github.com/hyperi-io/hyperi-ci/commit/c3e66669c190000fefcbd7917fa92474b17eba9e))
+
 ## [2.17.30](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.29...v2.17.30) (2026-12-11)
 
 ### Bug Fixes
