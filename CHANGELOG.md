@@ -3,6 +3,16 @@
 Rendered by CI and committed back at the end of a release -- do not edit by
 hand. Release notes also appear on the GitHub Releases page, one per tag.
 
+## [2.17.29](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.28...v2.17.29) (2026-12-11)
+
+### Bug Fixes
+
+* **ci:** run public Linux jobs on Ubuntu 24.04 ([030ba87](https://github.com/hyperi-io/hyperi-ci/commit/030ba87669ab352edc7b7606b39d21b9dc370439))
+* **quality:** flag workflow runners that skip the org map ([15477e1](https://github.com/hyperi-io/hyperi-ci/commit/15477e1de8752654c541cd57288729d083c62c1f))
+* **quality:** give actionlint every runner-map label ([23b015b](https://github.com/hyperi-io/hyperi-ci/commit/23b015bef266ce5e6048eb368c792cbf9670a29b))
+* **quality:** let quality.ignore skip workflows in runner rules ([f0efb13](https://github.com/hyperi-io/hyperi-ci/commit/f0efb138097e2f797ac61cd20ee095017a1af913))
+* **quality:** split runner rules from the IaC cap ([c9d0f61](https://github.com/hyperi-io/hyperi-ci/commit/c9d0f619e01db35b52108de525b6343ed83c91f0))
+
 ## [2.17.28](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.27...v2.17.28) (2026-12-11)
 
 ### Bug Fixes
