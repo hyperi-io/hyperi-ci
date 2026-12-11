@@ -134,3 +134,21 @@ fleet:
     workflow: ts-ci.yml
     covers: container custom mode on GHCR
     rehearsal: default
+
+  # The public pool: these run on GitHub-hosted runners because the repo is
+  # public, where every fixture above runs on ARC or Namespace.
+  - name: ci-test-public-python-app
+    repo: ci-test-public
+    caller: ci-test-public-python-app.yml
+    dir: scenarios/ci-test-public-python-app
+    language: python
+    workflow: python-ci.yml
+    covers: the public runner pool (GitHub-hosted ubuntu-24.04)
+
+  - name: ci-test-public-rust-app
+    repo: ci-test-public
+    caller: ci-test-public-rust-app.yml
+    dir: scenarios/ci-test-public-rust-app
+    language: rust
+    workflow: rust-ci.yml
+    covers: the public runner pool for Rust, native deps on GitHub-hosted runners
