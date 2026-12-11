@@ -1643,6 +1643,35 @@ def bench_install_runner_cmd(
     raise typer.Exit(install_runner(root, copy_to=copy_to))
 
 
+@bench_app.command(name="perf-stat")
+def bench_perf_stat_cmd(
+    project_dir: ProjectDirOpt = None,
+    bench: Annotated[
+        list[str] | None,
+        typer.Option("--bench", help="Only this bench target (repeatable)"),
+    ] = None,
+    out: Annotated[
+        Path | None,
+        typer.Option("--out", help="Write the JSON here instead of stdout"),
+    ] = None,
+) -> None:
+    """Count each criterion benchmark's user-space instructions with perf stat.
+
+    Each benchmark runs once (criterion --test), so the count repeats and a PR
+    can be diffed against main. Writes a JSON list of binary, benchmark and
+    instructions. Pin the CPU and hold the bench host yourself.
+    """
+    from hyperi_ci.languages.rust.perf_bench import run
+
+    root = Path(project_dir) if project_dir else Path.cwd()
+    rc, text = run(root, bench or [])
+    if out is not None:
+        out.write_text(text, encoding="utf-8", newline="\n")
+    elif text:
+        typer.echo(text, nl=False)
+    raise typer.Exit(rc)
+
+
 mirror_app = typer.Typer(help="Docker Hub images served from the GHCR mirror")
 app.add_typer(mirror_app, name="mirror")
 
