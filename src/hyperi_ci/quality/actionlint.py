@@ -10,16 +10,23 @@ It checks expressions, contexts, reusable-workflow inputs and secrets, and runs
 ShellCheck over each ``run:`` script when ShellCheck is on PATH. Only
 error-severity findings fail ``blocking`` mode: ShellCheck's info and style
 findings are surfaced as notices.
+
+Every label in the org runner map is passed as a known runner label, because
+actionlint's built-in list lags GitHub's images (it has no ``ubuntu-26.04``).
 """
 
 import re
+import tempfile
 from pathlib import Path
+
+import yaml
 
 from hyperi_ci.common import info
 from hyperi_ci.config import CIConfig
 from hyperi_ci.languages.quality_common import resolve_tool_mode
 from hyperi_ci.native_tools import ci_binary
 from hyperi_ci.quality import findings as fdg
+from hyperi_ci.runner_sync import flatten, source_map
 from hyperi_ci.tools import missing_tool
 
 _CHECKS_URL = "https://github.com/rhysd/actionlint/blob/main/docs/checks.md"
@@ -65,6 +72,21 @@ def parse(stdout: str) -> list[fdg.Finding]:
     return [finding(item) for item in raw if isinstance(item, dict)]
 
 
+def known_labels(root: Path) -> list[str]:
+    """Return the runner map's labels plus any the repo's own actionlint config lists."""
+    labels = {
+        value
+        for path, value in flatten(source_map()).items()
+        if isinstance(value, str) and not path.startswith("jobs.")
+    }
+    for name in ("actionlint.yaml", "actionlint.yml"):
+        own = root / ".github" / name
+        if own.is_file():
+            data = yaml.safe_load(own.read_text(encoding="utf-8")) or {}
+            labels.update((data.get("self-hosted-runner") or {}).get("labels") or [])
+    return sorted(labels)
+
+
 def run(
     config: CIConfig,
     *,
@@ -94,14 +116,29 @@ def run(
 
     rels = [str(p.relative_to(base)) for p in workflows]
     info(f"  actionlint: linting {len(rels)} workflow(s)...")
-    found = fdg.run_check(
-        "actionlint",
-        [exe, "-no-color", "-format", "{{json .}}", *rels],
-        mode,
-        lambda result: parse(result.stdout),
-        timeout=timeout,
-        cwd=base,
-    )
+    with tempfile.TemporaryDirectory(prefix="actionlint-") as tmp:
+        config_file = Path(tmp) / "actionlint.yaml"
+        config_file.write_text(
+            yaml.safe_dump({"self-hosted-runner": {"labels": known_labels(base)}}),
+            encoding="utf-8",
+            newline="\n",
+        )
+        found = fdg.run_check(
+            "actionlint",
+            [
+                exe,
+                "-no-color",
+                "-config-file",
+                str(config_file),
+                "-format",
+                "{{json .}}",
+                *rels,
+            ],
+            mode,
+            lambda result: parse(result.stdout),
+            timeout=timeout,
+            cwd=base,
+        )
     if isinstance(found, int):
         return found
 

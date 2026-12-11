@@ -59,6 +59,24 @@ def test_parse_returns_nothing_for_empty_or_malformed(stdout: str) -> None:
     assert actionlint.parse(stdout) == []
 
 
+@pytest.mark.parametrize(
+    ("own", "label", "known"),
+    [
+        (None, "ubuntu-26.04", True),
+        (None, "arc-native-8x16", True),
+        (None, "my-box", False),
+        ("self-hosted-runner:\n  labels: [my-box]\n", "my-box", True),
+        ("{}\n", "ubuntu-26.04", True),
+    ],
+    ids=["map-github-label", "map-arc-label", "unknown", "repo-config", "empty-config"],
+)
+def test_known_labels(tmp_path: Path, own: str | None, label: str, known: bool) -> None:
+    if own is not None:
+        (tmp_path / ".github").mkdir()
+        (tmp_path / ".github" / "actionlint.yaml").write_text(own, encoding="utf-8")
+    assert (label in actionlint.known_labels(tmp_path)) is known
+
+
 def test_discover_takes_yml_and_yaml_only(tmp_path: Path) -> None:
     workflows = tmp_path / ".github" / "workflows"
     workflows.mkdir(parents=True)
