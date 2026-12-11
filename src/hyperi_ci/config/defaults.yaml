@@ -227,6 +227,9 @@ quality:
   rust:
     fmt: blocking
     clippy: blocking
+    # `cargo clippy --examples` with the test relaxations, never above `clippy`.
+    # Ships `warn` per the ratchet, and goes blocking once the fleet is clean.
+    clippy_examples: warn
     # Public-API break detector for library crates, on the release path only
     # (issue #186). `warn` first per the ratchet; promote at zero violations.
     # `warn` covers a break only: a run that reaches no verdict fails in CI

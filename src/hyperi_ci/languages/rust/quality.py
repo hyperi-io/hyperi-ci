@@ -148,6 +148,24 @@ def _has_lib_target(project_dir: Path | None = None) -> bool:
     return (cwd / "src" / "lib.rs").exists()
 
 
+def _has_example_target(project_dir: Path | None = None) -> bool:
+    """Return True if any workspace package has an example target.
+
+    cargo only warns on ``--examples`` with no example, so the pass is skipped.
+    """
+    cwd = project_dir or Path.cwd()
+    if not (cwd / "Cargo.toml").exists():
+        return False
+    metadata = cargo_metadata(cwd)
+    if metadata is None:
+        return (cwd / "examples").is_dir()
+    for package in metadata.get("packages", []):
+        for target in package.get("targets", []):
+            if "example" in target.get("kind", []):
+                return True
+    return False
+
+
 def _package_lib_map(project_dir: Path | None = None) -> dict[str, bool]:
     """Map each workspace package name to whether it exposes a lib target.
 
@@ -319,6 +337,9 @@ def run_package_check(config: CIConfig) -> bool:
 def run_clippy(config: CIConfig, extra_env: dict[str, str] | None = None) -> bool:
     """Run clippy once per feature set: production code strict, tests and benches relaxed.
 
+    Examples get the relaxed lints in a pass of their own, whose mode is
+    ``quality.rust.clippy_examples`` (``warn`` by default) and never above clippy's.
+
     Args:
         config: Merged CI configuration.
         extra_env: ``RUST_FEATURES`` from the stage.
@@ -334,6 +355,13 @@ def run_clippy(config: CIConfig, extra_env: dict[str, str] | None = None) -> boo
     workspace_args = ["--workspace"] if is_root_package_workspace() else []
     target_args = ["--lib", "--bins"] if _has_lib_target() else ["--bins"]
     deny = ["-D", "warnings", "-D", "clippy::dbg_macro"]
+    examples_mode = (
+        resolve_tool_mode("clippy_examples", config, language="rust", default="warn")
+        if mode != "disabled" and _has_example_target()
+        else "disabled"
+    )
+    if mode == "warn" and examples_mode == "blocking":
+        examples_mode = "warn"
 
     passed = True
     for feature_set in split_feature_sets(features):
@@ -352,6 +380,13 @@ def run_clippy(config: CIConfig, extra_env: dict[str, str] | None = None) -> boo
         allow_flags = [f"-A{rule}" for rule in test_ignore]
         test_cmd.extend(["--", *deny, *allow_flags, *user_allows])
         passed &= run_gate_tool(f"clippy tests ({feature_set})", test_cmd, mode)
+
+        if examples_mode != "disabled":
+            example_cmd = ["cargo", "clippy", *workspace_args, "--examples"]
+            example_cmd.extend(feature_args)
+            example_cmd.extend(["--", *deny, *allow_flags, *user_allows])
+            label = f"clippy examples ({feature_set})"
+            passed &= run_gate_tool(label, example_cmd, examples_mode)
     return passed
 
 

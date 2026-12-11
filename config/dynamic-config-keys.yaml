@@ -40,6 +40,7 @@ keys:
   quality.typescript.osv_scanner: src/hyperi_ci/languages/quality_common.py
   quality.rust.fmt: src/hyperi_ci/languages/quality_common.py
   quality.rust.clippy: src/hyperi_ci/languages/quality_common.py
+  quality.rust.clippy_examples: src/hyperi_ci/languages/quality_common.py
   quality.rust.semver_checks: src/hyperi_ci/languages/quality_common.py
   quality.rust.audit: src/hyperi_ci/languages/quality_common.py
   quality.rust.osv_scanner: src/hyperi_ci/languages/quality_common.py

@@ -90,6 +90,7 @@ _NOT_SECURITY = frozenset(
         "golangci_lint",
         "fmt",
         "clippy",
+        "clippy_examples",
         "feature_matrix_tests",
         "semver_checks",
         "rustdoc",
