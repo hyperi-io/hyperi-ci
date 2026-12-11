@@ -142,6 +142,23 @@ class TestRun:
         cfg = _cfg(runner_rules="blocking")
         assert runner_rules.run([], cfg, root=tmp_path) == 0
 
+    @pytest.mark.parametrize(
+        ("tool", "path", "code"),
+        [
+            ("runner-rules", ".github/workflows/ci.yml", 0),
+            ("runner-rules", ".github/workflows/other.yml", 1),
+            ("blocked-words", ".github/workflows/ci.yml", 1),
+        ],
+        ids=["ignored-path", "other-path", "other-tool"],
+    )
+    def test_an_ignored_workflow_is_not_checked(
+        self, tmp_path: Path, tool: str, path: str, code: int
+    ) -> None:
+        workflow = _workflow(tmp_path, "    runs-on: ubuntu-latest")
+        ignore = [{"tool": tool, "id": path, "reason": "upstream's file in a fork"}]
+        cfg = _cfg(runner_rules="blocking", ignore=ignore)
+        assert runner_rules.run([workflow], cfg, root=tmp_path) == code
+
 
 def test_own_workflows_follow_the_rules() -> None:
     root = Path(__file__).resolve().parents[2]
