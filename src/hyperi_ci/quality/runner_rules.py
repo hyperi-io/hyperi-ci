@@ -16,7 +16,9 @@ A line is flagged when it:
 * names a self-hosted label (``arc-*``, ``nscloud-*``) outside an expression.
 
 A ``# runner-literal: <why>`` comment lets a line name a fixed label. It never
-excuses a ``GH_RUNNER_*`` read or the ``repository.private`` form.
+excuses a ``GH_RUNNER_*`` read or the ``repository.private`` form. A workflow a
+repo cannot edit, such as a fork's upstream file, is left out with a
+``quality.ignore`` entry for ``runner-rules`` whose ``id`` is its repo path.
 """
 
 import re
@@ -26,6 +28,7 @@ from hyperi_ci.common import info
 from hyperi_ci.config import CIConfig
 from hyperi_ci.languages.quality_common import resolve_tool_mode
 from hyperi_ci.quality import findings as fdg
+from hyperi_ci.quality.ignores import for_tool, load_ignores
 
 TOOL = "runner-rules"
 MARKER = "runner-literal:"
@@ -167,9 +170,15 @@ def run(
         info(f"  {TOOL}: no .github/workflows - skipping")
         return 0
 
+    ignored = for_tool(load_ignores(config._raw), TOOL)
+    for entry in ignored:
+        info(f"  {TOOL}: {entry.id} not checked ({entry.reason})")
+    skipped = {entry.id for entry in ignored}
+
     found: list[fdg.Finding] = []
     for path in workflows:
-        found.extend(scan(path, root))
+        if fdg.relpath(path, root) not in skipped:
+            found.extend(scan(path, root))
 
     fdg.report(TOOL, found, mode, sarif_path=sarif_path)
     return fdg.verdict(

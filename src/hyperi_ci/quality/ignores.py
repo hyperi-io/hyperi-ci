@@ -34,7 +34,7 @@ Tool slugs in use:
 * Go:       ``govulncheck``, ``golangci-lint``
 * Docs:     ``diagram-check`` (``id`` is a repo-relative page path)
 * Any:      ``blocked-words`` (``id`` is a repo-relative path the file scan
-  leaves out)
+  leaves out), ``runner-rules`` (``id`` is a repo-relative workflow path)
 * TypeScript: ``pnpm-audit`` (``npm audit`` has no CLI ignore flag;
   use ``package.json`` ``overrides`` instead)
 
