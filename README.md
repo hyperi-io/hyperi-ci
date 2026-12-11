@@ -468,8 +468,8 @@ Which runs build which arches: [docs/runtime/runners.md](docs/runtime/runners.md
 
 ## Contributing
 
-[CONTRIBUTING.md](CONTRIBUTING.md) has the commit format, the DCO sign-off, and
-what a local `hyperi-ci check` green does and does not promise.
+[CONTRIBUTING.md](CONTRIBUTING.md) points at the HyperI contributing guide and
+says what a local `hyperi-ci check` green does and does not promise.
 
 It also carries a **For coding agents** section, which is binding rather than
 advisory: the boy-scout rule for the `ci-test-*` fixtures, the DO-NOT-FIX
