@@ -107,11 +107,11 @@ def test_every_required_arm_compares(repo: Path, tmp_path: Path) -> None:
         rows["W1/a"]["after"],
         rows["W1/a"]["delta_pct"],
     ) == ("100.0", "110.0", "10.000")
-    assert rows["W1/a"]["noise_floor"] == "0.000"
-    assert (rows["W1/a"]["pairs"], rows["W1/a"]["judged_on"]) == (
-        "10.000,10.000,10.000,10.000",
-        "pairs",
+    assert (rows["W1/a"]["noise_floor"], rows["W1/a"]["gate"]) == (
+        "0.000",
+        "gated (no build floor)",
     )
+    assert rows["W1/a"]["pairs"] == "10.000,10.000,10.000,10.000"
     assert rows["W1/a"]["fingerprint"] == "fp-W1/a"
     assert rows["W3/new"]["status"] == "new arm (not in the baseline)"
     assert rows["W1/a"]["before_revision"] == before[:12]
@@ -232,34 +232,43 @@ def test_a_first_baseline_refuses_a_revision_with_a_baseline(
 
 
 @pytest.mark.parametrize(
-    ("before", "after", "noise", "judged", "median", "drift"),
+    ("before", "after", "noise", "median", "split", "verdict"),
     [
         pytest.param(
             [100.0] * 6,
             [101.0, 102.0, 103.0, 104.0, 105.0, 106.0],
             1.5,
-            (1.0, 2.0, 3.0, 4.0, 5.0, 6.0),
             3.5,
             False,
+            "inconclusive",
             id="median-of-six-is-the-middle-two-mean",
         ),
         pytest.param(
             [100.0] * 6,
             [101.0, 102.0, 103.0, 104.0, 105.0, 106.0],
             1.0,
-            (1.0, 2.0, 3.0, 4.0, 5.0, 6.0),
             3.5,
             False,
+            "inconclusive",
             id="halves-apart-by-exactly-the-floor",
         ),
         pytest.param(
             [100.0, 104.0, 100.0, 104.0, 100.0, 104.0],
-            [102.0, 102.0, 102.0, 102.0, 102.0, 102.0],
+            [102.0] * 6,
             0.5,
-            (0.0, 0.0, 0.0),
-            0.0,
+            0.038,
             True,
-            id="steady-drift-judged-on-abba",
+            br.SPLIT,
+            id="steady-drift-is-split",
+        ),
+        pytest.param(
+            [103.0, 100.0, 103.0, 100.0, 103.0, 100.0],
+            [100.0] * 6,
+            0.5,
+            -1.456,
+            True,
+            br.SPLIT,
+            id="interference-on-a1-is-split-never-a-win",
         ),
     ],
 )
@@ -267,13 +276,15 @@ def test_abba_deltas(
     before: list[float],
     after: list[float],
     noise: float,
-    judged: tuple[float, ...],
     median: float,
-    drift: bool,
+    split: bool,
+    verdict: str,
 ) -> None:
     deltas = br.abba_deltas(before, after, noise=noise)
-    assert (deltas.judged, deltas.median, deltas.drift) == (judged, median, drift)
+    assert (round(deltas.median, 3), deltas.split) == (median, split)
     assert len(deltas.pairs) == 6
+    columns = br._delta_columns({"before": before, "after": after}, None, noise, 0.1)
+    assert columns["verdict"] == verdict
 
 
 @pytest.mark.parametrize(
@@ -378,11 +389,178 @@ def test_fingerprints_read_observed_and_result_rows_only() -> None:
         pytest.param('{"id": "c", "record": "result"}', id="result-no-metric"),
         pytest.param('{"id": "d", "record": "teardown"}', id="unknown-record"),
         pytest.param("[1, 2]", id="not-an-object"),
+        pytest.param(
+            json.dumps({**_INVENTORY, "sink_arm": ""}), id="inventory-empty-sink-arm"
+        ),
+        pytest.param(
+            json.dumps({**_ROW, "id": "e", "value": 1, "sink_arm": 7}),
+            id="result-sink-arm-not-text",
+        ),
     ],
 )
 def test_a_malformed_record_fails(line: str) -> None:
     with pytest.raises(BenchConfigError):
         br.fingerprints("BENCH_ROW " + line)
+
+
+_SINK = {"W1/a": {"sink_arm": "W1/sink"}}
+
+
+@pytest.mark.parametrize(
+    ("metric", "judged", "gross"),
+    [
+        pytest.param(
+            "instructions",
+            ("100.0", "40.0", "-60.000"),
+            ("300.0", "250.0", "-16.667"),
+            id="instructions-less-the-sink",
+        ),
+        pytest.param(
+            "task-clock",
+            ("300.0", "250.0", "-16.667"),
+            ("", "", ""),
+            id="cpu-time-judged-whole",
+        ),
+    ],
+)
+def test_a_sink_arm_is_taken_off_instruction_rows_only(
+    repo: Path,
+    tmp_path: Path,
+    metric: str,
+    judged: tuple[str, str, str],
+    gross: tuple[str, str, str],
+) -> None:
+    arms = ["W1/a", "W1/sink"]
+    extra = {"W1/a": {"sink_arm": "W1/sink", "metric": metric}}
+    before = _commit(repo, {"W1/a": 300.0, "W1/sink": 200.0}, arms, extra=extra)
+    after = _commit(repo, {"W1/a": 250.0, "W1/sink": 210.0}, arms, extra=extra)
+    out = tmp_path / "bundle"
+    assert bb.build_only(repo, before, after, out) == 0
+    rc, text = br.reuse(out, repeats=1)
+    assert rc == 0
+    row = _table(text)["W1/a"]
+    assert (row["before"], row["after"], row["delta_pct"]) == judged
+    assert (row["gross_before"], row["gross_after"], row["gross_delta_pct"]) == gross
+    assert row["net_floor"] == ("0.000" if metric == "instructions" else "")
+    assert (row["sink_arm"], row["sink_before"], row["sink_after"]) == (
+        "W1/sink",
+        "200.0",
+        "210.0",
+    )
+    assert _table(text)["W1/sink"]["sink_arm"] == ""
+    written = _table((out / "performance.tsv").read_text(encoding="utf-8"))
+    assert written["W1/a"]["median"] == "250.0"
+
+
+@pytest.mark.parametrize(
+    ("before_values", "after_extra", "status"),
+    [
+        pytest.param(
+            {"W1/a": 300.0},
+            {},
+            "sink arm W1/sink has 0 of 2 reads on before",
+            id="absent",
+        ),
+        pytest.param(
+            {"W1/a": 300.0, "W1/sink": 300.0},
+            {},
+            "before reads at or below sink arm W1/sink",
+            id="at-the-sink",
+        ),
+        pytest.param(
+            {"W1/a": 300.0, "W1/sink": 200.0},
+            {"W1/sink": {"control": True}},
+            "sink arm W1/sink is the workload's control",
+            id="sink-is-the-control",
+        ),
+    ],
+)
+def test_a_sink_arm_that_cannot_be_taken_off_fails(
+    repo: Path,
+    tmp_path: Path,
+    before_values: dict[str, float],
+    after_extra: dict[str, dict],
+    status: str,
+) -> None:
+    before = _commit(repo, before_values, ["W1/a"], extra=_SINK)
+    after = _commit(
+        repo,
+        {"W1/a": 250.0, "W1/sink": 200.0},
+        ["W1/a"],
+        extra={**_SINK, **after_extra},
+    )
+    out = tmp_path / "bundle"
+    assert bb.build_only(repo, before, after, out) == 0
+    rc, text = br.reuse(out, repeats=1)
+    assert rc == 1
+    assert _table(text)["W1/a"]["status"] == status
+
+
+@pytest.mark.parametrize(
+    ("noise", "build", "expected"),
+    [
+        pytest.param(0.5, 0.5, "gated", id="both-under"),
+        pytest.param(1.0, 1.0, "gated", id="at-the-limit"),
+        pytest.param(1.5, 0.2, "ungated (noise floor 1.500% over 1%)", id="noise-over"),
+        pytest.param(0.2, 1.2, "ungated (build floor 1.200% over 1%)", id="build-over"),
+        pytest.param(
+            1.5,
+            1.2,
+            "ungated (noise floor 1.500% and build floor 1.200% over 1%)",
+            id="both-over",
+        ),
+        pytest.param(0.5, None, "gated (no build floor)", id="no-build-floor"),
+        pytest.param(
+            1.5, None, "ungated (noise floor 1.500% over 1%)", id="no-build-noisy"
+        ),
+        pytest.param(None, 0.5, "ungated (no noise floor)", id="no-noise-floor"),
+    ],
+)
+def test_an_arm_is_ungated_by_either_floor(
+    noise: float | None, build: float | None, expected: str
+) -> None:
+    assert br.gate(noise, build) == expected
+
+
+_COUNTS = (200.0, 100.0, 100.0)
+
+
+@pytest.mark.parametrize(
+    ("arm_floors", "sink_floors", "counts", "expected"),
+    [
+        pytest.param((0.5, None), (0.5, None), _COUNTS, 1.5, id="worked-example"),
+        pytest.param((0.2, 0.5), (0.5, 0.1), _COUNTS, 1.5, id="each-larger-floor"),
+        pytest.param((0.0, 0.0), (0.0, 0.0), _COUNTS, 0.0, id="still"),
+        pytest.param(
+            (0.5, 0.1), (0.0, 0.0), (1000.0, 990.0, 10.0), 50.0, id="small-net"
+        ),
+        pytest.param((None, None), (0.5, 0.5), _COUNTS, None, id="no-arm-floor"),
+        pytest.param((0.5, 0.5), (None, None), _COUNTS, None, id="no-sink-floor"),
+    ],
+)
+def test_a_net_row_takes_each_arms_larger_floor(
+    arm_floors: tuple[float | None, float | None],
+    sink_floors: tuple[float | None, float | None],
+    counts: tuple[float, float, float],
+    expected: float | None,
+) -> None:
+    assert br.net_floor(arm_floors, sink_floors, *counts) == expected
+
+
+@pytest.mark.parametrize(
+    ("noise", "build", "net", "expected"),
+    [
+        pytest.param(2.0, 2.0, 0.8, "gated", id="net-under-arm-over"),
+        pytest.param(
+            0.1, 0.1, 1.5, "ungated (net floor 1.500% over 1%)", id="net-over"
+        ),
+        pytest.param(0.1, None, 0.8, "gated (no build floor)", id="net-no-build"),
+    ],
+)
+def test_a_net_row_is_gated_on_its_net_floor(
+    noise: float, build: float | None, net: float, expected: str
+) -> None:
+    assert br.gate(noise, build, net) == expected
 
 
 def test_build_floor_overlay_free_bundle_writes_the_baseline(
@@ -411,7 +589,7 @@ def test_build_floor_overlay_free_bundle_writes_the_baseline(
         "-10.000",
         "-10.000",
     )
-    assert row["verdict"] == "win"
+    assert (row["verdict"], row["gate"]) == ("win", "gated")
     written = _table((out / "performance.tsv").read_text(encoding="utf-8"))
     assert list(next(iter(written.values()))) == list(bt.COLUMNS)
     assert set(written) == {"W1/a", "W1/ctl", "W2/new", "W0/old"}
