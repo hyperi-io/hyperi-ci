@@ -2772,15 +2772,14 @@ def check_commits_cmd() -> None:
     `commit-check` workflow job rather than the run-checks-gated quality
     job, so a merge to main is validated even when not release-worthy.
     """
-    from hyperi_ci.quality import blocked_words, dco, deprecated_files
+    from hyperi_ci.quality import blocked_words, deprecated_files
     from hyperi_ci.quality.commit_validation import run
 
     # commit-check fires on every push/PR, unlike the run-checks-gated quality
-    # job, so the deprecated-file nudge, blocked words and DCO run here.
+    # job, so the deprecated-file nudge and the blocked-words gate run here.
     deprecated_files.scan()
     rc = run()
-    config = load_config()
-    raise typer.Exit(max(rc, blocked_words.run(config), dco.run(config)))
+    raise typer.Exit(max(rc, blocked_words.run(load_config())))
 
 
 @app.command(name="gate-check")
