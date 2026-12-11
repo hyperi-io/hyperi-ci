@@ -191,6 +191,17 @@ build:
 
 ---
 
+## Instruction-count benches (gungraun)
+
+gungraun's harness refuses a `gungraun-runner` of any other version. `hyperi-ci bench install-runner` installs the one the workspace needs:
+
+- The version is the `gungraun` package `cargo metadata` resolves in that job, never a committed Cargo.lock, which a library doesn't have.
+- Each version installs once under `$CARGO_HOME/gungraun-runner/<version>`, so a match installs nothing. `GUNGRAUN_RUNNER` points the harness at it (and goes to `$GITHUB_ENV` in CI).
+- A workspace without gungraun is a no-op, and one that resolves two gungraun versions fails.
+- `--copy-to <dir>` also copies the runner beside a built bench binary, to take both to another host.
+
+It runs the same locally and through `hyperi-ai remote run`.
+
 ## References
 
 - [`rust-tier2.md`](rust-tier2.md) - the Tier 2 opt-in, workload script contract, skipping it for one run, and opting out

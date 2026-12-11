@@ -1616,6 +1616,33 @@ def runner_sync_cmd(
     raise typer.Exit(rc)
 
 
+bench_app = typer.Typer(help="Benchmark tooling for Rust workspaces")
+app.add_typer(bench_app, name="bench")
+
+
+@bench_app.command(name="install-runner")
+def bench_install_runner_cmd(
+    project_dir: ProjectDirOpt = None,
+    copy_to: Annotated[
+        Path | None,
+        typer.Option(
+            "--copy-to", help="Also copy the runner here, beside a bench binary"
+        ),
+    ] = None,
+) -> None:
+    """Install the gungraun-runner matching the workspace's gungraun version.
+
+    The version is what `cargo metadata` resolves. Each version installs under
+    $CARGO_HOME/gungraun-runner/<version>, so a match installs nothing, and
+    GUNGRAUN_RUNNER is exported (to $GITHUB_ENV in CI). A workspace without
+    gungraun is a no-op.
+    """
+    from hyperi_ci.languages.rust.gungraun import install_runner
+
+    root = Path(project_dir) if project_dir else Path.cwd()
+    raise typer.Exit(install_runner(root, copy_to=copy_to))
+
+
 mirror_app = typer.Typer(help="Docker Hub images served from the GHCR mirror")
 app.add_typer(mirror_app, name="mirror")
 
