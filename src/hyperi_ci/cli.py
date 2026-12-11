@@ -1700,6 +1700,35 @@ def bench_perf_stat_cmd(
     raise typer.Exit(rc)
 
 
+@bench_app.command(name="table")
+def bench_table_cmd(
+    out: Annotated[Path, typer.Option("--out", help="The bundle directory")],
+    project_dir: ProjectDirOpt = None,
+    before: Annotated[
+        str | None, typer.Option("--before", help="The baseline revision")
+    ] = None,
+    after: Annotated[
+        str | None, typer.Option("--after", help="The candidate revision")
+    ] = None,
+    build_only: Annotated[
+        bool, typer.Option("--build-only", help="Build both sides into --out")
+    ] = False,
+) -> None:
+    """Build two revisions' benches the same way, into one bundle.
+
+    `--build-only` extracts each revision in turn into one directory, saves
+    its lockfile and bench: block, builds every bench source with --locked and
+    writes executables, runners, fixtures, a manifest and MD5SUMS to --out.
+    """
+    from hyperi_ci.languages.rust.bench_bundle import build_only as build
+
+    if not build_only or not before or not after:
+        typer.echo("bench table needs --before, --after and --build-only", err=True)
+        raise typer.Exit(2)
+    root = Path(project_dir) if project_dir else Path.cwd()
+    raise typer.Exit(build(root, before, after, out))
+
+
 mirror_app = typer.Typer(help="Docker Hub images served from the GHCR mirror")
 app.add_typer(mirror_app, name="mirror")
 
