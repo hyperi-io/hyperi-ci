@@ -234,6 +234,8 @@ bench:
 
 A `BENCH_ROW` line carries `id`, `kind`, `tool`, `build_class`, `n`, `b`, `unit`, `path_label`, `metric` and `value`, and ids are unique in a run. Both shapes are JSON Schemas, so a bad block or line lists every problem with its path. A misspelled key fails too.
 
+`hyperi-ci bench table --before R1 --after R2 --build-only --out DIR` builds both revisions into one bundle: each extracted in turn into one directory, built `--locked`, with each side's runner, fixtures, manifest and MD5SUMS. A `command` source builds into `BENCH_OUT`. `table --reuse DIR` checks the sums, runs both sides interleaved three times under your pin and lease, and writes `DIR/table.tsv`. The required arms are the BEFORE revision's committed `docs/performance.tsv` rows with `required` true, so a candidate that drops an arm fails even if its own TSV drops it too.
+
 ## References
 
 - [`rust-tier2.md`](rust-tier2.md) - the Tier 2 opt-in, workload script contract, skipping it for one run, and opting out

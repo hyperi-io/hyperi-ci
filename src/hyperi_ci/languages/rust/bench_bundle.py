@@ -38,6 +38,8 @@ SIDES = ("before", "after")
 SRC_DIR = ".bench-src"
 MANIFEST = "manifest.json"
 SUMS = "MD5SUMS"
+# The committed baseline, one row an arm a revision (bench standard section 7).
+BASELINE_TSV = "docs/performance.tsv"
 
 
 class BundleError(RuntimeError):
@@ -218,8 +220,9 @@ def build_side(repo: Path, side: Side, out: Path) -> None:
     dest = out / side.name
     shutil.rmtree(dest, ignore_errors=True)
     dest.mkdir(parents=True)
-    for saved in ("Cargo.lock", ".hyperi-ci.yaml"):
+    for saved in ("Cargo.lock", ".hyperi-ci.yaml", BASELINE_TSV):
         if (tree / saved).is_file():
+            (dest / saved).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(tree / saved, dest / saved)
     runner = ""
     for source in block.sources:
