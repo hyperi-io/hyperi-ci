@@ -191,57 +191,6 @@ build:
 
 ---
 
-## Instruction-count benches (gungraun)
-
-gungraun's harness refuses a `gungraun-runner` of any other version. `hyperi-ci bench install-runner` installs the one the workspace needs:
-
-- The version is the `gungraun` package `cargo metadata` resolves in that job, never a committed Cargo.lock, which a library doesn't have.
-- Each version installs once under `$CARGO_HOME/gungraun-runner/<version>`, so a match installs nothing. `GUNGRAUN_RUNNER` points the harness at it (and goes to `$GITHUB_ENV` in CI).
-- Pass the bench features (`--features`, `--all-features`): only the resolve graph for them counts. No gungraun, or two versions, fails.
-- `--copy-to <dir>` also copies the runner beside a built bench binary, to take both to another host.
-
-It runs the same locally and through `hyperi-ai remote run`.
-
-## Instruction counts for criterion benches
-
-`hyperi-ci bench perf-stat` counts each criterion benchmark's user-space instructions (`perf stat -e instructions:u`), with no change to the benches. Criterion picks its iteration count from timing, so a normal run's count moves with load. Each benchmark runs once instead (`<bench> --test --exact <id>`), which repeats: one iteration plus harness start-up, the same on both sides of a diff.
-
-`--package`, `--bench` and `--features` select what builds. It writes a JSON list of `package`, `target`, `benchmark` and `instructions` to stdout or `--out`. An empty result, a failed `--list`, a requested target with no executable, a duplicate id or an uncounted benchmark fails.
-
-On a hybrid CPU perf prints one line per core type. Only the lines for the core types the process is pinned to count, and each must have counted (`cpu_core` for CPU 0 on desktop-ubuntu). Pinning a CPU and holding the bench host are yours: run it under `taskset -c 0` on desktop-ubuntu with its lease held. A `--test` pass carries about 1.4M instructions of criterion start-up, so compare a benchmark only with itself.
-
-## The bench: block
-
-`.hyperi-ci.yaml` names where a repo's bench rows come from, for the bench table verbs. Each source is a gungraun bench, which hyperi-ci builds and reads, or a `command` that builds its own binaries and prints one `BENCH_ROW <json>` line per row.
-
-```yaml
-bench:
-  version: 1
-  profile: release          # the cargo profile every bench builds with
-  fixtures: bench/fixtures  # relative to the repo root
-  control_arm: W0/noop      # its delta checks for drift
-  sources:
-    - kind: gungraun
-      package: grippo-bench
-      target: app
-      features: [fast]
-      default_features: true
-    - kind: command
-      name: vs_crates
-      build: [cargo, bench, --no-run, -p, grippo, --bench, vs_crates]
-      run: [scripts/vs_crates_rows.py]
-```
-
-A `BENCH_ROW` line carries `id`, `kind`, `tool`, `build_class`, `n`, `b`, `unit`, `path_label`, `metric` and `value`, and ids are unique in a run. Both shapes are JSON Schemas, so a bad block or line lists every problem with its path. A misspelled key fails too.
-
-`hyperi-ci bench table --before R1 --after R2 --build-only --out DIR` builds both revisions into one bundle: each extracted in turn into one directory, built `--locked`, with each side's runner, fixtures, manifest and MD5SUMS. A `command` source builds into `BENCH_OUT`. `table --reuse DIR` checks the sums, runs both sides interleaved three times under your pin and lease, and writes `DIR/table.tsv`. The required arms are the BEFORE revision's committed `docs/performance.tsv` rows with `required` true, so a candidate that drops an arm fails even if its own TSV drops it too.
-
-A gungraun row's id is its summary's `module_path::id` (the module path alone when the benchmark has no id). Each arm's `observed` or `result` BENCH_ROW carries a `fingerprint` of the input it read, any JSON scalar compared as text. An arm fails when its two sides report different fingerprints, when one side's repeats disagree, or when a side reports none. `--allow-no-fingerprint` passes the last case with a status note, for a repo that doesn't emit one yet.
-
-Each arm's `verdict` follows the standard on its per-repeat deltas: `pass` below +2%, `owner's call` from +2% to +5%, `rework` above +5%, `inconclusive` otherwise. A `win` needs every delta below zero by more than the larger of the noise floor and the build floor. `--build-floor` builds `--before` twice more in two other paths, and `--reuse` reports their spread as each arm's `build_floor`. Without it a win reads `pass, win unproven`. A control arm (`control: true`, or the block's `control_arm`) that moves past its noise floor makes every verdict inconclusive.
-
-When the two lockfiles resolve different gungraun versions, the older side builds with an overlay that moves only the gungraun crates. The overlay lockfile is saved as `Cargo.overlay.lock`, and `table.tsv` names it. If moving gungraun moves any other entry, the pair is incomparable and the build fails. A clean `--reuse` writes `DIR/performance.tsv`, the AFTER side in the 29 committed columns, ready to review and commit as the next baseline. Pass `--host-class` to fill its CPU class.
-
 ## References
 
 - [`rust-tier2.md`](rust-tier2.md) - the Tier 2 opt-in, workload script contract, skipping it for one run, and opting out
@@ -249,6 +198,7 @@ When the two lockfiles resolve different gungraun versions, the older side build
 - [`rust-troubleshooting.md`](rust-troubleshooting.md) - symptom-to-fix tables and the canary lessons
 - [`rust-local-dev.md`](rust-local-dev.md) - per-project target dirs, sccache, mold, parallelism on your own machine
 - [`rust-python-bindings.md`](rust-python-bindings.md) - maturin wheels, which stay off the CPU floor
+- [`rust-bench.md`](rust-bench.md) - instruction counts, the `bench:` block and the before/after bench table
 - [`pgo-bolt.md`](../runtime/pgo-bolt.md) - how to write a good PGO workload script
 - [`templates/pgo-workload/`](../../templates/pgo-workload/) - reusable workload skeletons
 - [`onboarding.md`](../migration/onboarding.md) - general onboarding to hyperi-ci

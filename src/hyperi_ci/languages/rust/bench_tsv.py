@@ -146,13 +146,25 @@ def row(arm: Arm, manifest: Mapping[str, object], host: Host) -> dict[str, str]:
     }
 
 
-def dropped_rows(baseline: Path) -> list[dict[str, str]]:
-    """Return the baseline's rows that record a dropped arm, carried forward as-is."""
+def _rows(baseline: Path) -> list[dict[str, str]]:
     if not baseline.is_file():
         return []
     with baseline.open(encoding="utf-8", newline="") as handle:
-        rows = list(csv.DictReader(handle, delimiter="\t"))
-    return [r for r in rows if (r.get("dropped_reason") or "").strip()]
+        return list(csv.DictReader(handle, delimiter="\t"))
+
+
+def dropped_rows(baseline: Path) -> list[dict[str, str]]:
+    """Return the baseline's rows that record a dropped arm, carried forward as-is."""
+    return [r for r in _rows(baseline) if (r.get("dropped_reason") or "").strip()]
+
+
+def drop_rows(baseline: Path, drops: Mapping[str, str]) -> list[dict[str, str]]:
+    """Return the baseline's row for each arm the owner approved dropping, with its reason."""
+    return [
+        {**r, "dropped_reason": drops[r["id"]]}
+        for r in _rows(baseline)
+        if r.get("id") in drops
+    ]
 
 
 def render(rows: Sequence[Mapping[str, str]]) -> str:

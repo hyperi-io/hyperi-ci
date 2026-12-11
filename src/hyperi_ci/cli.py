@@ -1738,26 +1738,53 @@ def bench_table_cmd(
             "--host-class", help="CPU class and arch for performance.tsv rows"
         ),
     ] = "",
+    drop: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--drop",
+            help="ID=REASON: a required arm the owner approved dropping (repeatable)",
+        ),
+    ] = None,
+    first_baseline: Annotated[
+        bool,
+        typer.Option(
+            "--first-baseline",
+            help="No baseline yet: require the AFTER side's static inventory",
+        ),
+    ] = False,
 ) -> None:
     """Build two revisions' benches the same way, into one bundle.
 
     `--build-only` extracts each revision in turn into one directory, saves
     its lockfile, bench: block and docs/performance.tsv, builds every bench
     source with --locked and writes executables, runners, fixtures, a manifest
-    and MD5SUMS to --out. `--reuse DIR` checks the sums, runs both sides
-    interleaved three times under the caller's pin, and writes DIR/table.tsv:
-    every required arm of the BEFORE baseline with a status and verdict. A
-    missing arm, or an arm whose two sides report different input fingerprints,
-    fails. `--build-floor` adds two rebuilds of --before for each arm's build
-    floor. A clean comparison writes DIR/performance.tsv, the AFTER side as
-    baseline rows. Older gungraun on one side builds with an overlay that moves
-    only the gungraun crates.
+    and MD5SUMS to --out. `--reuse DIR` checks the sums, runs both sides in
+    three ABBA blocks under the caller's pin, and writes DIR/table.tsv: every
+    required arm of the BEFORE baseline with a status and verdict. A missing
+    arm, or an arm whose two sides report different input fingerprints, fails.
+    `--drop ID=REASON` reports an owner-approved drop as dropped, not missing.
+    `--first-baseline` requires the AFTER side's static inventory instead.
+    `--build-floor` adds two rebuilds of --before for each arm's build floor. A
+    clean comparison writes DIR/performance.tsv, the AFTER side as baseline
+    rows. Older gungraun on one side builds with an overlay that moves only the
+    gungraun crates.
     """
     if reuse is not None:
         from hyperi_ci.languages.rust.bench_reuse import reuse as compare
 
+        drops: dict[str, str] = {}
+        for item in drop or []:
+            arm, sep, why = item.partition("=")
+            if not sep or not arm.strip() or not why.strip():
+                typer.echo(f"--drop needs ID=REASON, got {item!r}", err=True)
+                raise typer.Exit(2)
+            drops[arm.strip()] = why.strip()
         rc, text = compare(
-            reuse, allow_no_fingerprint=allow_no_fingerprint, host_class=host_class
+            reuse,
+            allow_no_fingerprint=allow_no_fingerprint,
+            host_class=host_class,
+            drops=drops,
+            first_baseline=first_baseline,
         )
         if text:
             (reuse / "table.tsv").write_text(text, encoding="utf-8", newline="\n")
