@@ -3,6 +3,15 @@
 Rendered by CI and committed back at the end of a release -- do not edit by
 hand. Release notes also appear on the GitHub Releases page, one per tag.
 
+## [2.17.33](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.32...v2.17.33) (2026-12-11)
+
+### Bug Fixes
+
+* **bench:** add build floor, gungraun overlay and baseline write-back ([a5772c3](https://github.com/hyperi-io/hyperi-ci/commit/a5772c32d50c772af5529d1c3247179383d02c77)), closes [#1099](https://github.com/hyperi-io/hyperi-ci/issues/1099)
+* **bench:** join gungraun by module path and check input fingerprints ([51ce668](https://github.com/hyperi-io/hyperi-ci/commit/51ce668a60f2cef87445253b904ed4a0ffcaf048))
+* **ci:** retry negative-cases clones and PR creates after a GitHub 5xx ([0f15df5](https://github.com/hyperi-io/hyperi-ci/commit/0f15df57c84267badf7dec6f764bad812fce0884)), closes [#1105](https://github.com/hyperi-io/hyperi-ci/issues/1105)
+* **container:** accept any per-arch binary when picking platforms ([a92ca30](https://github.com/hyperi-io/hyperi-ci/commit/a92ca30169cf68c44a341a5af5a3495e17091044)), closes [#1106](https://github.com/hyperi-io/hyperi-ci/issues/1106)
+
 ## [2.17.32](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.31...v2.17.32) (2026-12-11)
 
 ### Bug Fixes
