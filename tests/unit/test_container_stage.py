@@ -300,7 +300,16 @@ def test_a_release_push_exposes_the_image_by_digest(
     assert image.endswith(f":v1.2.3@{digest}")
 
 
-def test_run_validate_only_on_push_to_main(tmp_path: Path, monkeypatch) -> None:
+@pytest.mark.parametrize(
+    "binary",
+    [
+        pytest.param(None, id="named-after-the-directory"),
+        pytest.param("myapp", id="named-after-the-crate"),
+    ],
+)
+def test_run_validate_only_on_push_to_main(
+    tmp_path: Path, monkeypatch, binary: str | None
+) -> None:
     monkeypatch.chdir(tmp_path)
     (tmp_path / "Cargo.toml").write_text(
         '[package]\nname = "myapp"\nversion = "0.1.0"\n'
@@ -313,9 +322,11 @@ def test_run_validate_only_on_push_to_main(tmp_path: Path, monkeypatch) -> None:
     # Simulate hyperi-ci's Build job having produced a single-arch
     # binary (push-to-main behaviour); validate path should constrain
     # buildx to that platform only.
-    image_name = tmp_path.name
+    name = binary or tmp_path.name
     (tmp_path / "dist").mkdir()
-    (tmp_path / "dist" / f"{image_name}-linux-amd64").write_bytes(b"\x7fELF...")
+    (tmp_path / "dist" / f"{name}-linux-amd64").write_bytes(b"\x7fELF...")
+    # A checksum is not a binary, so arm64 stays out.
+    (tmp_path / "dist" / f"{name}-linux-arm64.sha256").write_text("x  y\n")
 
     monkeypatch.setenv("GITHUB_EVENT_NAME", "push")
     monkeypatch.setenv("GITHUB_REF", "refs/heads/main")
