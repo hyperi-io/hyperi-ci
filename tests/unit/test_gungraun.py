@@ -17,10 +17,17 @@ import pytest
 from hyperi_ci.languages.rust import gungraun
 
 
-def _metadata(*versions: str) -> str:
-    packages = [{"name": "serde", "version": "1.0.0"}]
-    packages += [{"name": "gungraun", "version": v} for v in versions]
-    return json.dumps({"packages": packages})
+def _metadata(*versions: str, unresolved: tuple[str, ...] = ()) -> str:
+    """cargo metadata with ``versions`` of gungraun in the resolve graph.
+
+    ``unresolved`` versions are listed as packages but sit outside the graph,
+    as an optional dependency does when its feature is off.
+    """
+    packages = [{"id": "serde-1", "name": "serde", "version": "1.0.0"}]
+    packages += [{"id": f"g-{v}", "name": "gungraun", "version": v} for v in versions]
+    packages += [{"id": f"g-{v}", "name": "gungraun", "version": v} for v in unresolved]
+    nodes = [{"id": "serde-1"}] + [{"id": f"g-{v}"} for v in versions]
+    return json.dumps({"packages": packages, "resolve": {"nodes": nodes}})
 
 
 class _Cargo:
@@ -74,7 +81,16 @@ def _run(
 @pytest.mark.parametrize(
     ("metadata", "installed", "install_ok", "rc", "installs", "exported"),
     [
-        pytest.param(_metadata(), None, True, 0, 0, False, id="no-gungraun-no-op"),
+        pytest.param(_metadata(), None, True, 1, 0, False, id="no-gungraun-fails"),
+        pytest.param(
+            _metadata(unresolved=("0.20.1",)),
+            None,
+            True,
+            1,
+            0,
+            False,
+            id="feature-off-fails",
+        ),
         pytest.param(
             _metadata("0.20.1"), None, True, 0, 1, True, id="missing-installs"
         ),
@@ -158,3 +174,18 @@ def test_github_env_carries_the_runner_path(
     assert _run(monkeypatch, cargo, tmp_path) == 0
     expected = f"{gungraun.RUNNER_ENV}={gungraun.runner_path('0.20.1')}\n"
     assert gh_env.read_text(encoding="utf-8") == expected
+
+
+def test_bench_features_reach_cargo_metadata(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cargo_home: Path
+) -> None:
+    cargo = _Cargo(_metadata("0.20.1"), None, True)
+    seen: list[list[str]] = []
+
+    def recording(cmd: list[str], **kw: object) -> subprocess.CompletedProcess[str]:
+        seen.append(cmd)
+        return cargo(cmd, **kw)
+
+    monkeypatch.setattr(gungraun, "run_cmd", recording)
+    assert gungraun.install_runner(tmp_path, feature_args=["--features", "bench"]) == 0
+    assert seen[0] == ["cargo", "metadata", "--format-version=1", "--features", "bench"]
