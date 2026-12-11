@@ -26,21 +26,25 @@ RUNNER = "gungraun-runner"
 RUNNER_ENV = "GUNGRAUN_RUNNER"
 
 
-def resolved_versions(project_dir: Path) -> set[str] | None:
-    """Return the gungraun versions the workspace resolves, None when cargo fails."""
-    result = run_cmd(
-        ["cargo", "metadata", "--format-version=1"],
-        check=False,
-        capture=True,
-        cwd=project_dir,
-    )
+def resolved_versions(
+    project_dir: Path, feature_args: list[str] | None = None
+) -> set[str] | None:
+    """Return the gungraun versions the workspace resolves, None when cargo fails.
+
+    Only packages in the resolve graph for ``feature_args`` count, so a
+    gungraun behind a bench feature is found only when that feature is on.
+    """
+    cmd = ["cargo", "metadata", "--format-version=1", *(feature_args or [])]
+    result = run_cmd(cmd, check=False, capture=True, cwd=project_dir)
     if result.returncode != 0:
         return None
     metadata = json.loads(result.stdout or "{}")
+    nodes = (metadata.get("resolve") or {}).get("nodes") or []
+    resolved = {node.get("id") for node in nodes}
     return {
         str(package["version"])
         for package in metadata.get("packages", [])
-        if package.get("name") == LIBRARY
+        if package.get("name") == LIBRARY and package.get("id") in resolved
     }
 
 
@@ -61,24 +65,33 @@ def installed_version(binary: Path) -> str | None:
     return words[-1] if words else None
 
 
-def install_runner(project_dir: Path, *, copy_to: Path | None = None) -> int:
+def install_runner(
+    project_dir: Path,
+    *,
+    feature_args: list[str] | None = None,
+    copy_to: Path | None = None,
+) -> int:
     """Install the matching gungraun-runner and export ``GUNGRAUN_RUNNER``.
 
     Args:
         project_dir: The Rust workspace whose gungraun version decides.
+        feature_args: cargo's feature flags for the benches.
         copy_to: Also copy the runner into this directory, beside a bench binary.
 
     Returns:
-        0 when the runner matches or the workspace has no gungraun, else 1.
+        0 when one gungraun version resolves and its runner matches, else 1.
 
     """
-    versions = resolved_versions(project_dir)
+    versions = resolved_versions(project_dir, feature_args)
     if versions is None:
         error(f"  {RUNNER}: cargo metadata failed in {project_dir}")
         return 1
     if not versions:
-        info(f"  {RUNNER}: the workspace does not depend on {LIBRARY}, nothing to do")
-        return 0
+        error(
+            f"  {RUNNER}: the workspace resolves no {LIBRARY} with these features. "
+            "Pass the bench features (--features or --all-features)."
+        )
+        return 1
     if len(versions) > 1:
         error(
             f"  {RUNNER}: the workspace resolves several {LIBRARY} versions: "

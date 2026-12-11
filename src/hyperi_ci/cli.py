@@ -1620,9 +1620,27 @@ bench_app = typer.Typer(help="Benchmark tooling for Rust workspaces")
 app.add_typer(bench_app, name="bench")
 
 
+_BenchFeatures = Annotated[
+    list[str] | None,
+    typer.Option("--features", help="Bench features to enable (repeatable)"),
+]
+_BenchAllFeatures = Annotated[
+    bool, typer.Option("--all-features", help="Enable every feature")
+]
+
+
+def _feature_args(features: list[str] | None, all_features: bool) -> list[str]:
+    """Return cargo's feature flags for the bench verbs."""
+    if all_features:
+        return ["--all-features"]
+    return ["--features", ",".join(features)] if features else []
+
+
 @bench_app.command(name="install-runner")
 def bench_install_runner_cmd(
     project_dir: ProjectDirOpt = None,
+    features: _BenchFeatures = None,
+    all_features: _BenchAllFeatures = False,
     copy_to: Annotated[
         Path | None,
         typer.Option(
@@ -1632,24 +1650,31 @@ def bench_install_runner_cmd(
 ) -> None:
     """Install the gungraun-runner matching the workspace's gungraun version.
 
-    The version is what `cargo metadata` resolves. Each version installs under
-    $CARGO_HOME/gungraun-runner/<version>, so a match installs nothing, and
-    GUNGRAUN_RUNNER is exported (to $GITHUB_ENV in CI). A workspace without
-    gungraun is a no-op.
+    The version is what `cargo metadata` resolves with the bench features.
+    Each version installs under $CARGO_HOME/gungraun-runner/<version>, so a
+    match installs nothing, and GUNGRAUN_RUNNER is exported (to $GITHUB_ENV in
+    CI). No gungraun, or more than one version, fails.
     """
     from hyperi_ci.languages.rust.gungraun import install_runner
 
     root = Path(project_dir) if project_dir else Path.cwd()
-    raise typer.Exit(install_runner(root, copy_to=copy_to))
+    feature_args = _feature_args(features, all_features)
+    raise typer.Exit(install_runner(root, feature_args=feature_args, copy_to=copy_to))
 
 
 @bench_app.command(name="perf-stat")
 def bench_perf_stat_cmd(
     project_dir: ProjectDirOpt = None,
+    package: Annotated[
+        list[str] | None,
+        typer.Option("--package", "-p", help="Only this package (repeatable)"),
+    ] = None,
     bench: Annotated[
         list[str] | None,
         typer.Option("--bench", help="Only this bench target (repeatable)"),
     ] = None,
+    features: _BenchFeatures = None,
+    all_features: _BenchAllFeatures = False,
     out: Annotated[
         Path | None,
         typer.Option("--out", help="Write the JSON here instead of stdout"),
@@ -1658,13 +1683,16 @@ def bench_perf_stat_cmd(
     """Count each criterion benchmark's user-space instructions with perf stat.
 
     Each benchmark runs once (criterion --test), so the count repeats and a PR
-    can be diffed against main. Writes a JSON list of binary, benchmark and
-    instructions. Pin the CPU and hold the bench host yourself.
+    can be diffed against main. Writes a JSON list keyed package, target and
+    benchmark. An empty result, a failed listing, a missing requested target,
+    a duplicate id or an uncounted benchmark fails. Pin the CPU and hold the
+    bench host yourself.
     """
     from hyperi_ci.languages.rust.perf_bench import run
 
     root = Path(project_dir) if project_dir else Path.cwd()
-    rc, text = run(root, bench or [])
+    feature_args = _feature_args(features, all_features)
+    rc, text = run(root, package or [], bench or [], feature_args)
     if out is not None:
         out.write_text(text, encoding="utf-8", newline="\n")
     elif text:

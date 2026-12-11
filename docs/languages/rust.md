@@ -197,7 +197,7 @@ gungraun's harness refuses a `gungraun-runner` of any other version. `hyperi-ci 
 
 - The version is the `gungraun` package `cargo metadata` resolves in that job, never a committed Cargo.lock, which a library doesn't have.
 - Each version installs once under `$CARGO_HOME/gungraun-runner/<version>`, so a match installs nothing. `GUNGRAUN_RUNNER` points the harness at it (and goes to `$GITHUB_ENV` in CI).
-- A workspace without gungraun is a no-op, and one that resolves two gungraun versions fails.
+- Pass the bench features (`--features`, `--all-features`): only the resolve graph for them counts. No gungraun, or two versions, fails.
 - `--copy-to <dir>` also copies the runner beside a built bench binary, to take both to another host.
 
 It runs the same locally and through `hyperi-ai remote run`.
@@ -206,7 +206,9 @@ It runs the same locally and through `hyperi-ai remote run`.
 
 `hyperi-ci bench perf-stat` counts each criterion benchmark's user-space instructions (`perf stat -e instructions:u`), with no change to the benches. Criterion picks its iteration count from timing, so a normal run's count moves with load. Each benchmark runs once instead (`<bench> --test --exact <id>`), which repeats: one iteration plus harness start-up, the same on both sides of a diff.
 
-It writes a JSON list of `binary`, `benchmark` and `instructions` to stdout or `--out`, and `--bench` limits it to named targets. Pinning a CPU and holding the bench host are yours: run it under `taskset -c 0` on desktop-ubuntu with its lease held.
+`--package`, `--bench` and `--features` select what builds. It writes a JSON list of `package`, `target`, `benchmark` and `instructions` to stdout or `--out`. An empty result, a failed `--list`, a requested target with no executable, a duplicate id or an uncounted benchmark fails.
+
+On a hybrid CPU perf prints one line per core type. Only the lines for the core types the process is pinned to count, and each must have counted (`cpu_core` for CPU 0 on desktop-ubuntu). Pinning a CPU and holding the bench host are yours: run it under `taskset -c 0` on desktop-ubuntu with its lease held. A `--test` pass carries about 1.4M instructions of criterion start-up, so compare a benchmark only with itself.
 
 ## References
 
