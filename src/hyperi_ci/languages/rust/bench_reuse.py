@@ -49,7 +49,10 @@ from hyperi_ci.languages.rust.bench_bundle import (
     PROOF,
     RECHECK_SIDES,
     SIDES,
+    SUMS,
+    BundleError,
     check_sums,
+    harness_version,
     missing_lock,
 )
 from hyperi_ci.languages.rust.bench_config import (
@@ -715,6 +718,49 @@ def proof_mismatch(proof: Mapping[str, Mapping[str, int]]) -> str:
         if burnt != bare:
             return f"setup proof: burnt {burnt}, bare {bare} on {host}"
     return ""
+
+
+def proof_reading(
+    side_dir: Path, manifest: Mapping[str, Any], bad: Sequence[str]
+) -> tuple[dict[str, dict[str, int]], str]:
+    """Return the after side's proof fields and why there's no reading.
+
+    On the harness a proof that didn't build, is missing or fails its sums
+    leaves the run unconfirmed and never rejects the bundle. Off the harness
+    there's no proof and the rows stand.
+
+    Args:
+        side_dir: The bundle's after side.
+        manifest: That side's manifest.
+        bad: Its files under ``proof/`` that fail MD5SUMS.
+
+    Returns:
+        The ``counter_floor`` and ``burnt_floor`` fields, and why there's no
+        reading, empty when there is one or the side is off the harness.
+
+    """
+    if manifest.get("proof_error"):
+        return {}, f"no setup proof reading: {manifest['proof_error']}"
+    if bad:
+        return {}, f"no setup proof reading: the proof fails {SUMS}: {', '.join(bad)}"
+    lock = side_dir / LOCK
+    try:
+        on_harness = bool(manifest.get("proof")) or (
+            lock.is_file() and bool(harness_version(lock.read_text(encoding="utf-8")))
+        )
+    except (BundleError, OSError, ValueError, KeyError) as exc:
+        return {}, f"no setup proof reading: {exc}"
+    if not on_harness:
+        repo = manifest.get("repo") or "this repo"
+        warn(f"  bench table: {repo} is not on {HARNESS}: no setup proof")
+        return {}, ""
+    if not (side_dir / PROOF / PROOF).is_file():
+        return {}, "no setup proof reading: the bundle has no proof executable"
+    proof, why = read_proof(side_dir)
+    mismatch = proof_mismatch(proof)
+    if mismatch:
+        warn(f"  bench table: {mismatch}")
+    return proof, why
 
 
 def read_proof(side_dir: Path) -> tuple[dict[str, dict[str, int]], str]:
@@ -2079,6 +2125,8 @@ def reuse(
     sides = (*SIDES, *floors)
     built = (*sides, *rechecks)
     bad = [name for side in built for name in check_sums(out / side)]
+    proof_bad = [name for name in bad if name.startswith(f"after/{PROOF}/")]
+    bad = [name for name in bad if name not in proof_bad]
     if bad:
         error(f"  bench table: the bundle fails its MD5SUMS: {', '.join(bad)}")
         return 1, ""
@@ -2209,18 +2257,7 @@ def reuse(
         line["runner_before"] = manifests["before"]["runner"]
         line["runner_after"] = manifests["after"]["runner"]
         line["overlay"] = overlay
-    proof: dict[str, dict[str, int]] = {}
-    proof_why = ""
-    if manifests["after"].get("proof_error"):
-        proof_why = f"no setup proof reading: {manifests['after']['proof_error']}"
-    elif manifests["after"].get("proof"):
-        proof, proof_why = read_proof(out / "after")
-        mismatch = proof_mismatch(proof)
-        if mismatch:
-            warn(f"  bench table: {mismatch}")
-    else:
-        repo = manifests["after"].get("repo") or "this repo"
-        warn(f"  bench table: {repo} is not on {HARNESS}: no setup proof")
+    proof, proof_why = proof_reading(out / "after", manifests["after"], proof_bad)
     # Before the near-floor pass, which skips an inconclusive row.
     for line in lines:
         if not line.get("verdict"):

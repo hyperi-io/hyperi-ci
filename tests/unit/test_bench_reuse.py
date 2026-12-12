@@ -2638,6 +2638,13 @@ def test_the_setup_proof_reads_the_counter_floor(
     assert filtered == br.PROOF_FILTER
 
 
+def _harness_lock(*versions: str) -> str:
+    blocks = [
+        f'[[package]]\nname = "{bb.HARNESS}"\nversion = "{v}"\n' for v in versions
+    ]
+    return "version = 4\n\n" + "\n".join(blocks)
+
+
 @pytest.mark.parametrize(
     ("fake", "verdict", "floor"),
     [
@@ -2667,6 +2674,27 @@ def test_the_setup_proof_reads_the_counter_floor(
             {},
             id="build-failure-voids-every-verdict",
         ),
+        pytest.param(
+            {"counts": {"bare": 500, "burnt": 500}, "drop": True},
+            "inconclusive (unconfirmed: no setup proof reading:"
+            " the proof fails MD5SUMS: after/proof/proof)",
+            {},
+            id="missing-proof-executable-voids-every-verdict",
+        ),
+        pytest.param(
+            {"lock": _harness_lock("0.5.0")},
+            "inconclusive (unconfirmed: no setup proof reading:"
+            " the bundle has no proof executable)",
+            {},
+            id="harness-bundle-without-a-proof",
+        ),
+        pytest.param(
+            {"lock": _harness_lock("0.4.0", "0.5.0")},
+            "inconclusive (unconfirmed: no setup proof reading: the lockfile"
+            " resolves several grippo-bench-harness: ['0.4.0', '0.5.0'])",
+            {},
+            id="two-harness-versions",
+        ),
         pytest.param(None, None, {}, id="off-the-harness"),
     ],
 )
@@ -2682,13 +2710,23 @@ def test_reuse_reads_the_setup_proof_once_on_after(
     out = tmp_path / "bundle"
     assert _build(repo, before, after, out) == 0
     if fake is not None:
-        built = {"proof": "0.5.0", "proof_error": fake.get("proof_error", "")}
-        if not built["proof_error"]:
-            _proof_side(out / "after", **fake, hostname="bench")
-        manifest_path = out / "after" / bb.MANIFEST
-        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-        manifest_path.write_text(json.dumps({**manifest, **built}), encoding="utf-8")
+        fake = dict(fake)
+        lock = fake.pop("lock", None)
+        drop = fake.pop("drop", False)
+        if lock is not None:
+            (out / "after" / bb.LOCK).write_text(lock, encoding="utf-8")
+        else:
+            built = {"proof": "0.5.0", "proof_error": fake.get("proof_error", "")}
+            if not built["proof_error"]:
+                _proof_side(out / "after", **fake, hostname="bench")
+            manifest_path = out / "after" / bb.MANIFEST
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            manifest_path.write_text(
+                json.dumps({**manifest, **built}), encoding="utf-8"
+            )
         bb.write_sums(out / "after")
+        if drop:
+            (out / "after" / bb.PROOF / bb.PROOF).unlink()
     rc, text = br.reuse(out, repeats=1)
     assert rc == 0
     got = _table(text)["W1/a"]["verdict"]
