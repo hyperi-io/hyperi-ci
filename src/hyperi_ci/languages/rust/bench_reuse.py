@@ -94,8 +94,9 @@ FLOOR_RAISED = "remeasured after opposite-direction recheck"
 EQUIVALENT = "output changed: equivalent"
 EXPECT_DIFFERS = "expected digest differs"
 STATIC_VIEW = bench_tsv.STATIC_VIEW
-# Until the warm-count rule (benchmarks.md, Measurement) is applied, a win says so.
-WARM_UNCHECKED = "warm-count check not run, #1144"
+# A win whose warm-count rise passes this share of the counted saving waits on the
+# owner, so work moved into the warm iteration can't buy it (benchmarks.md, Measurement).
+WARM_RISE_SHARE = 0.05
 # Observed fields that must match across the sides for the arm to compare.
 COMPARABLE = (
     # ``digest`` is the run's sum, which moves with N, so only ``expect`` compares.
@@ -1556,6 +1557,46 @@ def _is_win(verdict: str) -> bool:
     return verdict.startswith("win") or "(win" in verdict
 
 
+def warm_rise(before: Sequence[object], after: Sequence[object]) -> float | None:
+    """Return the after-minus-before warm-count median, None when a read lacks one."""
+    medians = []
+    for counts in (before, after):
+        known = [
+            float(c)
+            for c in counts
+            if isinstance(c, int | float) and not isinstance(c, bool)
+        ]
+        if not known or len(known) != len(counts):
+            return None
+        medians.append(statistics.median(known))
+    return medians[1] - medians[0]
+
+
+def warm_check(line: dict[str, str], rise: float | None, *, harness: bool) -> None:
+    """Print a row's warm-count rise, and hold a win the rise could have bought.
+
+    The counted saving is the divisor times the per-operation delta. A win waits
+    on the owner when the rise passes ``WARM_RISE_SHARE`` of it, or when a
+    Gungraun arm's warm count is unknown on either side.
+    """
+    win = _is_win(line.get("verdict", ""))
+    if rise is None:
+        if win and harness:
+            line["verdict"] += " (warm count unknown, owner's disposition)"
+        return
+    if rise <= 0:
+        return
+    line["status"] += f" (warm-count rise {rise:+.0f})"
+    if not win:
+        return
+    saving = float(line["n"]) * float(line["before"]) * -float(line["delta_pct"]) / 100
+    if rise > WARM_RISE_SHARE * saving:
+        line["verdict"] += (
+            f" (warm-count rise over {WARM_RISE_SHARE:.0%} of the"
+            f" {saving:.0f} saved, owner's disposition)"
+        )
+
+
 def read_log(
     out: Path,
     run: bench_tsv.Run,
@@ -1843,8 +1884,14 @@ def reuse(
         log["floor_raises"] = floor_raises(lines, runs, recheck_runs, floors, sink_ids)
         raised = {r["arm"]: r["to"] for r in log["floor_raises"]}
     for line in lines:
-        if _is_win(line.get("verdict", "")):
-            line["status"] += f" ({WARM_UNCHECKED})"
+        meta = runs.meta["after"].get(line["id"], {})
+        if meta.get("cold") is True:
+            continue
+        rise = warm_rise(
+            runs.warm.get("before", {}).get(line["id"], []),
+            runs.warm["after"].get(line["id"], []),
+        )
+        warm_check(line, rise, harness=str(meta.get("source")) in gungraun)
     if recheck_runs is not None:
         log["reads"] += read_log(out, run, recheck_runs, sink_ids, gungraun)["reads"]
         _save_reads(out, run, log)

@@ -744,6 +744,85 @@ def test_a_row_stays_provisional_until_each_condition_closes(
 
 
 @pytest.mark.parametrize(
+    ("before", "after", "verdict", "harness", "want_verdict", "want_status"),
+    [
+        # n 10, before 100, delta -10%: 100 instructions saved, so 5 is the limit.
+        pytest.param(
+            [1000] * 2,
+            [1006] * 2,
+            "win",
+            True,
+            "win (warm-count rise over 5% of the 100 saved, owner's disposition)",
+            "ok (warm-count rise +6)",
+            id="rise-over-5pct-holds-the-win",
+        ),
+        pytest.param(
+            [1000] * 2,
+            [1005] * 2,
+            "win",
+            True,
+            "win",
+            "ok (warm-count rise +5)",
+            id="rise-at-5pct-keeps-the-win",
+        ),
+        pytest.param(
+            [1000] * 2,
+            [990] * 2,
+            "win",
+            True,
+            "win",
+            "ok",
+            id="a-fall-prints-nothing",
+        ),
+        pytest.param(
+            [1000] * 2,
+            [1500] * 2,
+            "pass",
+            True,
+            "pass",
+            "ok (warm-count rise +500)",
+            id="a-non-win-only-prints-its-rise",
+        ),
+        pytest.param(
+            [1000, None],
+            [1000] * 2,
+            "win",
+            True,
+            "win (warm count unknown, owner's disposition)",
+            "ok",
+            id="a-gungraun-gap-holds-the-win",
+        ),
+        pytest.param(
+            [],
+            [],
+            "win",
+            False,
+            "win",
+            "ok",
+            id="a-command-row-with-none-keeps-its-win",
+        ),
+    ],
+)
+def test_a_warm_count_rise_over_5pct_of_saving_holds_a_win(
+    before: list[object],
+    after: list[object],
+    verdict: str,
+    harness: bool,
+    want_verdict: str,
+    want_status: str,
+) -> None:
+    line = {
+        "verdict": verdict,
+        "status": "ok",
+        "n": "10",
+        "before": "100.0",
+        "delta_pct": "-10.000",
+    }
+    br.warm_check(line, br.warm_rise(before, after), harness=harness)
+    assert (line["verdict"], line["status"]) == (want_verdict, want_status)
+
+
+@pytest.mark.parametrize(
     ("counts", "cold", "expected"),
     [
         pytest.param((10, 12, 11), None, "11", id="median"),
@@ -1622,14 +1701,21 @@ def test_build_floor_overlay_free_bundle_writes_the_baseline(
         repo,
         {"W1/a": 100.0, "W1/ctl": 50.0},
         ["W1/a", "W1/ctl"],
-        extra={"W1/a": {"digest": "d1"}},
+        extra={"W1/a": {"digest": "d1", "warm_count": 1000}},
         dropped={"W0/old": "merged into W1/a"},
     )
     after = _commit(
         repo,
         {"W1/a": 90.0, "W1/ctl": 50.0, "W2/new": 7.0},
         ["W1/a"],
-        extra={"W1/a": {"workload": "W1", "digest": "d1", "allocator": "mimalloc"}},
+        extra={
+            "W1/a": {
+                "workload": "W1",
+                "digest": "d1",
+                "allocator": "mimalloc",
+                "warm_count": 1006,
+            }
+        },
     )
     out = tmp_path / "bundle"
     assert bb.build_only(repo, before, after, out, build_floor=True) == 0
@@ -1642,9 +1728,13 @@ def test_build_floor_overlay_free_bundle_writes_the_baseline(
         "-10.000",
         "-10.000",
     )
-    assert (row["verdict"], row["gate"]) == ("win", "gated")
-    assert row["status"].endswith(f"({br.WARM_UNCHECKED})")
-    assert br.WARM_UNCHECKED not in _table(text)["W1/ctl"]["status"]
+    # 10 operations at 100 less 10% save 100, and the warm count rose 6 of them.
+    assert (row["verdict"], row["gate"]) == (
+        "win (warm-count rise over 5% of the 100 saved, owner's disposition)",
+        "gated",
+    )
+    assert row["status"].endswith("(warm-count rise +6)")
+    assert "warm-count" not in _table(text)["W1/ctl"]["status"]
     written = _table((out / "performance.tsv").read_text(encoding="utf-8"))
     assert list(next(iter(written.values()))) == list(bt.COLUMNS)
     assert set(written) == {"W1/a", "W1/ctl", "W2/new", "W0/old"}
