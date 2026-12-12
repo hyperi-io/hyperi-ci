@@ -47,6 +47,10 @@ class TestSettings:
                 WatchSettings(0, 1),
             ),
             ({"enabled": True, "abort_stall_percent": 100}, WatchSettings(100, 4)),
+            (
+                {"enabled": True, "abort_min_anon_refault_mib": 64},
+                WatchSettings(50, 4, 20, 64),
+            ),
         ],
     )
     def test_reads_the_config(
@@ -77,6 +81,9 @@ class TestSettings:
             ("abort_after_samples", None),
             ("abort_below_available_percent", 0),
             ("abort_below_available_percent", 101),
+            ("abort_min_anon_refault_mib", 0),
+            ("abort_min_anon_refault_mib", "64"),
+            ("abort_min_anon_refault_mib", True),
         ],
     )
     def test_rejects_a_bad_threshold(
@@ -248,15 +255,21 @@ class TestWatch:
         assert len(errors) == int(aborts)
 
     @pytest.mark.parametrize(
-        ("refaults", "aborts"),
+        ("refaults", "mib", "aborts"),
         [
-            pytest.param([(50_000, 9_000), (80_000, 9_000)], True, id="swap-thrash"),
-            pytest.param([(0, 90_000), (3, 120_000)], False, id="page-cache-only"),
-            pytest.param([(0, 0), (0, 0)], False, id="neither"),
-            pytest.param([(255, 0), (255, 0)], False, id="under-the-floor"),
-            pytest.param([(256, 0), (256, 0)], True, id="at-the-floor"),
-            pytest.param([(50_000, 0), (0, 50_000)], False, id="thrash-then-reclaim"),
-            pytest.param([None, None], True, id="unreadable"),
+            pytest.param([(50_000, 9_000), (80_000, 9_000)], 1, True, id="swap-thrash"),
+            pytest.param([(0, 90_000), (3, 120_000)], 1, False, id="page-cache-only"),
+            pytest.param([(0, 0), (0, 0)], 1, False, id="neither"),
+            pytest.param([(255, 0), (255, 0)], 1, False, id="under-the-floor"),
+            pytest.param([(256, 0), (256, 0)], 1, True, id="at-the-floor"),
+            pytest.param(
+                [(50_000, 0), (0, 50_000)], 1, False, id="thrash-then-reclaim"
+            ),
+            pytest.param([None, None], 1, True, id="unreadable"),
+            pytest.param([(2435, 331), (1328, 56)], 64, False, id="link-under-64mib"),
+            pytest.param([(16_383, 0), (16_383, 0)], 64, False, id="under-64mib"),
+            pytest.param([(16_384, 0), (16_384, 0)], 64, True, id="at-64mib"),
+            pytest.param([None, None], 64, True, id="unreadable-at-64mib"),
         ],
     )
     def test_a_stall_counts_only_while_swapped_pages_come_back(
@@ -264,13 +277,15 @@ class TestWatch:
         tmp_path: Path,
         monkeypatch: pytest.MonkeyPatch,
         refaults: list[tuple[int, int] | None],
+        mib: int,
         aborts: bool,
     ) -> None:
         """Page-cache refaults alone are reclaim, and anon refaults are thrash."""
+        monkeypatch.setattr(memwatch.mmap, "PAGESIZE", 4096)
         watch, kills, _said, errors = _run(
             tmp_path,
             monkeypatch,
-            WatchSettings(30, 2, 100),
+            WatchSettings(30, 2, 100, mib),
             [100, 100],
             available=int(13.2 * 1024**3),
             total=int(15.3 * 1024**3),
