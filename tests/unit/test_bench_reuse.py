@@ -513,14 +513,14 @@ _HOST = {"hostname": "bench", "cpu_model": "i7-1255U", "kernel": "7.0.0"}
         ),
         pytest.param(
             {},
-            {"state_digest": "s1", "cold": True},
+            {"state_digest": "s1", bt.STATIC_COLD: True},
             "pass",
             ("none", "none"),
             id="baseline-predates-the-fields",
         ),
         pytest.param(
-            {"end_state_digest": "e1", "cold": False},
-            {"end_state_digest": "e2", "cold": True},
+            {"end_state_digest": "e1", bt.STATIC_COLD: False},
+            {"end_state_digest": "e2", bt.STATIC_COLD: True},
             f"incomparable (end state digest differs, cold flag differs): {_NEW}",
             ("none", "none"),
             id="end-state-and-cold",
@@ -612,8 +612,8 @@ def test_an_arm_compares_only_when_its_sides_match(
             id="expect-only",
         ),
         pytest.param(
-            {"expect": 1, "cold": False},
-            {"expect": 2, "cold": True},
+            {"expect": 1, bt.STATIC_COLD: False},
+            {"expect": 2, bt.STATIC_COLD: True},
             (
                 f"incomparable (expected digest differs, cold flag differs): {_NEW}",
                 None,
@@ -864,20 +864,20 @@ def test_a_warm_count_rise_over_5pct_of_saving_holds_a_win(
 
 
 @pytest.mark.parametrize(
-    ("counts", "cold", "expected"),
+    ("counts", "meta", "expected"),
     [
-        pytest.param((10, 12, 11), None, "11", id="median"),
-        pytest.param((10, 11), None, "10.5", id="even-count"),
-        pytest.param((10, None, 12), None, "", id="a-read-without-one"),
-        pytest.param((), None, "", id="none-reported"),
-        pytest.param((10, 12, 11), True, "", id="cold-row"),
-        pytest.param((True, 12, 11), None, "", id="a-bool-is-not-a-count"),
+        pytest.param((10, 12, 11), {}, "11", id="median"),
+        pytest.param((10, 11), {}, "10.5", id="even-count"),
+        pytest.param((10, None, 12), {}, "", id="a-read-without-one"),
+        pytest.param((), {}, "", id="none-reported"),
+        pytest.param((10, 12, 11), {bt.STATIC_COLD: True}, "", id="cold-row"),
+        pytest.param((10, 12, 11), {"cold": True}, "11", id="observed-cold-alone"),
+        pytest.param((True, 12, 11), {}, "", id="a-bool-is-not-a-count"),
     ],
 )
 def test_the_warm_count_is_the_reads_median(
-    counts: tuple, cold: bool | None, expected: str
+    counts: tuple, meta: dict, expected: str
 ) -> None:
-    meta = {} if cold is None else {"cold": cold}
     assert bt.warm_count(bt.Arm("W1/a", [1.0], meta, warm_counts=counts)) == expected
 
 
@@ -901,7 +901,7 @@ _KNOWN = {
     "expect": 1,
     "state_digest": "s",
     "end_state_digest": "e",
-    "cold": False,
+    bt.STATIC_COLD: False,
     "resettable": True,
     "view_id": "none",
 }
@@ -924,7 +924,7 @@ _KNOWN = {
             id="view-id",
         ),
         pytest.param(
-            {**_KNOWN, "cold": None, "expect": None},
+            {**_KNOWN, bt.STATIC_COLD: None, "expect": None},
             _KNOWN,
             ["expected digest unknown on before", "cold flag unknown on before"],
             id="older-harness",
@@ -1249,10 +1249,10 @@ def test_a_harness_older_than_cpus_never_asks_for_a_rerun(
     [
         pytest.param({}, {"state_digest": "s1"}, [], id="absent-present"),
         pytest.param({"state_digest": "s1"}, {}, [], id="present-absent"),
-        pytest.param({"cold": True}, {"cold": True}, [], id="equal"),
+        pytest.param({bt.STATIC_COLD: True}, {bt.STATIC_COLD: True}, [], id="equal"),
         pytest.param(
-            {"cold": False, "resettable": True},
-            {"cold": True, "resettable": True},
+            {bt.STATIC_COLD: False, "resettable": True},
+            {bt.STATIC_COLD: True, "resettable": True},
             ["cold flag differs"],
             id="differing",
         ),
@@ -2446,19 +2446,25 @@ keys = {"W1/a": "instr::app::f::a", "W1/c": "instr::app::f::c"}
 wanted = pattern.replace("\\\\", "")
 run = [i for i, k in keys.items() if not pattern or k == wanted]
 ns = {"W1/a": 4, "W1/c": fake.get("cold_n", 1)}
+static = fake.get("inventory_cold", {"W1/a": False, "W1/c": True})
 inventory = [{"id": i, "kind": "w", "tool": "gungraun", "build_class": "bench",
               "n": ns[i], "b": 1, "unit": "record", "workload": "W1", "bench_key": k}
              for i, k in keys.items()]
+for row in inventory:
+    if row["id"] in static:
+        row["cold"] = static[row["id"]]
 (home / "app-inventory.jsonl").write_text(
     "".join(json.dumps(r) + "\\n" for r in inventory))
 for row_id in run:
     cold = row_id == "W1/c" and call != fake.get("flip_at")
     ticks = fake["ticks"] if row_id == "W1/c" else 412
-    observed = {"record": "observed", "id": row_id, "cold": cold,
+    observed = {"record": "observed", "id": row_id,
                 "fingerprint": "f2" if call == fake.get("print_at") else "f1",
                 "cpus": [{"cpu": fake.get("cpus", {}).get(str(call), 0),
                           "sibling_cpu": 1, "interval_ticks": ticks,
                           "sibling_busy_ticks": 1}]}
+    if fake.get("observed_cold", True):
+        observed["cold"] = cold
     with open(os.environ["BENCH_ROWS_FILE"], "a") as rows:
         rows.write("BENCH_ROW " + json.dumps(observed) + "\\n")
     module, _, bench_id = keys[row_id].rpartition("::")
@@ -2545,12 +2551,78 @@ def test_only_the_integer_1_is_a_cold_n(meta: dict, shown: str | None) -> None:
     assert str(caught.value) == f"W1/c is cold with n {shown}: a cold arm runs n 1"
 
 
-def test_a_cold_arm_with_n_4_fails_before_any_read(tmp_path: Path) -> None:
-    side = _cold_side(tmp_path, ticks=400, cold_n=4)
+_WARM_SAYS_COLD = "W1/c observed cold true, its static inventory says false"
+_COLD_SAYS_WARM = "W1/c observed cold false, its static inventory says true"
+
+
+@pytest.mark.parametrize(
+    ("fake", "message", "calls"),
+    [
+        pytest.param(
+            {"ticks": 400, "cold_n": 4},
+            "W1/c is cold with n 4: a cold arm runs n 1",
+            1,
+            id="n-4",
+        ),
+        pytest.param(
+            {"ticks": 400, "flip_at": 1}, _COLD_SAYS_WARM, 1, id="observed-warm"
+        ),
+        pytest.param(
+            {"ticks": 400, "inventory_cold": {"W1/a": False, "W1/c": False}},
+            _WARM_SAYS_COLD,
+            1,
+            id="inventory-warm",
+        ),
+        pytest.param(
+            {"ticks": 400, "inventory_cold": {}},
+            _WARM_SAYS_COLD,
+            1,
+            id="no-flag-reads-warm",
+        ),
+        pytest.param(
+            {"ticks": 150, "flip_at": 3}, _COLD_SAYS_WARM, 3, id="a-process-flips"
+        ),
+        pytest.param(
+            {"ticks": 400, "inventory_cold": {"W1/a": False, "W1/c": "yes"}},
+            'W1/c\'s inventory cold is "yes", not a boolean',
+            1,
+            id="string",
+        ),
+        pytest.param(
+            {"ticks": 400, "inventory_cold": {"W1/a": 0, "W1/c": True}},
+            "W1/a's inventory cold is 0, not a boolean",
+            1,
+            id="zero",
+        ),
+        pytest.param(
+            {"ticks": 400, "inventory_cold": {"W1/a": None, "W1/c": True}},
+            "W1/a's inventory cold is null, not a boolean",
+            1,
+            id="null",
+        ),
+    ],
+)
+def test_the_inventory_alone_marks_an_arm_cold(
+    tmp_path: Path, fake: dict, message: str, calls: int
+) -> None:
+    side = _cold_side(tmp_path, **fake)
     with pytest.raises(br.ReuseError) as caught:
         br.run_side(side, br._block(side), br.ColdPlan())
-    assert str(caught.value) == "W1/c is cold with n 4: a cold arm runs n 1"
-    assert _calls(side) == [""]
+    assert str(caught.value) == message
+    assert len(_calls(side)) == calls
+
+
+def test_an_arm_with_no_observed_flag_is_cold_by_its_inventory(
+    tmp_path: Path,
+) -> None:
+    side = _cold_side(tmp_path, ticks=400, observed_cold=False)
+    plan = br.ColdPlan()
+    run = br.run_side(side, br._block(side), plan)
+    assert _calls(side) == ["", _COLD_KEY]
+    assert plan.processes == {"W1/c": 1}
+    assert "cold" not in run.meta["W1/c"]
+    assert bt.is_cold(run.meta["W1/c"])
+    assert not bt.is_cold(run.meta["W1/a"])
 
 
 @pytest.mark.parametrize(
@@ -2748,12 +2820,6 @@ def test_reuse_regrows_a_short_cold_arm_and_records_one_below_the_floor(
             br.ColdPlan({}, frozenset({"W1/c"})),
             "W1/c is cold and before's baseline records no process count",
             id="required-arm-without-p",
-        ),
-        pytest.param(
-            {"ticks": 150, "flip_at": 3},
-            br.ColdPlan(),
-            "after: W1/c's cold flag changed by process",
-            id="cold-flag-flips",
         ),
         pytest.param(
             {"ticks": 150, "print_at": 3},
