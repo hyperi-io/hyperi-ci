@@ -14,10 +14,12 @@ import pytest
 from hyperi_ci.memory import (
     GIB,
     MemoryStall,
+    Refaults,
     cgroup_v1_limit,
     cgroup_v2_limit,
     cgroup_v2_memory_stall,
     cgroup_v2_peak,
+    cgroup_v2_refaults,
     cgroup_v2_swap_peak,
     memory_limit,
     swap_used,
@@ -294,6 +296,33 @@ class TestCgroupV2MemoryStall:
         if events is not None:
             _write(root / "job" / "memory.events", events)
         assert cgroup_v2_memory_stall(root, _proc_cgroup(tmp_path, "/job")) == expected
+
+    @pytest.mark.parametrize(
+        ("stat", "expected"),
+        [
+            pytest.param(
+                "anon 1024\nworkingset_refault_anon 7\nworkingset_refault_file 9\n",
+                Refaults(7, 9),
+                id="split-counters",
+            ),
+            pytest.param("workingset_refault 16\n", None, id="pre-5.9-kernel"),
+            pytest.param("workingset_refault_anon 7\n", None, id="no-file-line"),
+            pytest.param(
+                "workingset_refault_anon x\nworkingset_refault_file 9\n",
+                None,
+                id="non-numeric",
+            ),
+            pytest.param(None, None, id="no-stat-file"),
+        ],
+    )
+    def test_reads_refaults(
+        self, tmp_path: Path, stat: str | None, expected: Refaults | None
+    ) -> None:
+        root = tmp_path / "cg"
+        (root / "job").mkdir(parents=True)
+        if stat is not None:
+            _write(root / "job" / "memory.stat", stat)
+        assert cgroup_v2_refaults(root, _proc_cgroup(tmp_path, "/job")) == expected
 
     def test_no_proc_file_reads_the_root(self, tmp_path: Path) -> None:
         root = tmp_path / "cg"

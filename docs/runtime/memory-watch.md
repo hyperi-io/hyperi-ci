@@ -16,13 +16,18 @@ test:
 Every 30s it logs one line:
 
 ```text
-memory watch 90s: 1.2 GiB available, swap 6.3 GiB used, full stall 62%; largest: <5 processes by RSS>
+memory watch 90s: 1.2 GiB available, swap 6.3 GiB used, full stall 62%, refaults 48211 anon, 9032 file; largest: <5 processes by RSS>
 ```
 
 Available is the smaller of the host's `MemAvailable` and the cgroup's headroom under its `memory.max` or `memory.high`. The host figure counts page cache as free and `memory.high` counts it as used, so a throttled cgroup stalls with the host figure high.
 
 Full stall is the share of the interval every task in the cgroup was waiting on memory (PSI "full"), read from the cgroup's `memory.pressure`. A kernel without PSI logs `no PSI` and never stops.
 
-A heartbeat counts toward a stop only while available memory is under `abort_below_available_percent` of the memory limit, the smaller of the cgroup limit and total RAM. Direct reclaim and compaction stall tasks with plenty free, and that is not the thrash that loses a runner. An unknown limit counts on the stall alone.
+Refaults are the pages the cgroup faulted back in over the interval, from `workingset_refault_anon` and `workingset_refault_file` in its `memory.stat`. Anon pages come back from swap, so a climb there is thrash. File pages come back from disk, and a climb there alone is page-cache reclaim, which a link step under rust-lld stalls on with swap flat.
+
+A stalled heartbeat counts toward a stop only when both hold:
+
+- at least 256 anon pages (1 MiB) came back over the interval. A kernel before 5.9 has no split counters, logs `refaults unknown` and counts on the stall alone
+- available memory is under `abort_below_available_percent` of the memory limit, the smaller of the cgroup limit and total RAM. Direct reclaim and compaction stall tasks with plenty free. An unknown limit counts on the stall alone
 
 After `abort_after_samples` heartbeats in a row that count, the watch SIGTERMs the test command and everything under it. A heartbeat later it SIGKILLs anything left, and the stage fails naming the setting. The defaults stop a run after 2 minutes with tasks stalled half the time, which a healthy run never reaches.
