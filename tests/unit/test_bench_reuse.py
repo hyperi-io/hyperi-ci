@@ -366,6 +366,7 @@ def test_both_sides_must_read_the_same_input(
 
 _NEW = "new baseline, owner's disposition"
 _VIEWS = "view ids differ, owner's disposition"
+_HOST = {"hostname": "bench", "cpu_model": "i7-1255U", "kernel": "7.0.0"}
 
 
 @pytest.mark.parametrize(
@@ -418,6 +419,13 @@ _VIEWS = "view ids differ, owner's disposition"
         ),
         pytest.param(
             {"view_id": "none"}, {}, "pass", ("none", "none"), id="none-is-no-view"
+        ),
+        pytest.param(
+            {"host": _HOST},
+            {"host": {**_HOST, "hostname": "mule"}},
+            f"incomparable (host differs): {_NEW}",
+            ("none", "none"),
+            id="host-differs",
         ),
     ],
 )
@@ -772,6 +780,19 @@ def test_a_harness_older_than_cpus_never_asks_for_a_rerun(
             id="differing",
         ),
         pytest.param({}, {}, [], id="absent-absent"),
+        pytest.param(
+            {"host": _HOST},
+            {"host": {**_HOST, "kernel": "6.9.0"}},
+            ["host differs"],
+            id="host-differs",
+        ),
+        pytest.param(
+            {"host": _HOST},
+            {"host": dict(reversed(_HOST.items()))},
+            [],
+            id="host-same-in-another-key-order",
+        ),
+        pytest.param({}, {"host": _HOST}, [], id="host-absent-takes-the-jobs"),
     ],
 )
 def test_only_a_field_both_sides_report_can_differ(
@@ -895,6 +916,23 @@ def test_fingerprints_read_observed_and_result_rows_only() -> None:
                 }
             ),
             id="observed-sibling-without-busy",
+        ),
+        pytest.param(
+            json.dumps(
+                {
+                    "id": "k",
+                    "record": "observed",
+                    "fingerprint": 1,
+                    "host": {"hostname": "bench", "cpu_model": "i7"},
+                }
+            ),
+            id="observed-host-without-kernel",
+        ),
+        pytest.param(
+            json.dumps(
+                {"id": "l", "record": "observed", "fingerprint": 1, "host": "bench"}
+            ),
+            id="observed-host-not-an-object",
         ),
     ],
 )

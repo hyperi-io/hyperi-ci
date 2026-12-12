@@ -89,6 +89,7 @@ COMPARABLE = (
     ("end_state_digest", "end state digest"),
     ("cold", "cold flag"),
     ("resettable", "resettable flag"),
+    ("host", "host"),
 )
 NO_VIEW = "none"
 INCOMPARABLE = "incomparable"
@@ -505,6 +506,8 @@ def _field(meta: Mapping[str, Any], key: str) -> str:
     value = meta.get(key)
     if isinstance(value, bool):
         return str(value).lower()
+    if isinstance(value, Mapping):
+        return json.dumps(value, sort_keys=True)
     return "" if value is None else str(value)
 
 
