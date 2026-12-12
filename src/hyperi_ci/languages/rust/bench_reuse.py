@@ -1086,8 +1086,8 @@ def _judge(
     if rise is not None:
         line["verdict"] = rise
     if line["view_id_before"] != line["view_id_after"]:
-        judged = line["verdict"] if net else "not judged"
-        line["verdict"] = f"{judged} (view ids differ, owner's disposition)"
+        shown = line["verdict"] if net else "not judged"
+        line["verdict"] = f"{shown} (view ids differ, owner's disposition)"
     elif meta.get("resettable") is False:
         median = abba_deltas(reads["before"], reads["after"], noise or 0.0).median
         if median >= NON_RESETTABLE_DISPOSITION:
@@ -1376,15 +1376,15 @@ def reuse(
     sink_ids = {
         str(m["sink_arm"]) for m in runs.meta["after"].values() if m.get("sink_arm")
     }
-    compared = {a.id for a in arms}
+    arm_ids = {a.id for a in arms}
     named = {
         str(m["sink_arm"])
         for i, m in runs.meta["after"].items()
-        if i in compared and m.get("sink_arm")
+        if i in arm_ids and m.get("sink_arm")
     }
     sinks = [
         Arm(i, str(runs.meta["after"].get(i, {}).get("unit", "")), required=False)
-        for i in sorted(named - compared - set(drops))
+        for i in sorted(named - arm_ids - set(drops))
     ]
     for arm in [*arms, *sinks]:
         compared = _compare(
