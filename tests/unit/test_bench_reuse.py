@@ -351,6 +351,133 @@ def test_both_sides_must_read_the_same_input(
     assert _table(text)["W1/a"]["status"] == status
 
 
+_NEW = "new baseline, owner's disposition"
+_VIEWS = "view ids differ, owner's disposition"
+
+
+@pytest.mark.parametrize(
+    ("before_extra", "after_extra", "verdict", "views"),
+    [
+        pytest.param(
+            {"digest": "d1"}, {"digest": "d1"}, "pass", ("none", "none"), id="equal"
+        ),
+        pytest.param(
+            {"digest": "d1"},
+            {"digest": "d2"},
+            f"incomparable (expected digest differs): {_NEW}",
+            ("none", "none"),
+            id="digest-differs",
+        ),
+        pytest.param(
+            {},
+            {"state_digest": "s1", "cold": True},
+            "pass",
+            ("none", "none"),
+            id="baseline-predates-the-fields",
+        ),
+        pytest.param(
+            {"end_state_digest": "e1", "cold": False},
+            {"end_state_digest": "e2", "cold": True},
+            f"incomparable (end state digest differs, cold flag differs): {_NEW}",
+            ("none", "none"),
+            id="end-state-and-cold",
+        ),
+        pytest.param(
+            {"digest": "d1", "view_id": "v1"},
+            {"digest": "d2", "view_id": "v2"},
+            f"incomparable (expected digest differs): {_NEW}",
+            ("v1", "v2"),
+            id="digest-outranks-view",
+        ),
+        pytest.param(
+            {"view_id": "v1"},
+            {"view_id": "v2"},
+            f"not judged ({_VIEWS})",
+            ("v1", "v2"),
+            id="whole-arm-views-differ",
+        ),
+        pytest.param(
+            {"sink_arm": "W1/sink", "view_id": "v1"},
+            {"sink_arm": "W1/sink", "view_id": "v2"},
+            f"pass ({_VIEWS})",
+            ("v1", "v2"),
+            id="net-row-views-differ",
+        ),
+        pytest.param(
+            {"view_id": "none"}, {}, "pass", ("none", "none"), id="none-is-no-view"
+        ),
+    ],
+)
+def test_an_arm_compares_only_when_its_sides_match(
+    repo: Path,
+    tmp_path: Path,
+    before_extra: dict,
+    after_extra: dict,
+    verdict: str,
+    views: tuple[str, str],
+) -> None:
+    values = {"W1/a": 300.0, "W1/sink": 200.0}
+    arms = list(values)
+    before = _commit(repo, values, arms, extra={"W1/a": before_extra})
+    # A sink path label change keeps the second commit distinct when the extras match.
+    after_sink = {"path_label": "after"}
+    after = _commit(
+        repo, values, arms, extra={"W1/a": after_extra, "W1/sink": after_sink}
+    )
+    out = tmp_path / "bundle"
+    assert bb.build_only(repo, before, after, out) == 0
+    rc, text = br.reuse(out, repeats=1)
+    assert rc == 0
+    row = _table(text)["W1/a"]
+    assert row["verdict"] == verdict
+    assert (row["view_id_before"], row["view_id_after"]) == views
+    assert (row["digest_before"], row["digest_after"]) == (
+        before_extra.get("digest", ""),
+        after_extra.get("digest", ""),
+    )
+    written = _table((out / "performance.tsv").read_text(encoding="utf-8"))
+    assert written["W1/a"]["digest"] == after_extra.get("digest", "")
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "reasons"),
+    [
+        pytest.param({}, {"state_digest": "s1"}, [], id="absent-present"),
+        pytest.param({"state_digest": "s1"}, {}, [], id="present-absent"),
+        pytest.param({"cold": True}, {"cold": True}, [], id="equal"),
+        pytest.param(
+            {"cold": False, "resettable": True},
+            {"cold": True, "resettable": True},
+            ["cold flag differs"],
+            id="differing",
+        ),
+        pytest.param({}, {}, [], id="absent-absent"),
+    ],
+)
+def test_only_a_field_both_sides_report_can_differ(
+    before: dict, after: dict, reasons: list[str]
+) -> None:
+    assert br.incomparable(before, after) == reasons
+
+
+def test_an_observed_view_id_must_match_the_static_one(tmp_path: Path) -> None:
+    side = tmp_path / "after"
+    work = side / "cmd" / "rows"
+    work.mkdir(parents=True)
+    (side / ".hyperi-ci.yaml").write_text(_CONFIG, encoding="utf-8")
+    (work / "rows.py").write_text(_RUNNER, encoding="utf-8")
+    arms = [
+        {**_INVENTORY, "id": "W1/a", "view_id": "v1"},
+        {**_ROW, "id": "W1/a", "value": 1, "record": "result", "view_id": "v2"},
+    ]
+    (work / "arms.json").write_text(json.dumps(arms), encoding="utf-8")
+    with pytest.raises(br.ReuseError) as caught:
+        br.run_side(side, br._block(side))
+    assert str(caught.value) == (
+        "after: W1/a observed view id v2, its static inventory says v1"
+    )
+
+
 def test_fingerprint_changing_between_repeats_fails() -> None:
     status, failed, _ = br.fingerprint_check(
         {"before": {"1", "2"}, "after": {"1"}}, allow_missing=True
@@ -658,6 +785,7 @@ def test_build_floor_overlay_free_bundle_writes_the_baseline(
         repo,
         {"W1/a": 100.0, "W1/ctl": 50.0},
         ["W1/a", "W1/ctl"],
+        extra={"W1/a": {"digest": "d1"}},
         dropped={"W0/old": "merged into W1/a"},
     )
     after = _commit(
@@ -843,7 +971,7 @@ home = pathlib.Path(sys.argv[sys.argv.index("--home") + 1])
 inventory = {"id": "W1/a", "kind": "w", "tool": "gungraun", "build_class": "bench",
              "n": 4, "b": 1, "unit": "record", "workload": "W1",
              "bench_key": "instr::app::f::a"}
-(home / "instr-inventory.jsonl").write_text(json.dumps(inventory) + "\\n")
+(home / "app-inventory.jsonl").write_text(json.dumps(inventory) + "\\n")
 observed = {"record": "observed", "id": "W1/a",
             "fingerprint": os.environ.get("BENCH_FIXTURES", "none")}
 with open(os.environ["BENCH_ROWS_FILE"], "a", encoding="utf-8") as rows:
@@ -870,6 +998,8 @@ def test_a_gungraun_side_joins_by_bench_key_and_reads_the_rows_file(
     home.mkdir(parents=True)
     stale = {"record": "observed", "id": "stale", "fingerprint": 1}
     (home / br.ROWS).write_text("BENCH_ROW " + json.dumps(stale) + "\n")
+    old_target = {**_INVENTORY, "id": "gone"}
+    (home / "instr-inventory.jsonl").write_text(json.dumps(old_target) + "\n")
     run = br.run_side(side, br._block(side))
     assert run.values == {"W1/a": 100.0}
     assert (run.inventory, run.observed) == ({"W1/a"}, {"W1/a"})
@@ -926,7 +1056,7 @@ def test_bench_key_joins_module_path_and_id(summary: dict, key: str) -> None:
 
 
 def test_inventory_lines_default_to_the_inventory_record(tmp_path: Path) -> None:
-    path = tmp_path / br.INVENTORY
+    path = tmp_path / f"instr{br.INVENTORY_SUFFIX}"
     bare = {k: v for k, v in _INVENTORY.items() if k != "record"}
     path.write_text(
         json.dumps(bare) + "\n\nBENCH_ROW " + json.dumps({**bare, "id": "c"}) + "\n",
@@ -940,7 +1070,7 @@ def test_inventory_lines_default_to_the_inventory_record(tmp_path: Path) -> None
 
 
 def test_an_inventory_line_that_is_not_json_fails(tmp_path: Path) -> None:
-    path = tmp_path / br.INVENTORY
+    path = tmp_path / f"instr{br.INVENTORY_SUFFIX}"
     path.write_text("not json\n", encoding="utf-8")
     with pytest.raises(BenchConfigError, match="not JSON"):
         br.inventory_lines(path)
