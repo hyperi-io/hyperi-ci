@@ -14,7 +14,7 @@ for the owner to review and commit as the next baseline.
 import csv
 import io
 import statistics
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -207,6 +207,11 @@ def until(arm: Arm, metric: str, run: Run) -> list[str]:
     return conditions
 
 
+def _stat(stat: Callable[[Sequence[float]], float], values: Sequence[float]) -> str:
+    """Return the statistic to one decimal, empty for an arm with no reading."""
+    return f"{stat(values):.1f}" if values else ""
+
+
 def row(arm: Arm, manifest: Mapping[str, object], run: Run) -> dict[str, str]:
     """Return one TSV row for an AFTER arm.
 
@@ -239,9 +244,9 @@ def row(arm: Arm, manifest: Mapping[str, object], run: Run) -> dict[str, str]:
         "metric": metric,
         "row_kind": arm.row_kind,
         "net_sink": arm.net_sink,
-        "median": f"{statistics.median(arm.values):.1f}",
-        "min": f"{min(arm.values):.1f}",
-        "max": f"{max(arm.values):.1f}",
+        "median": _stat(statistics.median, arm.values),
+        "min": _stat(min, arm.values),
+        "max": _stat(max, arm.values),
         "noise_floor": arm.noise_floor,
         "build_floor": arm.build_floor,
         "fingerprint": _text(meta.get("fingerprint")),
