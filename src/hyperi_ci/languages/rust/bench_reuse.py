@@ -51,6 +51,11 @@ REPEATS = 3
 ABBA = ("before", "after", "after", "before")
 GUNGRAUN_ARGS = ("--bench", "--default-tool=perf", "--output-format=json")
 INVENTORY = "instr-inventory.jsonl"
+# gungraun's perf tool keeps a benchmark's stdout, so the harness appends its
+# BENCH_ROW lines to this file in the home instead.
+ROWS = "bench-rows.jsonl"
+ROWS_ENV = "BENCH_ROWS_FILE"
+FIXTURES_ENV = "BENCH_FIXTURES"
 # Regression thresholds on the per-repeat delta range, in percent (standard section 5).
 REGRESSION_PASS = 2.0
 REGRESSION_REWORK = 5.0
@@ -209,8 +214,20 @@ def fingerprints(output: str) -> dict[str, str]:
     }
 
 
-def gungraun_counts(output: str, n_of: Mapping[str, int]) -> dict[str, float]:
-    """Return instructions an operation per bench id from gungraun's perf JSON lines."""
+def gungraun_counts(
+    output: str, n_of: Mapping[str, int], ids: Mapping[str, str] | None = None
+) -> dict[str, float]:
+    """Return instructions an operation per row id from gungraun's perf JSON lines.
+
+    Args:
+        output: gungraun's stdout.
+        n_of: Operations an iteration per row id.
+        ids: The row id per gungraun key, from the inventory's ``bench_key``. A
+            key it doesn't name is its own row id.
+
+    """
+    if ids is None:
+        ids = {}
     counts: dict[str, float] = {}
     for line in output.splitlines():
         if not line.startswith("{"):
@@ -224,9 +241,29 @@ def gungraun_counts(output: str, n_of: Mapping[str, int]) -> dict[str, float]:
                 for event, got in part["metrics"].items():
                     if "instructions" in event:
                         total += got["values"]["new"]["value"]
-        bench_id = bench_key(summary)
-        counts[bench_id] = total / n_of.get(bench_id, 1)
+        key = bench_key(summary)
+        row_id = ids.get(key, key)
+        counts[row_id] = total / n_of.get(row_id, 1)
     return counts
+
+
+def key_ids(meta: Mapping[str, Mapping[str, Any]]) -> dict[str, str]:
+    """Return the row id per gungraun key the inventory names in ``bench_key``.
+
+    Raises:
+        ReuseError: Two rows name the same key.
+
+    """
+    ids: dict[str, str] = {}
+    for row_id, fields in meta.items():
+        key = fields.get("bench_key")
+        if key is None:
+            continue
+        key = str(key)
+        if ids.get(key, row_id) != row_id:
+            raise ReuseError(f"rows {ids[key]} and {row_id} both name bench_key {key}")
+        ids[key] = row_id
+    return ids
 
 
 def inventory_lines(path: Path) -> list[str]:
@@ -270,10 +307,17 @@ def _collect(run: SideRun, source: str, lines: Sequence[str]) -> None:
 
 
 def run_side(side_dir: Path, block: BenchBlock) -> SideRun:
-    """Run every source of one side once."""
+    """Run every source of one side once.
+
+    Every source gets ``BENCH_FIXTURES`` when the side has fixtures. A gungraun
+    source also gets ``BENCH_ROWS_FILE``, emptied before the run and read after it.
+    """
     run = SideRun()
     runner_dir = side_dir / "runner"
+    fixtures = side_dir / "fixtures"
+    shared = {FIXTURES_ENV: str(fixtures)} if fixtures.is_dir() else {}
     env = {
+        **shared,
         "PATH": f"{runner_dir}{os.pathsep}{os.environ.get('PATH', '')}",
         gungraun.RUNNER_ENV: str(runner_dir / gungraun.RUNNER),
     }
@@ -284,6 +328,7 @@ def run_side(side_dir: Path, block: BenchBlock) -> SideRun:
                 check=False,
                 capture=True,
                 cwd=side_dir / "cmd" / source.name,
+                env=shared,
             )
             if result.returncode != 0:
                 raise ReuseError(
@@ -293,6 +338,8 @@ def run_side(side_dir: Path, block: BenchBlock) -> SideRun:
             continue
         home = side_dir / "gungraun-home" / source.name
         home.mkdir(parents=True, exist_ok=True)
+        rows = home / ROWS
+        rows.unlink(missing_ok=True)
         cmd = [
             str(side_dir / "bin" / source.name),
             *GUNGRAUN_ARGS,
@@ -301,7 +348,9 @@ def run_side(side_dir: Path, block: BenchBlock) -> SideRun:
             "--workspace-root",
             str(side_dir),
         ]
-        result = run_cmd(cmd, check=False, capture=True, env=env)
+        result = run_cmd(
+            cmd, check=False, capture=True, env={**env, ROWS_ENV: str(rows)}
+        )
         if result.returncode != 0:
             raise ReuseError(
                 f"{side_dir.name}/{source.name}: gungraun exited {result.returncode}"
@@ -309,9 +358,12 @@ def run_side(side_dir: Path, block: BenchBlock) -> SideRun:
         inventory = home / INVENTORY
         if inventory.is_file():
             _collect(run, source.name, inventory_lines(inventory))
+        if rows.is_file():
+            _collect(run, source.name, rows.read_text(encoding="utf-8").splitlines())
         _collect(run, source.name, (result.stdout or "").splitlines())
         n_of = {i: int(m["n"]) for i, m in run.meta.items() if "n" in m}
-        for row_id, value in gungraun_counts(result.stdout or "", n_of).items():
+        counts = gungraun_counts(result.stdout or "", n_of, key_ids(run.meta))
+        for row_id, value in counts.items():
             run.values[row_id] = value
             run.observed.add(row_id)
             run.meta.setdefault(row_id, {"source": source.name})
