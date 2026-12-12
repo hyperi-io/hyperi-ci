@@ -3,6 +3,12 @@
 Rendered by CI and committed back at the end of a release -- do not edit by
 hand. Release notes also appear on the GitHub Releases page, one per tag.
 
+## [2.17.49](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.48...v2.17.49) (2026-12-12)
+
+### Bug Fixes
+
+* **bench:** skip baseline for unconfirmed runs ([f3df4a8](https://github.com/hyperi-io/hyperi-ci/commit/f3df4a8fb88631c575d45b26cc6c0ea8291f66b5))
+
 ## [2.17.48](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.47...v2.17.48) (2026-12-12)
 
 ### Bug Fixes
