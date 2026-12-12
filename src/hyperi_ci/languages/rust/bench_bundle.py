@@ -242,6 +242,8 @@ def extract(repo: Path, rev: str, dest: Path) -> str:
         raise BundleError(f"git archive {rev} failed")
     shutil.rmtree(dest, ignore_errors=True)
     dest.mkdir(parents=True)
+    # The "data" filter refuses absolute paths, ".." and links out.
+    # nosemgrep: trailofbits.python.tarfile-extractall-traversal.tarfile-extractall-traversal
     with tarfile.open(tar_path) as tar:
         tar.extractall(dest, filter="data")
     tar_path.unlink()
