@@ -3,6 +3,15 @@
 Rendered by CI and committed back at the end of a release -- do not edit by
 hand. Release notes also appear on the GitHub Releases page, one per tag.
 
+## [2.17.45](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.44...v2.17.45) (2026-12-12)
+
+### Bug Fixes
+
+* **bench:** filter reruns, feature sets, threads ([7a7e59d](https://github.com/hyperi-io/hyperi-ci/commit/7a7e59d886053f8715e45d87c67a6ccf0f45cb87))
+* **bench:** read the counter floor from the harness proof ([e785f9c](https://github.com/hyperi-io/hyperi-ci/commit/e785f9c604ab85a3929e727e6e8f717eaf9a9cf0))
+* **bench:** sum cold arm reads across processes ([5345a99](https://github.com/hyperi-io/hyperi-ci/commit/5345a998a27f3aca85d08f46655799645dd33b7e))
+* **bench:** wait for low host load after build ([5556094](https://github.com/hyperi-io/hyperi-ci/commit/5556094d80e7bb386df9e8a6806bb64e0b2bcd41))
+
 ## [2.17.44](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.43...v2.17.44) (2026-12-12)
 
 ### Bug Fixes
