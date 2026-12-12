@@ -60,6 +60,8 @@ INVENTORY = "instr-inventory.jsonl"
 ROWS = "bench-rows.jsonl"
 ROWS_ENV = "BENCH_ROWS_FILE"
 FIXTURES_ENV = "BENCH_FIXTURES"
+# gungraun exits 0 with no summaries when this matches no benchmark.
+FILTER_ENV = "GUNGRAUN_FILTER"
 # Regression thresholds on the per-repeat delta range, in percent (standard section 5).
 REGRESSION_PASS = 2.0
 REGRESSION_REWORK = 5.0
@@ -409,6 +411,12 @@ def run_side(side_dir: Path, block: BenchBlock) -> SideRun:
         _collect(run, source.name, (result.stdout or "").splitlines())
         n_of = {i: int(m["n"]) for i, m in run.meta.items() if "n" in m}
         counts = gungraun_counts(result.stdout or "", n_of, key_ids(run.meta))
+        if not counts:
+            pattern = os.environ.get(FILTER_ENV)
+            why = f" ({FILTER_ENV} {pattern!r} matched none)" if pattern else ""
+            raise ReuseError(
+                f"{side_dir.name}/{source.name}: gungraun reported no benchmark{why}"
+            )
         for row_id, value in counts.items():
             run.values[row_id] = value
             run.observed.add(row_id)

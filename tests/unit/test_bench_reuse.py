@@ -878,6 +878,39 @@ def test_a_gungraun_side_joins_by_bench_key_and_reads_the_rows_file(
 
 
 @pytest.mark.parametrize(
+    ("pattern", "message"),
+    [
+        pytest.param(
+            "compile",
+            "after/app: gungraun reported no benchmark (GUNGRAUN_FILTER 'compile' "
+            "matched none)",
+            id="filter-matches-none",
+        ),
+        pytest.param(None, "after/app: gungraun reported no benchmark", id="no-filter"),
+    ],
+)
+def test_a_gungraun_source_with_no_summary_fails(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    pattern: str | None,
+    message: str,
+) -> None:
+    side = tmp_path / "after"
+    (side / "bin").mkdir(parents=True)
+    (side / ".hyperi-ci.yaml").write_text(_GUNGRAUN_CONFIG, encoding="utf-8")
+    binary = side / "bin" / "app"
+    binary.write_text(f"#!{sys.executable}\nprint('no summaries')\n", encoding="utf-8")
+    binary.chmod(0o755)
+    if pattern is None:
+        monkeypatch.delenv(br.FILTER_ENV, raising=False)
+    else:
+        monkeypatch.setenv(br.FILTER_ENV, pattern)
+    with pytest.raises(br.ReuseError) as caught:
+        br.run_side(side, br._block(side))
+    assert str(caught.value) == message
+
+
+@pytest.mark.parametrize(
     ("summary", "key"),
     [
         pytest.param({"module_path": "instr::g", "id": "w"}, "instr::g::w", id="both"),
