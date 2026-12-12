@@ -29,7 +29,7 @@ import secrets
 import socket
 import statistics
 from collections import defaultdict
-from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -92,11 +92,14 @@ GATE_FLOOR = 1.0
 MIN_TICKS = 200
 SIBLING_SHARE = 0.01
 SIBLING_TICKS = 2
-# A cold arm reads once a process, so one read sums P processes of it. P grows on
-# the baseline until the summed ticks span COLD_TICKS, and stops at MAX_PROCESSES.
+# A cold arm reads once a process, so one read sums P processes of it. P grows until
+# the candidate's summed ticks span COLD_TICKS, and an arm still short at
+# MAX_PROCESSES is below the floor.
 COLD_TICKS = 2 * MIN_TICKS
 MAX_PROCESSES = 200
 COLD_SHORT = f"{MAX_PROCESSES} cold processes span under {COLD_TICKS} ticks"
+BELOW_FLOOR = "below_floor"
+CANDIDATE = "after"
 # The harness proof's arms whose counts read the instruction counter's floor.
 PROOF_FILTER = "*::setup_only::*"
 PROOF_ARMS = ("bare", "burnt")
@@ -213,17 +216,38 @@ class ColdPlan:
 
     Attributes:
         processes: P per arm, from the before side's committed reads file or
-            calibrated by this run.
+            set by this run.
         fixed: The arms the before side's baseline requires, which never
-            calibrate.
-        unconfirmed: The arms whose calibration stopped at ``MAX_PROCESSES``
-            short of ``COLD_TICKS``.
+            calibrate from nothing.
+        floored: The fingerprint per arm the before side's reads file records
+            below the floor.
+        below_floor: The arms below the floor in this run, which read nothing.
+        restart: P changed or an arm left the floor, so every side reads again.
 
     """
 
     processes: dict[str, int] = field(default_factory=dict)
     fixed: frozenset[str] = frozenset()
-    unconfirmed: set[str] = field(default_factory=set)
+    floored: dict[str, str] = field(default_factory=dict)
+    below_floor: set[str] = field(default_factory=set)
+    restart: bool = False
+
+    def skips(self, row_id: str, side: str, fingerprint: str | None) -> bool:
+        """Return whether a side skips the arm's cold reads as below the floor.
+
+        A committed below-floor arm at ``MAX_PROCESSES`` is skipped while its
+        fingerprint matches, and the candidate side marks it below the floor.
+        """
+        if row_id in self.below_floor:
+            return True
+        recorded = self.floored.get(row_id)
+        if recorded is None or self.processes.get(row_id) != MAX_PROCESSES:
+            return False
+        if fingerprint != recorded:
+            return False
+        if side == CANDIDATE:
+            self.below_floor.add(row_id)
+        return True
 
 
 @dataclass(frozen=True, slots=True)
@@ -316,17 +340,11 @@ def committed_processes(side_dir: Path) -> dict[str, int]:
         ReuseError: A reads file is not JSON or a count is not an integer.
 
     """
-    tsv = side_dir / BASELINE_TSV
-    run_ids = sorted({r.get("run_id", "") for r in bench_tsv.read_rows(tsv)} - {""})
     processes: dict[str, int] = {}
-    for run_id in run_ids:
-        path = tsv.parent / READS_DIR / f"{run_id}.json"
-        if not path.is_file():
-            continue
+    for path, log in _committed_reads(side_dir):
         try:
-            recorded = json.loads(path.read_text(encoding="utf-8")).get("processes")
-            counts = {str(k): int(v) for k, v in (recorded or {}).items()}
-        except (json.JSONDecodeError, AttributeError, TypeError, ValueError):
+            counts = {str(k): int(v) for k, v in (log.get("processes") or {}).items()}
+        except (AttributeError, TypeError, ValueError):
             raise ReuseError(
                 f"{side_dir.name}'s {path.name}: unreadable process counts"
             ) from None
@@ -334,6 +352,52 @@ def committed_processes(side_dir: Path) -> dict[str, int]:
             raise ReuseError(f"{side_dir.name}'s {path.name}: a process count under 1")
         processes.update(counts)
     return processes
+
+
+def committed_floored(side_dir: Path) -> dict[str, str]:
+    """Return the fingerprint of each arm the side's committed reads put below the floor.
+
+    The fingerprint is the arm's whole row in the baseline TSV, empty when it
+    has none.
+
+    Raises:
+        ReuseError: A reads file's ``below_floor`` is not a list of ids.
+
+    """
+    floored: set[str] = set()
+    for path, log in _committed_reads(side_dir):
+        ids = log.get(BELOW_FLOOR) or []
+        if not isinstance(ids, list) or not all(isinstance(i, str) for i in ids):
+            raise ReuseError(f"{side_dir.name}'s {path.name}: unreadable {BELOW_FLOOR}")
+        floored |= set(ids)
+    prints = {
+        r["id"]: r.get("fingerprint") or ""
+        for r in bench_tsv.read_rows(side_dir / BASELINE_TSV)
+        if r["row_kind"] == bench_tsv.WHOLE
+    }
+    return {i: prints.get(i, "") for i in sorted(floored)}
+
+
+def _committed_reads(side_dir: Path) -> Iterator[tuple[Path, dict[str, Any]]]:
+    """Yield each committed reads file the side's baseline TSV names, parsed.
+
+    Raises:
+        ReuseError: A reads file is not a JSON object.
+
+    """
+    tsv = side_dir / BASELINE_TSV
+    run_ids = sorted({r.get("run_id", "") for r in bench_tsv.read_rows(tsv)} - {""})
+    for run_id in run_ids:
+        path = tsv.parent / READS_DIR / f"{run_id}.json"
+        if not path.is_file():
+            continue
+        try:
+            log = json.loads(path.read_text(encoding="utf-8"))
+        except json.JSONDecodeError:
+            log = None
+        if not isinstance(log, dict):
+            raise ReuseError(f"{side_dir.name}'s {path.name}: not a JSON object")
+        yield path, log
 
 
 def larger(*values: float | None) -> float | None:
@@ -662,17 +726,9 @@ def check_cold_n(row_id: str, meta: Mapping[str, Any]) -> None:
         )
 
 
-def unconfirmed_arms(
-    arm_ids: Iterable[str], cold: Collection[str], proof_why: str
-) -> dict[str, str]:
-    """Return why each arm is unconfirmed, by id: no proof reading, else cold."""
-    reasons = {}
-    for arm_id in sorted(set(arm_ids) | set(cold)):
-        if proof_why:
-            reasons[arm_id] = proof_why
-        elif arm_id in cold:
-            reasons[arm_id] = COLD_SHORT
-    return reasons
+def unconfirmed_arms(arm_ids: Iterable[str], proof_why: str) -> dict[str, str]:
+    """Return why each arm is unconfirmed, by id: every arm when there's no proof."""
+    return {arm_id: proof_why for arm_id in sorted(set(arm_ids))} if proof_why else {}
 
 
 def _cold_read(
@@ -685,8 +741,10 @@ def _cold_read(
 ) -> None:
     """Replace a cold arm's read with the sum of P processes that run it alone.
 
-    The first process's ``cold`` flag holds for the read, and a later process
-    that disagrees fails it. The row's value is the sum divided by P.
+    An arm with no P calibrates it, and the candidate side raises a P whose
+    summed ticks are short (``_grows``). The first process's ``cold`` flag
+    holds for the read, and a later process that disagrees fails it. The row's
+    value is the sum divided by P. An arm below the floor reads nothing.
 
     Raises:
         ReuseError: A required arm has no committed P, a process ran nothing,
@@ -701,7 +759,8 @@ def _cold_read(
         )
     pattern = escape_key(str(run.meta[row_id].get("bench_key") or row_id))
     parts: list[SideRun] = []
-    while count is None or len(parts) < count:
+    target = count or 1
+    while len(parts) < target:
         part = SideRun()
         _gungraun_into(part, side_dir, source, env, pattern)
         if row_id not in part.values:
@@ -711,42 +770,87 @@ def _cold_read(
                 f"{side_dir.name}: {row_id}'s cold flag changed by process"
             )
         parts.append(part)
-        if count is None:
-            count = _calibrated(row_id, parts, plan)
+        if len(parts) == target and _grows(row_id, parts, count, side_dir.name):
+            target += 1
     prints = {p.fingerprints[row_id] for p in parts if row_id in p.fingerprints}
     if len(prints) > 1:
         raise ReuseError(f"{side_dir.name}: {row_id}'s fingerprint changed by process")
+    short = _short(row_id, parts)
+    _set_processes(row_id, len(parts), count, plan, side_dir.name, short=short)
     run.meta[row_id].update(parts[0].meta[row_id])
-    run.values[row_id] = sum(p.values[row_id] for p in parts) / len(parts)
     run.fingerprints.pop(row_id, None)
     if prints:
         run.fingerprints[row_id] = prints.pop()
-    ticks = [p.ticks.get(row_id) for p in parts]
     run.ticks.pop(row_id, None)
+    run.hosts[row_id] = parts[0].hosts.get(row_id)
+    if row_id in plan.below_floor:
+        run.values.pop(row_id, None)
+        return
+    run.values[row_id] = sum(p.values[row_id] for p in parts) / len(parts)
+    ticks = [p.ticks.get(row_id) for p in parts]
     if all(t is not None for t in ticks):
         run.ticks[row_id] = sum_cpus(row_id, [t for t in ticks if t is not None])
-    run.hosts[row_id] = parts[0].hosts.get(row_id)
 
 
-def _calibrated(row_id: str, parts: Sequence[SideRun], plan: ColdPlan) -> int | None:
-    """Return P once the processes so far span ``COLD_TICKS``, else None.
+def _short(row_id: str, parts: Sequence[SideRun]) -> bool | None:
+    """Return whether the processes' summed ticks span under ``COLD_TICKS``.
 
-    Calibration stops at ``MAX_PROCESSES`` and marks the arm unconfirmed.
-
-    Raises:
-        ReuseError: A process recorded no pinned CPU, so nothing spans.
-
+    None when a process recorded no pinned CPU, so nothing spans.
     """
     ticks = [p.ticks.get(row_id) for p in parts]
     if not all(ticks):
-        raise ReuseError(f"{row_id} is cold and records no pinned CPU to calibrate on")
+        return None
     summed = sum_cpus(row_id, [t for t in ticks if t])
-    if min(c["interval_ticks"] for c in summed) < COLD_TICKS:
-        if len(parts) < MAX_PROCESSES:
-            return None
-        plan.unconfirmed.add(row_id)
-    plan.processes[row_id] = len(parts)
-    return len(parts)
+    return min(c["interval_ticks"] for c in summed) < COLD_TICKS
+
+
+def _grows(row_id: str, parts: Sequence[SideRun], count: int | None, side: str) -> bool:
+    """Return whether the read takes one more process.
+
+    It does while it's short of ``COLD_TICKS`` under ``MAX_PROCESSES``, on an
+    arm with no P or on the candidate side. A candidate read with no pinned CPU
+    keeps its P.
+
+    Raises:
+        ReuseError: An arm with no P recorded no pinned CPU to calibrate on.
+
+    """
+    if count is not None and side != CANDIDATE:
+        return False
+    short = _short(row_id, parts)
+    if short is None and count is None:
+        raise ReuseError(f"{row_id} is cold and records no pinned CPU to calibrate on")
+    return bool(short) and len(parts) < MAX_PROCESSES
+
+
+def _set_processes(
+    row_id: str,
+    taken: int,
+    count: int | None,
+    plan: ColdPlan,
+    side: str,
+    *,
+    short: bool | None,
+) -> None:
+    """Record the read's P, and whether the run reads every side again.
+
+    A candidate read still short at ``MAX_PROCESSES`` puts the arm below the
+    floor. A raised P, or a committed below-floor arm the candidate now spans,
+    restarts the run so every side reads at the same P.
+    """
+    plan.processes[row_id] = taken
+    if side != CANDIDATE:
+        return
+    if short and taken >= MAX_PROCESSES:
+        plan.below_floor.add(row_id)
+        return
+    if count is not None and taken != count:
+        info(
+            f"  bench table: {row_id} raises P {count} to {taken}, every side reads again"
+        )
+        plan.restart = True
+    if plan.floored.pop(row_id, None) is not None:
+        plan.restart = True
 
 
 def proof_mismatch(proof: Mapping[str, Mapping[str, int]]) -> str:
@@ -874,7 +978,8 @@ def run_side(
     Every source gets ``BENCH_FIXTURES`` when the side has fixtures. A gungraun
     source also gets ``BENCH_ROWS_FILE``, emptied before the run and read after it.
     A gungraun arm that reports ``cold`` is read again from processes that run it
-    alone (``_cold_read``), P of them per ``plan``.
+    alone (``_cold_read``), P of them per ``plan``, and has no value when it's
+    below the floor (``ColdPlan.skips``).
     """
     if plan is None:
         plan = ColdPlan()
@@ -904,9 +1009,14 @@ def run_side(
             continue
         counted = _gungraun_into(run, side_dir, source.name, env)
         for row_id in counted:
-            if run.meta[row_id].get("cold") is True:
-                check_cold_n(row_id, run.meta[row_id])
-                _cold_read(run, side_dir, source.name, env, row_id, plan)
+            if run.meta[row_id].get("cold") is not True:
+                continue
+            check_cold_n(row_id, run.meta[row_id])
+            if plan.skips(row_id, side_dir.name, run.fingerprints.get(row_id)):
+                run.values.pop(row_id, None)
+                run.ticks.pop(row_id, None)
+                continue
+            _cold_read(run, side_dir, source.name, env, row_id, plan)
     for row_id, meta in sorted(run.meta.items()):
         static, seen = meta.get(STATIC_VIEW), meta.get("view_id")
         if static is not None and seen is not None and str(static) != str(seen):
@@ -1335,12 +1445,32 @@ def _run_all(
 
     Each read's place in the run order counts on from ``start``. Every side's
     cold reads share ``plan``, so a P calibrated on one side holds for the rest.
+    A candidate read that raises P drops every read so far and starts again, so
+    both sides read at one P. Each restart raises a P or takes an arm off the
+    floor, so the restarts end.
     """
     if plan is None:
         plan = ColdPlan()
     blocks = {side: _block(out / side) for side in sides}
     if order is None:
         order = (*ABBA, *(side for side in sides if side not in SIDES))
+    while True:
+        plan.restart = False
+        runs = _read_sides(out, blocks, order, repeats, start, plan)
+        if not plan.restart:
+            return runs
+
+
+def _read_sides(
+    out: Path,
+    blocks: Mapping[str, BenchBlock],
+    order: Sequence[str],
+    repeats: int,
+    start: int,
+    plan: ColdPlan,
+) -> _Runs:
+    """Run each side ``repeats`` times in ``order``, stopping when ``plan`` restarts."""
+    sides = tuple(blocks)
     runs = _Runs(
         values={side: defaultdict(list) for side in sides},
         prints={side: defaultdict(set) for side in sides},
@@ -1356,6 +1486,8 @@ def _run_all(
     for _ in range(repeats):
         for side in order:
             run = run_side(out / side, blocks[side], plan)
+            if plan.restart:
+                return runs
             count += 1
             for row_id, value in run.values.items():
                 runs.values[side][row_id].append(value)
@@ -1414,6 +1546,37 @@ class _Compared:
 
 def _failed(arm: Arm, status: str) -> _Compared:
     return _Compared([{"id": arm.id, "status": status, "unit": arm.unit}], True)
+
+
+def _below_floor(
+    arm: Arm, runs: _Runs, gungraun: frozenset[str]
+) -> tuple[dict[str, str], bench_tsv.Arm]:
+    """Return a below-floor arm's line, with no verdict, and its baseline row.
+
+    The baseline row has no reading and waits on the owner to drop the arm or
+    move it to a warm arm.
+    """
+    meta = runs.meta["after"].get(arm.id, {})
+    harness = str(meta.get("source")) in gungraun
+    line = {
+        "id": arm.id,
+        "status": BELOW_FLOOR,
+        "unit": arm.unit,
+        "n": str(meta.get("n", "")),
+        "b": str(meta.get("b", "")),
+        "fingerprint": str(meta.get("fingerprint") or ""),
+        "expect_after": bench_tsv.expected_digest(meta),
+        "view_id_after": bench_tsv.view_id(meta, gungraun=harness),
+    }
+    row = bench_tsv.Arm(
+        id=arm.id,
+        values=(),
+        meta=meta,
+        required=arm.required,
+        until=(bench_tsv.OWNER,),
+        gungraun=harness,
+    )
+    return line, row
 
 
 def _compare(
@@ -2204,7 +2367,9 @@ def reuse(
             _check_equivalents(arms, equivalents, set())
             committed = committed_floors(out / "before")
             plan = ColdPlan(
-                committed_processes(out / "before"), frozenset(a.id for a in arms)
+                committed_processes(out / "before"),
+                frozenset(a.id for a in arms),
+                committed_floored(out / "before"),
             )
         runs = _run_all(out, sides, repeats, plan=plan)
         controls = _control_ids(out, runs)
@@ -2247,6 +2412,11 @@ def reuse(
             lines.append(
                 {"id": arm.id, "status": f"not requested ({FILTER_ENV} {pattern!r})"}
             )
+            continue
+        if arm.id in plan.below_floor:
+            line, below = _below_floor(arm, runs, gungraun)
+            lines.append(line)
+            baseline.append(below)
             continue
         compared = _compare(
             arm,
@@ -2293,6 +2463,11 @@ def reuse(
             )
             for i in extra
         ]
+        for i in sorted(plan.below_floor - known):
+            unit = str(runs.meta["after"].get(i, {}).get("unit", ""))
+            line, below = _below_floor(Arm(i, unit, required=False), runs, gungraun)
+            lines.append(line)
+            baseline.append(below)
     overlay = " / ".join(
         f"{side}: {m['overlay']}" for side, m in manifests.items() if m.get("overlay")
     )
@@ -2308,12 +2483,8 @@ def reuse(
     proof, proof_why = proof_reading(out / "after", manifests["after"], proof_bad)
     # Before the near-floor pass, which skips an inconclusive row.
     for line in lines:
-        if not line.get("verdict"):
-            continue
-        if proof_why:
+        if proof_why and line.get("verdict"):
             line["verdict"] = f"inconclusive (unconfirmed: {proof_why})"
-        elif line["id"] in plan.unconfirmed:
-            line["verdict"] = f"inconclusive (unconfirmed: {COLD_SHORT})"
     near = {}
     for index, line in enumerate(lines):
         larger = near_floor(line)
@@ -2323,7 +2494,8 @@ def reuse(
     log.update(proof)
     if plan.processes:
         log["processes"] = dict(sorted(plan.processes.items()))
-        log["unconfirmed"] = sorted(plan.unconfirmed)
+    if plan.below_floor:
+        log[BELOW_FLOOR] = sorted(plan.below_floor)
     _save_reads(out, run, log)
     recheck_runs = None
     if near and rechecks == RECHECK_SIDES:
@@ -2373,9 +2545,13 @@ def reuse(
     if failed:
         error(f"  bench table: {failed} required arm(s) missing or failed")
         return 1, buffer.getvalue()
-    unconfirmed = unconfirmed_arms(
-        (a.id for a in baseline), plan.unconfirmed, proof_why
-    )
+    for arm_id in sorted(plan.below_floor):
+        announce(
+            f"{arm_id} is below the floor: {COLD_SHORT}, so it has no reading"
+            " (drop it or move it to a warm arm)",
+            "hyperi-ci bench below floor",
+        )
+    unconfirmed = unconfirmed_arms((a.id for a in baseline), proof_why)
     for arm_id, why in unconfirmed.items():
         announce(f"{arm_id} is unconfirmed: {why}", "hyperi-ci bench unconfirmed")
     if pattern:
