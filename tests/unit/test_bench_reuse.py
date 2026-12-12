@@ -173,33 +173,50 @@ def test_a_dropped_arm_fails_unless_the_owner_approved_it(
         assert written["W2/b"]["dropped_reason"] == "merged into W1/a"
 
 
+@pytest.mark.parametrize("flag", ["--drop", "--equivalent"])
 @pytest.mark.parametrize(
     "item",
     ["W2/b", "W2/b=", "=merged", "W2/b=  "],
-    ids=["no-sep", "no-reason", "no-id", "blank"],
+    ids=["no-sep", "no-value", "no-id", "blank"],
 )
-def test_the_drop_flag_needs_an_id_and_a_reason(tmp_path: Path, item: str) -> None:
+def test_an_approval_flag_needs_an_id_and_a_value(
+    tmp_path: Path, flag: str, item: str
+) -> None:
     result = CliRunner().invoke(
-        app, ["bench", "table", "--reuse", str(tmp_path), "--drop", item]
+        app, ["bench", "table", "--reuse", str(tmp_path), flag, item]
     )
     assert result.exit_code == 2
-    assert "--drop needs ID=REASON" in result.output
+    assert f"{flag} needs ID=VALUE" in result.output
 
 
 @pytest.mark.parametrize(
-    "drops",
+    "approval",
     [
-        pytest.param({"W9/typo": "gone"}, id="not-required"),
-        pytest.param({"W1/a": " "}, id="no-reason"),
+        pytest.param({"drops": {"W9/typo": "gone"}}, id="drop-not-required"),
+        pytest.param({"drops": {"W1/a": " "}}, id="drop-no-reason"),
+        pytest.param({"equivalents": {"W9/typo": "t.rs"}}, id="test-not-required"),
+        pytest.param({"equivalents": {"W1/a": " "}}, id="test-no-path"),
+        pytest.param({"equivalents": {"W1/sink": "t.rs"}}, id="test-on-a-sink"),
     ],
 )
-def test_an_approved_drop_must_name_a_required_arm_and_a_reason(
-    repo: Path, tmp_path: Path, drops: dict[str, str]
+def test_an_approval_must_name_a_required_arm_and_its_value(
+    repo: Path, tmp_path: Path, approval: dict
 ) -> None:
+    arms = ["W1/a", "W1/sink"]
+    extra = {"W1/a": {"sink_arm": "W1/sink"}}
+    rev = _commit(repo, {"W1/a": 300.0, "W1/sink": 200.0}, arms, extra=extra)
+    out = tmp_path / "bundle"
+    assert bb.build_only(repo, rev, rev, out) == 0
+    assert br.reuse(out, repeats=1, **approval) == (1, "")
+
+
+def test_a_first_baseline_takes_no_decode_test(repo: Path, tmp_path: Path) -> None:
     rev = _commit(repo, {"W1/a": 100.0}, ["W1/a"])
     out = tmp_path / "bundle"
     assert bb.build_only(repo, rev, rev, out) == 0
-    assert br.reuse(out, repeats=1, drops=drops) == (1, "")
+    (out / "before" / bb.BASELINE_TSV).unlink()
+    got = br.reuse(out, first_baseline=True, equivalents={"W1/a": "t.rs"})
+    assert got == (1, "")
 
 
 @pytest.mark.parametrize(
@@ -540,6 +557,84 @@ def test_an_arm_compares_only_when_its_sides_match(
     assert (row["expect_before"], row["expect_after"]) == expected
     written = _table((out / "performance.tsv").read_text(encoding="utf-8"))
     assert written["W1/a"]["expect"] == expected[1]
+
+
+@pytest.mark.parametrize(
+    ("before_extra", "after_extra", "verdicts", "note", "test"),
+    [
+        pytest.param(
+            {"expect": 1},
+            {"expect": 2},
+            (f"{br.EQUIVALENT} (pass)", None),
+            "",
+            "tests/decode.rs",
+            id="expect-only",
+        ),
+        pytest.param(
+            {"expect": 1, "cold": False},
+            {"expect": 2, "cold": True},
+            (
+                f"incomparable (expected digest differs, cold flag differs): {_NEW}",
+                None,
+            ),
+            "equivalent not applied: cold flag differs",
+            "",
+            id="another-difference",
+        ),
+        pytest.param(
+            {"expect": 1},
+            {"expect": 1},
+            ("pass", None),
+            "equivalent not applied: expected digest matches",
+            "",
+            id="no-output-change",
+        ),
+        pytest.param(
+            {"expect": 1, "sink_arm": "W1/sink"},
+            {"expect": 2, "sink_arm": "W1/sink"},
+            (
+                f"{br.EQUIVALENT} (pass)",
+                f"incomparable (expected digest differs): {_NEW}",
+            ),
+            "",
+            "tests/decode.rs",
+            id="net-row-stays-incomparable",
+        ),
+    ],
+)
+def test_an_approved_decode_test_compares_only_the_whole_row(
+    repo: Path,
+    tmp_path: Path,
+    before_extra: dict,
+    after_extra: dict,
+    verdicts: tuple[str, str | None],
+    note: str,
+    test: str,
+) -> None:
+    values = {"W1/a": 300.0, "W1/sink": 200.0}
+    arms = list(values)
+    before = _commit(repo, values, arms, extra={"W1/a": before_extra})
+    after_sink = {"path_label": "after"}
+    after = _commit(
+        repo, values, arms, extra={"W1/a": after_extra, "W1/sink": after_sink}
+    )
+    out = tmp_path / "bundle"
+    assert bb.build_only(repo, before, after, out) == 0
+    rc, text = br.reuse(out, repeats=1, equivalents={"W1/a": "tests/decode.rs"})
+    assert rc == 0
+    whole, net = _table(text)["W1/a"], _table(text, "net").get("W1/a")
+    assert (whole["verdict"], net and net["verdict"]) == verdicts
+    assert whole["equivalent_test"] == test
+    if note:
+        assert f"({note})" in whole["status"]
+    else:
+        assert "equivalent not applied" not in whole["status"]
+    if net is not None:
+        assert "(equivalent not applied: a net row stays incomparable)" in net["status"]
+    written = _table((out / "performance.tsv").read_text(encoding="utf-8"))
+    assert written["W1/a"]["equivalent_test"] == test
+    written_net = _table((out / "performance.tsv").read_text(encoding="utf-8"), "net")
+    assert written_net.get("W1/a", {}).get("equivalent_test", "") == ""
 
 
 @pytest.mark.parametrize(
@@ -1633,6 +1728,61 @@ def test_a_delta_near_the_build_floor_is_rechecked(
     row = _table(text)["W1/a"]
     assert (row["build_floor"], row["delta_pct"]) == ("2.000", "3.000")
     assert (row["verdict"], row["recheck_delta_pct"]) == (verdict, recheck_delta)
+
+
+@pytest.mark.parametrize(
+    ("recheck_before", "floor", "note", "raises"),
+    [
+        pytest.param(
+            104.0,
+            "3.960",
+            "build floor of W1/a remeasured 3.960%, raised to 3.960%",
+            [
+                {
+                    "arm": "W1/a",
+                    "row_kind": "whole",
+                    "from": "2.000",
+                    "to": "3.960",
+                    "reason": br.FLOOR_RAISED,
+                }
+            ],
+            id="raised",
+        ),
+        pytest.param(
+            100.0,
+            "2.000",
+            "build floor of W1/a remeasured 2.000%, kept at 2.000%",
+            [],
+            id="kept",
+        ),
+    ],
+)
+def test_a_reversed_recheck_raises_the_build_floor_never_lowers_it(
+    repo: Path,
+    tmp_path: Path,
+    recheck_before: float,
+    floor: str,
+    note: str,
+    raises: list[dict[str, str]],
+) -> None:
+    before = _commit(repo, {"W1/a": 100.0}, ["W1/a"])
+    after = _commit(repo, {"W1/a": 103.0}, ["W1/a"])
+    out = tmp_path / "bundle"
+    assert bb.build_only(repo, before, after, out, build_floor=True, recheck=True) == 0
+    _set_value(out, "floor-2", "W1/a", 102.0)
+    _set_value(out, "recheck-before", "W1/a", recheck_before)
+    _set_value(out, "recheck-after", "W1/a", 97.0)
+    rc, text = br.reuse(out, repeats=1)
+    assert rc == 0
+    row = _table(text)["W1/a"]
+    assert (row["verdict"], row["build_floor"]) == (br.RECHECK_REVERSED, "2.000")
+    assert row["status"].endswith(f"({note})")
+    written = _table((out / "performance.tsv").read_text(encoding="utf-8"))["W1/a"]
+    assert written["build_floor"] == floor
+    log = json.loads(
+        (out / br.READS_DIR / f"{written['run_id']}.json").read_text(encoding="utf-8")
+    )
+    assert log["floor_raises"] == raises
 
 
 @pytest.mark.parametrize(

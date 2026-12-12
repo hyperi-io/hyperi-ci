@@ -89,6 +89,10 @@ SPLIT = "inconclusive (halves split, rerun)"
 NEAR_FLOOR = "near build floor: recheck"
 RECHECK_NEUTRAL = "neutral (recheck inside the larger floor)"
 RECHECK_REVERSED = "inconclusive (recheck reversed, remeasure the build floor)"
+FLOOR_RAISED = "remeasured after opposite-direction recheck"
+# An owner-approved decode test lets a whole row compare across a new expected digest.
+EQUIVALENT = "output changed: equivalent"
+EXPECT_DIFFERS = "expected digest differs"
 STATIC_VIEW = bench_tsv.STATIC_VIEW
 # Until the warm-count rule (benchmarks.md, Measurement) is applied, a win says so.
 WARM_UNCHECKED = "warm-count check not run, #1144"
@@ -141,6 +145,7 @@ COLUMNS = (
     "fingerprint",
     "expect_before",
     "expect_after",
+    "equivalent_test",
     "view_id_before",
     "view_id_after",
     "before_revision",
@@ -589,6 +594,25 @@ def incomparable(before: Mapping[str, Any], after: Mapping[str, Any]) -> list[st
     return reasons
 
 
+def equivalent_refusal(
+    differences: Sequence[str], *, rescheduled: bool, net: bool
+) -> str:
+    """Return why an approved decode test can't make a row compare, empty when it can.
+
+    It applies only to a whole row whose sole Comparable difference is the
+    expected digest. A net row stays incomparable, because a changed output
+    changes what the sink does.
+    """
+    if net:
+        return "a net row stays incomparable"
+    others = [d for d in differences if d != EXPECT_DIFFERS]
+    if rescheduled:
+        others.insert(0, "schedule changed")
+    if others:
+        return ", ".join(others)
+    return "" if EXPECT_DIFFERS in differences else "expected digest matches"
+
+
 def spread_pct(values: Sequence[float]) -> float | None:
     """Return ``100 x (max - min) / median``, None when the median is zero."""
     middle = statistics.median(values)
@@ -989,6 +1013,7 @@ def _compare(
     first: bool,
     steady: set[str] | None = None,
     gungraun: frozenset[str] = frozenset(),
+    equivalent: str = "",
 ) -> _Compared:
     """Compare one arm, or on a first baseline read the AFTER side alone.
 
@@ -998,7 +1023,9 @@ def _compare(
     BEFORE side's baseline TSV. A fingerprint that differs fails the arm only
     when its source is in ``steady``, and otherwise makes it a new baseline. An
     arm from a source in ``gungraun`` must report every ``KNOWN`` field and its
-    view id on both sides, or its rows are inconclusive.
+    view id on both sides, or its rows are inconclusive. ``equivalent`` is the
+    owner-approved decode test's path, which lets the whole row compare across
+    a new expected digest (``equivalent_refusal``).
     """
     sides = (*SIDES, *floors)
     gross = {side: runs.values[side].get(arm.id, []) for side in sides}
@@ -1105,10 +1132,14 @@ def _compare(
                 rescheduled=rescheduled,
                 net=is_net,
                 harness=harness,
+                equivalent=equivalent,
             )
             if not paired:
                 failed, baseline = True, []
                 continue
+            if line.get("equivalent_test"):
+                line["verdict"] = f"{EQUIVALENT} ({line['verdict']})"
+                baseline[0] = replace(baseline[0], equivalent_test=equivalent)
             if _new_baseline(line):
                 continue
         if failed:
@@ -1133,17 +1164,28 @@ def _judge(
     rescheduled: bool,
     net: bool,
     harness: bool = False,
+    equivalent: str = "",
 ) -> bool:
     """Write one row's verdict, False when its reads don't pair.
 
     ``judged`` is the reads with the noise and build floors they're gated on,
     and ``own_floors`` the arm's after-read spread and committed noise floor.
     A ``harness`` arm missing a ``KNOWN`` field or its view id is inconclusive.
+    An ``equivalent`` decode test the row can take sets its ``equivalent_test``
+    and drops the expected digest from the differences, and one it can't take
+    is named in its status.
     """
     reads, noise, build = judged
     own, before_floor = own_floors
     before_meta = runs.meta["before"].get(line["id"], {})
     others = incomparable(before_meta, meta)
+    if equivalent:
+        refusal = equivalent_refusal(others, rescheduled=rescheduled, net=net)
+        if refusal:
+            line["status"] = f"{line['status']} (equivalent not applied: {refusal})"
+        else:
+            line["equivalent_test"] = equivalent
+            others = []
     reasons = ["schedule changed", *others] if rescheduled else others
     if reasons:
         line["before"] = _median(reads["before"])
@@ -1450,6 +1492,66 @@ def _recheck(line: dict[str, str], runs: _Runs, larger: float, verdict: str) -> 
         line["verdict"] = recheck_verdict(first, deltas.median, larger, verdict)
 
 
+def floor_raises(
+    lines: Sequence[dict[str, str]],
+    runs: _Runs,
+    rechecked: _Runs,
+    floors: Sequence[str],
+    sink_ids: set[str],
+) -> list[dict[str, str]]:
+    """Remeasure the build floor of every arm a reversed recheck read.
+
+    A whole or sink row read its own arm, a net row its arm and its sink arm.
+    The remeasure is the spread across every BEFORE build path the run read:
+    ``before``, the floor rebuilds and the recheck's. Each arm's build floor
+    becomes the larger of its own and that, and each reversed row's status says
+    which. Returns one entry an arm whose floor rose.
+    """
+    used: dict[str, list[dict[str, str]]] = defaultdict(list)
+    for line in lines:
+        if line.get("verdict") != RECHECK_REVERSED:
+            continue
+        used[line["id"]].append(line)
+        if line.get("row_kind") == bench_tsv.NET and line.get("sink_arm"):
+            used[line["sink_arm"]].append(line)
+    current = {
+        line["id"]: line["build_floor"]
+        for line in lines
+        if line.get("row_kind") != bench_tsv.NET and line.get("build_floor")
+    }
+    raises = []
+    for arm_id, reversed_rows in sorted(used.items()):
+        paths = [runs.values[side].get(arm_id, []) for side in ("before", *floors)]
+        paths.append(rechecked.values[RECHECK + "before"].get(arm_id, []))
+        remeasured = (
+            spread_pct([statistics.median(p) for p in paths]) if all(paths) else None
+        )
+        if remeasured is None:
+            note = f"build floor of {arm_id} not remeasured (a build path has no reads)"
+        else:
+            old = float(current[arm_id]) if arm_id in current else None
+            new = larger(old, remeasured)
+            note = f"build floor of {arm_id} remeasured {_pct(remeasured)}%"
+            if old is None or (new is not None and new > old):
+                raises.append(
+                    {
+                        "arm": arm_id,
+                        "row_kind": bench_tsv.SINK
+                        if arm_id in sink_ids
+                        else bench_tsv.WHOLE,
+                        "from": _pct(old),
+                        "to": _pct(new),
+                        "reason": FLOOR_RAISED,
+                    }
+                )
+                note += f", raised to {_pct(new)}%"
+            else:
+                note += f", kept at {_pct(old)}%"
+        for line in reversed_rows:
+            line["status"] = f"{line['status']} ({note})"
+    return raises
+
+
 def _is_win(verdict: str) -> bool:
     return verdict.startswith("win") or "(win" in verdict
 
@@ -1511,6 +1613,25 @@ def _save_reads(out: Path, run: bench_tsv.Run, log: Mapping[str, Any]) -> None:
     )
 
 
+def _check_equivalents(
+    arms: Sequence[Arm], equivalents: Mapping[str, str], sink_ids: set[str]
+) -> None:
+    """Raise ReuseError unless each approved decode test names a required whole arm."""
+    unknown = sorted(set(equivalents) - {a.id for a in arms})
+    if unknown:
+        raise ReuseError(
+            f"an approved decode test names no required arm: {', '.join(unknown)}"
+        )
+    empty = sorted(i for i, path in equivalents.items() if not path.strip())
+    if empty:
+        raise ReuseError(f"an approved decode test needs its path: {', '.join(empty)}")
+    sinks = sorted(set(equivalents) & sink_ids)
+    if sinks:
+        raise ReuseError(
+            f"a sink arm's rows stay incomparable on a changed output: {', '.join(sinks)}"
+        )
+
+
 def _drop(arms: list[Arm], drops: Mapping[str, str]) -> list[Arm]:
     unknown = sorted(set(drops) - {a.id for a in arms})
     if unknown:
@@ -1532,6 +1653,7 @@ def reuse(
     drops: Mapping[str, str] | None = None,
     first_baseline: bool = False,
     fallback_host: bool = False,
+    equivalents: Mapping[str, str] | None = None,
 ) -> tuple[int, str]:
     """Run the bundle in ``out`` and return the exit code and the comparison TSV.
 
@@ -1552,7 +1674,10 @@ def reuse(
     whose ``COMPARABLE`` fields differ across the sides is a new baseline with
     no verdict, and one whose view ids differ needs the owner's disposition. A
     row near its build floor (``near_floor``) is labelled, or settled by one
-    more ABBA pass when the bundle holds the recheck rebuilds. A comparison with
+    more ABBA pass when the bundle holds the recheck rebuilds. A recheck that
+    reverses raises the build floor of each arm the row read (``floor_raises``).
+    ``equivalents`` maps a required arm to the owner-approved test that its old
+    and new outputs decode to the same records. A comparison with
     no failure writes ``out/performance.tsv``: the AFTER side as baseline rows
     for the owner to commit. Every run that reads writes its ordered reads to
     ``out/performance-reads/<run_id>.json``, failed or not, for the owner to
@@ -1570,6 +1695,7 @@ def reuse(
         fallback_host=fallback_host,
     )
     drops = dict(drops or {})
+    equivalents = dict(equivalents or {})
     if repeats is None:
         repeats = FIRST_BASELINE_REPEATS if first_baseline else REPEATS
     floors = tuple(name for name in FLOOR_SIDES if (out / name).is_dir())
@@ -1593,10 +1719,14 @@ def reuse(
     try:
         if first_baseline and drops:
             raise ReuseError("a first baseline has no required arm to drop")
+        if first_baseline and equivalents:
+            raise ReuseError("a first baseline has no old output to decode")
         if first_baseline and (out / "before" / BASELINE_TSV).is_file():
             raise ReuseError(f"before has a {BASELINE_TSV}: not a first baseline")
         if not first_baseline:
             arms = _drop(required_arms(out / "before"), drops)
+            # Sink arms are known only once the runs report them, so they're checked then.
+            _check_equivalents(arms, equivalents, set())
             committed = committed_floors(out / "before")
         runs = _run_all(out, sides, repeats)
         controls = _control_ids(out, runs)
@@ -1623,6 +1753,11 @@ def reuse(
         Arm(i, str(runs.meta["after"].get(i, {}).get("unit", "")), required=False)
         for i in sorted(named - arm_ids - set(drops))
     ]
+    try:
+        _check_equivalents(arms, equivalents, sink_ids)
+    except ReuseError as exc:
+        error(f"  bench table: {exc}")
+        return 1, ""
     for arm in [*arms, *sinks]:
         compared = _compare(
             arm,
@@ -1635,6 +1770,7 @@ def reuse(
             first=first_baseline,
             steady=steady,
             gungraun=gungraun,
+            equivalent=equivalents.get(arm.id, ""),
         )
         lines += compared.lines
         failed += compared.failed
@@ -1702,12 +1838,22 @@ def reuse(
             line["verdict"] = f"{NEAR_FLOOR} ({line['verdict']})"
         else:
             _recheck(line, recheck_runs, larger, line["verdict"])
+    raised: dict[str, str] = {}
+    if recheck_runs is not None:
+        log["floor_raises"] = floor_raises(lines, runs, recheck_runs, floors, sink_ids)
+        raised = {r["arm"]: r["to"] for r in log["floor_raises"]}
     for line in lines:
         if _is_win(line.get("verdict", "")):
             line["status"] += f" ({WARM_UNCHECKED})"
     if recheck_runs is not None:
         log["reads"] += read_log(out, run, recheck_runs, sink_ids, gungraun)["reads"]
         _save_reads(out, run, log)
+    baseline = [
+        replace(a, build_floor=raised[a.id])
+        if a.id in raised and a.row_kind != bench_tsv.NET
+        else a
+        for a in baseline
+    ]
     buffer = io.StringIO()
     writer = csv.DictWriter(
         buffer, fieldnames=COLUMNS, delimiter="\t", lineterminator="\n", restval=""

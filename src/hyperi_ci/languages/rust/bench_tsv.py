@@ -116,6 +116,8 @@ class Arm:
         warm_counts: Each read's warm count, None where its row has none.
         until: Closing conditions the comparison added, such as ``owner``.
         gungraun: Read by a Gungraun bench target, which reports a view id.
+        equivalent_test: The approved decode test's path on a whole row whose
+            output changed equivalently, empty otherwise.
 
     """
 
@@ -130,6 +132,7 @@ class Arm:
     warm_counts: Sequence[object] = ()
     until: Sequence[str] = ()
     gungraun: bool = False
+    equivalent_test: str = ""
 
 
 def _rustc_field(verbose: str, key: str) -> str:
@@ -241,7 +244,7 @@ def row(arm: Arm, manifest: Mapping[str, object], run: Run) -> dict[str, str]:
         "build_floor": arm.build_floor,
         "fingerprint": _text(meta.get("fingerprint")),
         "expect": expected_digest(meta),
-        "equivalent_test": "",
+        "equivalent_test": arm.equivalent_test,
         "revision": _text(manifest.get("commit"))[:12],
         "host_class": run.host_class,
         "runner_version": _text(manifest.get("runner")) if gungraun_row else "",
