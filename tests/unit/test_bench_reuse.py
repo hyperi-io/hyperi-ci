@@ -2663,9 +2663,9 @@ def _harness_lock(*versions: str) -> str:
         pytest.param(
             {"counts": {"bare": 500, "burnt": 757}},
             "inconclusive (unconfirmed: no setup proof reading:"
-            " burnt 757, bare 500 on bench, more than 256 apart)",
-            _floors("bench", 500, 757),
-            id="gap-past-the-tolerance-voids-every-verdict",
+            " burnt 757, bare 500 on bench, 257 apart, over 256)",
+            {},
+            id="gap-past-the-tolerance-voids-every-verdict-and-records-no-floor",
         ),
         pytest.param(
             {"counts": {"bare": 500, "burnt": 500}, "n": 2},
@@ -2752,12 +2752,12 @@ def test_reuse_reads_the_setup_proof_once_on_after(
         pytest.param(_floors("bench", 500, 756), "", id="gap-256"),
         pytest.param(
             _floors("bench", 500, 757),
-            "no setup proof reading: burnt 757, bare 500 on bench, more than 256 apart",
+            "no setup proof reading: burnt 757, bare 500 on bench, 257 apart, over 256",
             id="gap-257",
         ),
         pytest.param(
             _floors("bench", 757, 500),
-            "no setup proof reading: burnt 500, bare 757 on bench, more than 256 apart",
+            "no setup proof reading: burnt 500, bare 757 on bench, 257 apart, over 256",
             id="burnt-under-bare-by-257",
         ),
         pytest.param(
