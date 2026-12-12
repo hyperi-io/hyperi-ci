@@ -68,6 +68,7 @@ _NOT_SECURITY = frozenset(
         "iac_generated",
         "render_stable",
         "cargo_flags",
+        "cargo_lock",
         "package",
         "doc_paths",
         "doc_links",
