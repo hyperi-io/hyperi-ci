@@ -37,9 +37,11 @@ from hyperi_ci.languages.rust import bench_tsv, gungraun
 from hyperi_ci.languages.rust.bench_bundle import (
     BASELINE_TSV,
     FLOOR_SIDES,
+    LOCK,
     MANIFEST,
     SIDES,
     check_sums,
+    missing_lock,
 )
 from hyperi_ci.languages.rust.bench_config import (
     ROW_PREFIX,
@@ -66,6 +68,9 @@ FILTER_ENV = "GUNGRAUN_FILTER"
 # Regression thresholds on the per-repeat delta range, in percent (standard section 5).
 REGRESSION_PASS = 2.0
 REGRESSION_REWORK = 5.0
+# A required non-resettable arm has no net row, so a sink can dilute a regression
+# under the bands. Its whole-arm median at or over this goes to the owner.
+NON_RESETTABLE_DISPOSITION = 1.0
 # An arm with a noise or build floor over this, in percent, is ungated (section 5).
 GATE_FLOOR = 1.0
 SPLIT = "inconclusive (halves split, rerun)"
@@ -565,9 +570,9 @@ def verdict(pairs: Sequence[float], noise: float, build: float | None) -> str:
         return "win" if build is not None else "pass, win unproven (no build floor)"
     if high < REGRESSION_PASS:
         return "pass"
-    if low > REGRESSION_REWORK:
+    if low >= REGRESSION_REWORK:
         return "rework"
-    if low >= REGRESSION_PASS and high <= REGRESSION_REWORK:
+    if low >= REGRESSION_PASS:
         return "owner's call"
     return "inconclusive"
 
@@ -801,6 +806,13 @@ def _compare(
         if line["view_id_before"] != line["view_id_after"]:
             judged = line["verdict"] if sink_reads is not None else "not judged"
             line["verdict"] = f"{judged} (view ids differ, owner's disposition)"
+        elif meta.get("resettable") is False:
+            median = abba_deltas(got["before"], got["after"], judge_noise or 0.0).median
+            if median >= NON_RESETTABLE_DISPOSITION:
+                line["verdict"] += (
+                    f" (non-resettable, median {median:+.3f}% at or over"
+                    f" +{NON_RESETTABLE_DISPOSITION:g}%, owner's disposition)"
+                )
     return _Compared(
         line, failed, _baseline_arm(arm, gross, meta, own, build, first=first)
     )
@@ -1005,6 +1017,13 @@ def reuse(
     bad = [name for side in sides for name in check_sums(out / side)]
     if bad:
         error(f"  bench table: the bundle fails its MD5SUMS: {', '.join(bad)}")
+        return 1, ""
+    unlocked = [side for side in sides if missing_lock(out / side)]
+    if unlocked:
+        error(
+            f"  bench table: the bundle is incomplete, no effective {LOCK} in"
+            f" {', '.join(unlocked)}, so the build can't be reproduced"
+        )
         return 1, ""
     load_1m = os.getloadavg()[0]
     lines: list[dict[str, str]] = []

@@ -8,6 +8,7 @@
 """Both revisions build into one checksummed bundle, and a bad side fails."""
 
 import json
+import shutil
 import sys
 from pathlib import Path
 
@@ -208,3 +209,77 @@ def test_plan_sides_puts_the_overlay_on_the_older_side_and_its_floors(
         ("floor-3", "0.21.0"),
     ]
     assert len({s.src_dir for s in sides}) == 3
+
+
+_CRATE = '[package]\nname = "demo"\nversion = "0.1.0"\nedition = "2024"\n'
+
+
+def _cargo_commit(repo: Path, manifest: str | None, lock: str | None) -> str:
+    (repo / "src").mkdir(exist_ok=True)
+    (repo / "src" / "lib.rs").write_text("", encoding="utf-8")
+    for name, text in (("Cargo.toml", manifest), (bb.LOCK, lock)):
+        if text is not None:
+            (repo / name).write_text(text, encoding="utf-8")
+    return _commit(repo, "one", _config())
+
+
+@pytest.mark.skipif(shutil.which("cargo") is None, reason="needs cargo")
+@pytest.mark.parametrize(
+    ("manifest", "lock", "origin"),
+    [
+        pytest.param(_CRATE, None, "generated", id="no-lock"),
+        pytest.param(_CRATE, _lock(serde="1.0.0"), "committed", id="committed"),
+        pytest.param(None, None, "", id="not-a-cargo-tree"),
+    ],
+)
+def test_each_side_saves_one_effective_lockfile(
+    repo: Path, tmp_path: Path, manifest: str | None, lock: str | None, origin: str
+) -> None:
+    rev = _cargo_commit(repo, manifest, lock)
+    sides = bb.plan_sides(repo, rev, rev, build_floor=True)
+    generated = {s.generated_lock for s in sides}
+    assert len(generated) == 1
+    assert bool(generated.pop()) is (origin == "generated")
+    out = tmp_path / "bundle"
+    assert bb.build_only(repo, rev, rev, out, build_floor=True) == 0
+    for side in (*bb.SIDES, *bb.FLOOR_SIDES):
+        root = out / side
+        manifest_json = json.loads((root / bb.MANIFEST).read_text(encoding="utf-8"))
+        assert manifest_json["lockfile"] == origin
+        assert (root / bb.LOCK).is_file() is bool(origin)
+        assert bb.missing_lock(root) is False
+        if origin:
+            effective = (root / bb.LOCK).read_text(encoding="utf-8")
+            assert effective == (root / bb.ORIGINAL_LOCK).read_text(encoding="utf-8")
+            assert manifest_json["provenance"]["cargo_lock"]
+        if origin == "generated":
+            assert 'name = "demo"' in effective
+    assert not list(repo.glob(f"{bb.SRC_DIR}*"))
+
+
+@pytest.mark.skipif(shutil.which("cargo") is None, reason="needs cargo")
+def test_a_lockfile_cargo_cannot_generate_fails_the_build(
+    repo: Path, tmp_path: Path
+) -> None:
+    rev = _cargo_commit(repo, "[package\nname = 'demo'\n", None)
+    assert bb.build_only(repo, rev, rev, tmp_path / "bundle") == 1
+    assert not list(repo.glob(f"{bb.SRC_DIR}*"))
+
+
+@pytest.mark.parametrize(
+    ("manifest", "has_lock", "missing"),
+    [
+        pytest.param({"lockfile": "generated"}, False, True, id="generated-gone"),
+        pytest.param({"lockfile": "committed"}, True, False, id="committed-kept"),
+        pytest.param({"lockfile": ""}, False, False, id="not-cargo"),
+        pytest.param({"feature_digests": {"b": "x"}}, False, True, id="older-bundle"),
+        pytest.param({}, False, False, id="older-command-bundle"),
+    ],
+)
+def test_a_cargo_side_without_its_lockfile_is_incomplete(
+    tmp_path: Path, manifest: dict[str, object], has_lock: bool, missing: bool
+) -> None:
+    (tmp_path / bb.MANIFEST).write_text(json.dumps(manifest), encoding="utf-8")
+    if has_lock:
+        (tmp_path / bb.LOCK).write_text("version = 4\n", encoding="utf-8")
+    assert bb.missing_lock(tmp_path) is missing

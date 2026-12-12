@@ -46,7 +46,9 @@ FLOOR_SIDES = ("floor-2", "floor-3")
 SRC_DIR = ".bench-src"
 # The overlay moves the crates whose names start with this, and nothing else.
 GUNGRAUN_FAMILY = "gungraun"
-OVERLAY_LOCK = "Cargo.overlay.lock"
+LOCK = "Cargo.lock"
+# The committed or generated lockfile before the overlay, kept for audit.
+ORIGINAL_LOCK = "Cargo.original.lock"
 MANIFEST = "manifest.json"
 SUMS = "MD5SUMS"
 # The committed baseline, one row an arm a revision (bench standard section 7).
@@ -66,6 +68,8 @@ class Side:
         rev: The git revision.
         src_dir: Where the revision is extracted and built, under the repo.
         overlay_to: The gungraun version the overlay moves this side to.
+        generated_lock: The lockfile generated for a revision that commits
+            none, empty when it commits one or isn't a cargo tree.
 
     """
 
@@ -73,6 +77,7 @@ class Side:
     rev: str
     src_dir: str = SRC_DIR
     overlay_to: str = ""
+    generated_lock: str = ""
 
 
 def lock_packages(text: str) -> set[tuple[str, str, str]]:
@@ -165,11 +170,40 @@ def apply_overlay(tree: Path, version: str) -> str:
     return overlaid
 
 
-def _committed_lock(repo: Path, rev: str) -> str:
+def _committed(repo: Path, rev: str, name: str) -> str | None:
     shown = run_cmd(
-        ["git", "show", f"{rev}:Cargo.lock"], check=False, capture=True, cwd=repo
+        ["git", "show", f"{rev}:{name}"], check=False, capture=True, cwd=repo
     )
-    return (shown.stdout or "") if shown.returncode == 0 else ""
+    return (shown.stdout or "") if shown.returncode == 0 else None
+
+
+def generate_lock(repo: Path, rev: str) -> str:
+    """Return the lockfile cargo generates for ``rev``, empty when it commits one.
+
+    A revision with no Cargo.toml at its root isn't a cargo tree and gets none.
+
+    Raises:
+        BundleError: Cargo can't generate one.
+
+    """
+    if _committed(repo, rev, LOCK) is not None:
+        return ""
+    if _committed(repo, rev, "Cargo.toml") is None:
+        return ""
+    tree = repo / f"{SRC_DIR}-lock"
+    try:
+        extract(repo, rev, tree)
+        result = run_cmd(
+            ["cargo", "generate-lockfile"], check=False, capture=True, cwd=tree
+        )
+        if result.returncode != 0:
+            raise BundleError(
+                f"{rev} commits no {LOCK} and cargo can't generate one\n"
+                f"{(result.stderr or '')[-1000:]}"
+            )
+        return (tree / LOCK).read_text(encoding="utf-8")
+    finally:
+        shutil.rmtree(tree, ignore_errors=True)
 
 
 def extract(repo: Path, rev: str, dest: Path) -> str:
@@ -315,12 +349,23 @@ def check_sums(directory: Path) -> list[str]:
     return bad
 
 
+def missing_lock(directory: Path) -> bool:
+    """Say whether a side built from a cargo tree lacks its effective lockfile."""
+    manifest = json.loads((directory / MANIFEST).read_text(encoding="utf-8"))
+    cargo = manifest.get("lockfile") or manifest.get("feature_digests")
+    return bool(cargo) and not (directory / LOCK).is_file()
+
+
 def _provenance(tree: Path, profile: str) -> dict[str, str]:
     rustc = run_cmd(["rustc", "-vV"], check=False, capture=True, cwd=tree)
+    lock = tree / LOCK
     return {
         "rustc": (rustc.stdout or "").strip(),
         "rustflags": os.environ.get("RUSTFLAGS", ""),
         "profile": profile,
+        "cargo_lock": hashlib.sha256(lock.read_bytes()).hexdigest()
+        if lock.is_file()
+        else "",
     }
 
 
@@ -354,19 +399,26 @@ def build_side(repo: Path, side: Side, out: Path) -> None:
     dest = out / side.name
     shutil.rmtree(dest, ignore_errors=True)
     dest.mkdir(parents=True)
-    for saved in ("Cargo.lock", ".hyperi-ci.yaml", BASELINE_TSV):
+    for saved in (".hyperi-ci.yaml", BASELINE_TSV):
         if (tree / saved).is_file():
             (dest / saved).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(tree / saved, dest / saved)
-    lock = tree / "Cargo.lock"
+    lock = tree / LOCK
+    if side.generated_lock:
+        lock.write_text(side.generated_lock, encoding="utf-8", newline="\n")
+    origin = "generated" if side.generated_lock else "committed"
     overlay = ""
-    if side.overlay_to:
-        old = gungraun_version(lock.read_text(encoding="utf-8"))
-        (dest / OVERLAY_LOCK).write_text(
-            apply_overlay(tree, side.overlay_to), encoding="utf-8", newline="\n"
-        )
-        overlay = f"gungraun {old} -> {side.overlay_to}"
-        info(f"  bench table: {side.name} builds with the overlay {overlay}")
+    if lock.is_file():
+        shutil.copy2(lock, dest / ORIGINAL_LOCK)
+        if side.overlay_to:
+            old = gungraun_version(lock.read_text(encoding="utf-8"))
+            apply_overlay(tree, side.overlay_to)
+            overlay = f"gungraun {old} -> {side.overlay_to}"
+            info(f"  bench table: {side.name} builds with the overlay {overlay}")
+        # Written after generation and the overlay: what every build below locks to.
+        shutil.copy2(lock, dest / LOCK)
+    else:
+        origin = ""
     resolved = (
         gungraun_version(lock.read_text(encoding="utf-8")) if lock.is_file() else ""
     )
@@ -399,6 +451,7 @@ def build_side(repo: Path, side: Side, out: Path) -> None:
         "commit": commit,
         "runner": runner,
         "gungraun": resolved,
+        "lockfile": origin,
         "overlay": overlay,
         "feature_digests": feature_digests,
         "fixtures": fixtures,
@@ -416,24 +469,39 @@ def plan_sides(
 ) -> list[Side]:
     """Return the sides to build, with the overlay on the older gungraun side.
 
+    A revision that commits no lockfile gets one generated here, so every side
+    built from it resolves the same versions.
+
     Raises:
-        BundleError: A committed lockfile doesn't parse or is ambiguous.
+        BundleError: A lockfile doesn't parse, is ambiguous, or can't be generated.
 
     """
+    generated = {rev: generate_lock(repo, rev) for rev in {before, after}}
+    locks = [
+        generated[rev] or _committed(repo, rev, LOCK) or "" for rev in (before, after)
+    ]
     try:
-        needs, version = overlay_target(
-            gungraun_version(_committed_lock(repo, before)),
-            gungraun_version(_committed_lock(repo, after)),
-        )
+        needs, version = overlay_target(*(gungraun_version(lock) for lock in locks))
     except tomllib.TOMLDecodeError as exc:
-        raise BundleError(f"a committed Cargo.lock doesn't parse: {exc}") from exc
+        raise BundleError(f"a Cargo.lock doesn't parse: {exc}") from exc
     sides = [
-        Side("before", before, overlay_to=version if needs == "before" else ""),
-        Side("after", after, overlay_to=version if needs == "after" else ""),
+        Side(
+            name,
+            rev,
+            overlay_to=version if needs == name else "",
+            generated_lock=generated[rev],
+        )
+        for name, rev in zip(SIDES, (before, after), strict=True)
     ]
     if build_floor:
         sides += [
-            Side(name, before, f"{SRC_DIR}-{name}", sides[0].overlay_to)
+            Side(
+                name,
+                before,
+                f"{SRC_DIR}-{name}",
+                sides[0].overlay_to,
+                sides[0].generated_lock,
+            )
             for name in FLOOR_SIDES
         ]
     return sides
@@ -452,7 +520,7 @@ def build_only(
         error(f"  bench table: {exc}")
         return 1
     finally:
-        for src_dir in {SRC_DIR, *(side.src_dir for side in sides)}:
+        for src_dir in {SRC_DIR, f"{SRC_DIR}-lock", *(side.src_dir for side in sides)}:
             shutil.rmtree(repo / src_dir, ignore_errors=True)
     # A floor left by an earlier --build-floor run would be read as this one's.
     for name in () if build_floor else FLOOR_SIDES:
