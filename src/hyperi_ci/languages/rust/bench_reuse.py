@@ -99,6 +99,8 @@ MAX_PROCESSES = 200
 # The harness proof's arms whose counts read the instruction counter's floor.
 PROOF_FILTER = "*::setup_only::*"
 PROOF_ARMS = ("bare", "burnt")
+# Instructions burnt may differ from bare on a host before the proof has no reading.
+PROOF_TOLERANCE = 256
 SPLIT = "inconclusive (halves split, rerun)"
 # A median delta past the larger floor but under twice the build floor is settled
 # by one more comparison, both revisions rebuilt in one fresh path (section 5).
@@ -712,11 +714,16 @@ def _calibrated(row_id: str, parts: Sequence[SideRun], plan: ColdPlan) -> int | 
 
 
 def proof_mismatch(proof: Mapping[str, Mapping[str, int]]) -> str:
-    """Return how burnt and bare differ on a host, empty when they match or are absent."""
+    """Return why burnt and bare disagree on a host, empty when within tolerance."""
     for host, bare in proof.get("counter_floor", {}).items():
         burnt = proof.get("burnt_floor", {}).get(host)
-        if burnt != bare:
-            return f"setup proof: burnt {burnt}, bare {bare} on {host}"
+        if burnt is None:
+            return f"no setup proof reading: no burnt count on {host}"
+        if abs(burnt - bare) > PROOF_TOLERANCE:
+            return (
+                f"no setup proof reading: burnt {burnt}, bare {bare} on {host},"
+                f" more than {PROOF_TOLERANCE} apart"
+            )
     return ""
 
 
@@ -725,8 +732,10 @@ def proof_reading(
 ) -> tuple[dict[str, dict[str, int]], str]:
     """Return the after side's proof fields and why there's no reading.
 
-    On the harness a proof that didn't build, is missing or fails its sums
-    leaves the run unconfirmed and never rejects the bundle. Off the harness
+    On the harness a proof that didn't build, is missing, fails its sums or
+    reads burnt and bare more than ``PROOF_TOLERANCE`` apart leaves the run
+    unconfirmed and never rejects the bundle. The counts still go to the reads
+    file. Off the harness
     there's no proof and the rows stand.
 
     Args:
@@ -757,10 +766,7 @@ def proof_reading(
     if not (side_dir / PROOF / PROOF).is_file():
         return {}, "no setup proof reading: the bundle has no proof executable"
     proof, why = read_proof(side_dir)
-    mismatch = proof_mismatch(proof)
-    if mismatch:
-        warn(f"  bench table: {mismatch}")
-    return proof, why
+    return proof, why or proof_mismatch(proof)
 
 
 def read_proof(side_dir: Path) -> tuple[dict[str, dict[str, int]], str]:
