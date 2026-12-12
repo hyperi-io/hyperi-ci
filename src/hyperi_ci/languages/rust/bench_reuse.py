@@ -29,7 +29,7 @@ import secrets
 import socket
 import statistics
 from collections import defaultdict
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -37,7 +37,7 @@ from typing import Any
 
 import yaml
 
-from hyperi_ci.common import error, info, run_cmd, success, warn
+from hyperi_ci.common import announce, error, info, run_cmd, success, warn
 from hyperi_ci.config import CIConfig
 from hyperi_ci.languages.rust import bench_load, bench_tsv, gungraun
 from hyperi_ci.languages.rust.bench_bundle import (
@@ -96,6 +96,7 @@ SIBLING_TICKS = 2
 # the baseline until the summed ticks span COLD_TICKS, and stops at MAX_PROCESSES.
 COLD_TICKS = 2 * MIN_TICKS
 MAX_PROCESSES = 200
+COLD_SHORT = f"{MAX_PROCESSES} cold processes span under {COLD_TICKS} ticks"
 # The harness proof's arms whose counts read the instruction counter's floor.
 PROOF_FILTER = "*::setup_only::*"
 PROOF_ARMS = ("bare", "burnt")
@@ -652,6 +653,28 @@ def _gungraun_into(
     return list(counts)
 
 
+def check_cold_n(row_id: str, meta: Mapping[str, Any]) -> None:
+    """Raise ReuseError for a cold arm whose inventory ``n`` isn't the integer 1."""
+    n = meta.get("n")
+    if type(n) is not int or n != 1:
+        raise ReuseError(
+            f"{row_id} is cold with n {json.dumps(n)}: a cold arm runs n 1"
+        )
+
+
+def unconfirmed_arms(
+    arm_ids: Iterable[str], cold: Collection[str], proof_why: str
+) -> dict[str, str]:
+    """Return why each arm is unconfirmed, by id: no proof reading, else cold."""
+    reasons = {}
+    for arm_id in sorted(set(arm_ids) | set(cold)):
+        if proof_why:
+            reasons[arm_id] = proof_why
+        elif arm_id in cold:
+            reasons[arm_id] = COLD_SHORT
+    return reasons
+
+
 def _cold_read(
     run: SideRun,
     side_dir: Path,
@@ -882,6 +905,7 @@ def run_side(
         counted = _gungraun_into(run, side_dir, source.name, env)
         for row_id in counted:
             if run.meta[row_id].get("cold") is True:
+                check_cold_n(row_id, run.meta[row_id])
                 _cold_read(run, side_dir, source.name, env, row_id, plan)
     for row_id, meta in sorted(run.meta.items()):
         static, seen = meta.get(STATIC_VIEW), meta.get("view_id")
@@ -2289,10 +2313,7 @@ def reuse(
         if proof_why:
             line["verdict"] = f"inconclusive (unconfirmed: {proof_why})"
         elif line["id"] in plan.unconfirmed:
-            line["verdict"] = (
-                f"inconclusive (unconfirmed: {MAX_PROCESSES} cold processes"
-                f" span under {COLD_TICKS} ticks)"
-            )
+            line["verdict"] = f"inconclusive (unconfirmed: {COLD_SHORT})"
     near = {}
     for index, line in enumerate(lines):
         larger = near_floor(line)
@@ -2352,6 +2373,11 @@ def reuse(
     if failed:
         error(f"  bench table: {failed} required arm(s) missing or failed")
         return 1, buffer.getvalue()
+    unconfirmed = unconfirmed_arms(
+        (a.id for a in baseline), plan.unconfirmed, proof_why
+    )
+    for arm_id, why in unconfirmed.items():
+        announce(f"{arm_id} is unconfirmed: {why}", "hyperi-ci bench unconfirmed")
     if pattern:
         # performance.tsv is a whole baseline, and this run read only some arms.
         requested = sum(a.id not in skipped for a in arms)
@@ -2360,6 +2386,12 @@ def reuse(
             f" {len(arms)} required arm(s), so no baseline is written"
         )
         success("  bench table: every requested arm compared")
+        return 0, buffer.getvalue()
+    if unconfirmed:
+        info(
+            f"  bench table: {len(unconfirmed)} arm(s) unconfirmed, so no baseline"
+            " is written"
+        )
         return 0, buffer.getvalue()
     rows = [
         bench_tsv.row(
