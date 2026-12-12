@@ -72,10 +72,13 @@ def cargo_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 
 def _run(
-    monkeypatch: pytest.MonkeyPatch, cargo: _Cargo, tmp_path: Path, **kw: object
+    monkeypatch: pytest.MonkeyPatch,
+    cargo: _Cargo,
+    tmp_path: Path,
+    copy_to: Path | None = None,
 ) -> int:
     monkeypatch.setattr(gungraun, "run_cmd", cargo)
-    return gungraun.install_runner(tmp_path, **kw)
+    return gungraun.install_runner(tmp_path, copy_to=copy_to)
 
 
 @pytest.mark.parametrize(
