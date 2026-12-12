@@ -3,6 +3,12 @@
 Rendered by CI and committed back at the end of a release -- do not edit by
 hand. Release notes also appear on the GitHub Releases page, one per tag.
 
+## [2.17.38](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.37...v2.17.38) (2026-12-12)
+
+### Bug Fixes
+
+* **bench:** join gungraun counts to inventory ids ([965a1af](https://github.com/hyperi-io/hyperi-ci/commit/965a1af62d84447549ae0dc53a39541392258e97))
+
 ## [2.17.37](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.36...v2.17.37) (2026-12-12)
 
 ### Bug Fixes
