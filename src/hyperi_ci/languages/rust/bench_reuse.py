@@ -19,9 +19,11 @@ corpora. Pinning, the lease and the load check stay with the caller.
 """
 
 import csv
+import fnmatch
 import io
 import json
 import os
+import re
 import secrets
 import statistics
 from collections import defaultdict
@@ -308,6 +310,36 @@ def bench_key(summary: Mapping[str, object]) -> str:
     return f"{path}::{bench_id}" if path else str(bench_id)
 
 
+def filter_matches(pattern: str, key: str) -> bool:
+    """Return whether a ``GUNGRAUN_FILTER`` pattern matches a gungraun key.
+
+    gungraun matches the whole key case-sensitively with ``*``, ``?``, ``[...]``
+    and a backslash escape, which becomes a one-character class here.
+    """
+    return fnmatch.fnmatchcase(key, re.sub(r"\\(.)", r"[\1]", pattern))
+
+
+def unrequested(
+    arms: Sequence[Arm],
+    meta: Mapping[str, Mapping[str, Mapping[str, Any]]],
+    pattern: str,
+    gungraun: frozenset[str],
+) -> set[str]:
+    """Return the ids of the arms a ``GUNGRAUN_FILTER`` pattern leaves out.
+
+    An arm matches on its inventory's ``bench_key``, else its id. An arm from a
+    command source, or one no side reported, is always requested.
+    """
+    skipped: set[str] = set()
+    for arm in arms:
+        fields = meta["after"].get(arm.id) or meta["before"].get(arm.id) or {}
+        if str(fields.get("source")) not in gungraun:
+            continue
+        if not filter_matches(pattern, str(fields.get("bench_key") or arm.id)):
+            skipped.add(arm.id)
+    return skipped
+
+
 def records(
     lines: Iterator[str] | Sequence[str],
 ) -> Iterator[tuple[str, dict[str, Any]]]:
@@ -403,9 +435,40 @@ def inventory_lines(path: Path) -> list[str]:
     return lines
 
 
+def declared_threads(threads: object) -> int | None:
+    """Return the size of an inventory's declared thread set, None when unreadable.
+
+    The set is a count or a list of thread names.
+    """
+    if isinstance(threads, bool):
+        return None
+    if isinstance(threads, int):
+        return threads
+    if isinstance(threads, list):
+        return len(threads)
+    return None
+
+
+def check_insensitive(row_id: str, data: Mapping[str, Any]) -> None:
+    """Raise ReuseError for an arm marked insensitive that declares 2+ threads.
+
+    Spin, park and poll loops let sibling-core load move a multi-thread arm's
+    instruction count, so only a single-thread arm may skip the sibling check.
+    """
+    if data.get("interference_sensitive") is not False:
+        return
+    count = declared_threads(data.get("threads"))
+    if count is not None and count >= 2:
+        raise ReuseError(
+            f"{row_id} declares {count} threads and interference_sensitive false"
+        )
+
+
 def _collect(run: SideRun, source: str, lines: Sequence[str]) -> None:
     for kind, data in records(lines):
         row_id = str(data["id"])
+        if kind == "inventory":
+            check_insensitive(row_id, data)
         meta = run.meta.setdefault(row_id, {"source": source})
         skip = (
             ("record", "value", "view_id")
@@ -487,11 +550,10 @@ def run_side(side_dir: Path, block: BenchBlock) -> SideRun:
         _collect(run, source.name, (result.stdout or "").splitlines())
         n_of = {i: int(m["n"]) for i, m in run.meta.items() if "n" in m}
         counts = gungraun_counts(result.stdout or "", n_of, key_ids(run.meta))
-        if not counts:
-            pattern = os.environ.get(FILTER_ENV)
-            why = f" ({FILTER_ENV} {pattern!r} matched none)" if pattern else ""
+        # A filter aimed at one bench target matches nothing in the others.
+        if not counts and not os.environ.get(FILTER_ENV):
             raise ReuseError(
-                f"{side_dir.name}/{source.name}: gungraun reported no benchmark{why}"
+                f"{side_dir.name}/{source.name}: gungraun reported no benchmark"
             )
         for row_id, value in counts.items():
             run.values[row_id] = value
@@ -1735,6 +1797,7 @@ def reuse(
     provisional.
     """
     started = datetime.now(UTC)
+    pattern = os.environ.get(FILTER_ENV, "")
     run = bench_tsv.Run(
         run_id=f"{started:%Y%m%dT%H%M%SZ}-{secrets.token_hex(3)}",
         job_id=os.environ.get(JOB_ENV, ""),
@@ -1742,6 +1805,7 @@ def reuse(
         host_class=host_class,
         load_1m=os.getloadavg()[0],
         fallback_host=fallback_host,
+        filter=pattern,
     )
     drops = dict(drops or {})
     equivalents = dict(equivalents or {})
@@ -1766,6 +1830,8 @@ def reuse(
     arms: list[Arm] = []
     committed: dict[str, float] = {}
     try:
+        if first_baseline and pattern:
+            raise ReuseError(f"a first baseline runs unfiltered: unset {FILTER_ENV}")
         if first_baseline and drops:
             raise ReuseError("a first baseline has no required arm to drop")
         if first_baseline and equivalents:
@@ -1807,7 +1873,18 @@ def reuse(
     except ReuseError as exc:
         error(f"  bench table: {exc}")
         return 1, ""
+    skipped = (
+        unrequested([*arms, *sinks], runs.meta, pattern, gungraun) if pattern else set()
+    )
+    if arms and all(a.id in skipped for a in arms):
+        error(f"  bench table: {FILTER_ENV} {pattern!r} matches no required arm")
+        return 1, ""
     for arm in [*arms, *sinks]:
+        if arm.id in skipped:
+            lines.append(
+                {"id": arm.id, "status": f"not requested ({FILTER_ENV} {pattern!r})"}
+            )
+            continue
         compared = _compare(
             arm,
             runs,
@@ -1918,6 +1995,15 @@ def reuse(
     if failed:
         error(f"  bench table: {failed} required arm(s) missing or failed")
         return 1, buffer.getvalue()
+    if pattern:
+        # performance.tsv is a whole baseline, and this run read only some arms.
+        requested = sum(a.id not in skipped for a in arms)
+        info(
+            f"  bench table: {FILTER_ENV} {pattern!r} requested {requested} of"
+            f" {len(arms)} required arm(s), so no baseline is written"
+        )
+        success("  bench table: every requested arm compared")
+        return 0, buffer.getvalue()
     rows = [
         bench_tsv.row(
             replace(a, row_kind=bench_tsv.SINK)

@@ -332,3 +332,36 @@ def test_a_cargo_side_without_its_lockfile_is_incomplete(
     if has_lock:
         (tmp_path / bb.LOCK).write_text("version = 4\n", encoding="utf-8")
     assert bb.missing_lock(tmp_path) is missing
+
+
+_TREE = """\
+grippo v0.4.5 (/src/grippo)
+grippo feature "default"
+serde v1.0.200
+serde feature "derive"
+serde_derive v1.0.200 (proc-macro)
+serde v1.0.200 (*)
+"""
+
+
+@pytest.mark.parametrize(
+    ("other", "same"),
+    [
+        pytest.param(
+            _TREE.replace("1.0.200", "1.0.228"), True, id="a-version-only-update"
+        ),
+        pytest.param(
+            _TREE.replace("serde v1.0.200 (*)\n", ""), True, id="a-repeat-mark"
+        ),
+        pytest.param(
+            _TREE.replace('feature "derive"', 'feature "rc"'),
+            False,
+            id="a-feature-change",
+        ),
+        pytest.param(
+            _TREE.replace("serde_derive", "serde_with"), False, id="a-new-package"
+        ),
+    ],
+)
+def test_the_feature_digest_ignores_versions_only(other: str, same: bool) -> None:
+    assert (bb.feature_set_digest(_TREE) == bb.feature_set_digest(other)) is same
