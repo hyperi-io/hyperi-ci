@@ -2377,3 +2377,192 @@ def test_an_inventory_line_that_is_not_json_fails(tmp_path: Path) -> None:
     path.write_text("not json\n", encoding="utf-8")
     with pytest.raises(BenchConfigError, match="not JSON"):
         br.inventory_lines(path)
+
+
+# A gungraun binary with warm arm `a` and cold arm `c`, driven by fake.json, that
+# logs each GUNGRAUN_FILTER and reports 100 + k on its k-th call.
+_COLD_BIN = """
+import json, os, pathlib, sys
+side = pathlib.Path(sys.argv[sys.argv.index("--workspace-root") + 1])
+home = pathlib.Path(sys.argv[sys.argv.index("--home") + 1])
+fake = json.loads((side / "fake.json").read_text())
+pattern = os.environ.get("GUNGRAUN_FILTER", "")
+with open(side / "calls.log", "a") as log:
+    log.write(pattern + "\\n")
+call = len((side / "calls.log").read_text().splitlines())
+keys = {"W1/a": "instr::app::f::a", "W1/c": "instr::app::f::c"}
+wanted = pattern.replace("\\\\", "")
+run = [i for i, k in keys.items() if not pattern or k == wanted]
+inventory = [{"id": i, "kind": "w", "tool": "gungraun", "build_class": "bench",
+              "n": 4, "b": 1, "unit": "record", "workload": "W1", "bench_key": k}
+             for i, k in keys.items()]
+(home / "app-inventory.jsonl").write_text(
+    "".join(json.dumps(r) + "\\n" for r in inventory))
+for row_id in run:
+    cold = row_id == "W1/c" and call != fake.get("flip_at")
+    ticks = fake["ticks"] if row_id == "W1/c" else 412
+    observed = {"record": "observed", "id": row_id, "cold": cold,
+                "fingerprint": "f2" if call == fake.get("print_at") else "f1",
+                "cpus": [{"cpu": fake.get("cpus", {}).get(str(call), 0),
+                          "sibling_cpu": 1, "interval_ticks": ticks,
+                          "sibling_busy_ticks": 1}]}
+    with open(os.environ["BENCH_ROWS_FILE"], "a") as rows:
+        rows.write("BENCH_ROW " + json.dumps(observed) + "\\n")
+    module, _, bench_id = keys[row_id].rpartition("::")
+    metrics = {"instructions:u": {"values": {"new": {"value": 400 + 4 * call}}}}
+    print(json.dumps({"module_path": module, "id": bench_id, "profiles": [
+        {"tool": "Perf", "data": {"parts": [{"metrics": metrics}]}}]}))
+"""
+
+
+def _cold_side(tmp_path: Path, **fake: object) -> Path:
+    side = tmp_path / "after"
+    (side / "bin").mkdir(parents=True)
+    (side / ".hyperi-ci.yaml").write_text(_GUNGRAUN_CONFIG, encoding="utf-8")
+    binary = side / "bin" / "app"
+    binary.write_text(f"#!{sys.executable}\n{_COLD_BIN}", encoding="utf-8")
+    binary.chmod(0o755)
+    (side / "fake.json").write_text(json.dumps(fake), encoding="utf-8")
+    return side
+
+
+def _calls(side: Path) -> list[str]:
+    return (side / "calls.log").read_text(encoding="utf-8").splitlines()
+
+
+_COLD_KEY = "instr::app::f::c"
+
+
+@pytest.mark.parametrize(
+    ("ticks", "processes", "unconfirmed"),
+    [
+        pytest.param(150, 3, False, id="grows-to-400-ticks"),
+        pytest.param(400, 1, False, id="one-process-spans"),
+        pytest.param(1, 3, True, id="stops-at-the-cap"),
+    ],
+)
+def test_a_cold_arm_calibrates_p_on_its_own_processes(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    ticks: int,
+    processes: int,
+    unconfirmed: bool,
+) -> None:
+    monkeypatch.setattr(br, "MAX_PROCESSES", 3)
+    side = _cold_side(tmp_path, ticks=ticks)
+    plan = br.ColdPlan()
+    run = br.run_side(side, br._block(side), plan)
+    assert _calls(side) == ["", *[_COLD_KEY] * processes]
+    assert plan.processes == {"W1/c": processes}
+    assert plan.unconfirmed == ({"W1/c"} if unconfirmed else set())
+    calls = range(2, processes + 2)
+    assert run.values["W1/c"] == sum(100 + k for k in calls) / processes
+    assert run.values["W1/a"] == 101
+    assert run.ticks["W1/c"] == [_cpu(ticks * processes, busy=processes)]
+    assert run.fingerprints["W1/c"] == "f1"
+
+
+def test_a_cold_arm_reuses_the_recorded_p(tmp_path: Path) -> None:
+    side = _cold_side(tmp_path, ticks=1)
+    plan = br.ColdPlan({"W1/c": 2}, frozenset({"W1/c"}))
+    run = br.run_side(side, br._block(side), plan)
+    assert _calls(side) == ["", _COLD_KEY, _COLD_KEY]
+    assert run.ticks["W1/c"] == [_cpu(2, busy=2)]
+    assert plan.unconfirmed == set()
+
+
+@pytest.mark.parametrize(
+    ("fake", "plan", "message"),
+    [
+        pytest.param(
+            {"ticks": 150},
+            br.ColdPlan({}, frozenset({"W1/c"})),
+            "W1/c is cold and before's baseline records no process count",
+            id="required-arm-without-p",
+        ),
+        pytest.param(
+            {"ticks": 150, "flip_at": 3},
+            br.ColdPlan(),
+            "after: W1/c's cold flag changed by process",
+            id="cold-flag-flips",
+        ),
+        pytest.param(
+            {"ticks": 150, "print_at": 3},
+            br.ColdPlan(),
+            "after: W1/c's fingerprint changed by process",
+            id="fingerprint-changes",
+        ),
+        pytest.param(
+            {"ticks": 150, "cpus": {"3": 2}},
+            br.ColdPlan(),
+            "W1/c's processes ran on different CPUs",
+            id="cpus-change",
+        ),
+    ],
+)
+def test_a_cold_read_fails_on_a_disagreeing_process(
+    tmp_path: Path, fake: dict, plan: br.ColdPlan, message: str
+) -> None:
+    side = _cold_side(tmp_path, **fake)
+    with pytest.raises(br.ReuseError) as caught:
+        br.run_side(side, br._block(side), plan)
+    assert str(caught.value).startswith(message)
+
+
+def test_a_cold_read_with_an_unsampled_process_stays_unsampled() -> None:
+    assert br.sum_cpus("W1/c", [[_cpu(150)], []]) == []
+
+
+@pytest.mark.parametrize(
+    "key",
+    ["instr::app::f::c", "instr::g::w[1]", "instr::g::a*b?", "instr::g::x!y", "a\\b"],
+)
+def test_an_escaped_key_matches_only_itself(key: str) -> None:
+    pattern = br.escape_key(key)
+    assert br.filter_matches(pattern, key)
+    assert not br.filter_matches(pattern, key + "x")
+
+
+def _committed(side: Path, rows: list[dict], reads: dict[str, str]) -> None:
+    tsv = side / bb.BASELINE_TSV
+    tsv.parent.mkdir(parents=True, exist_ok=True)
+    buffer = io.StringIO()
+    writer = csv.DictWriter(
+        buffer, fieldnames=["id", "row_kind", "run_id"], delimiter="\t"
+    )
+    writer.writeheader()
+    writer.writerows(rows)
+    tsv.write_text(buffer.getvalue(), encoding="utf-8")
+    reads_dir = tsv.parent / br.READS_DIR
+    reads_dir.mkdir()
+    for run_id, text in reads.items():
+        (reads_dir / f"{run_id}.json").write_text(text, encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    ("reads", "expected"),
+    [
+        pytest.param(
+            {"r1": json.dumps({"processes": {"W1/c": 3}})}, {"W1/c": 3}, id="recorded"
+        ),
+        pytest.param({"r1": json.dumps({"reads": []})}, {}, id="none-recorded"),
+        pytest.param({}, {}, id="no-reads-file"),
+        pytest.param({"r1": "not json"}, None, id="unreadable"),
+        pytest.param(
+            {"r1": json.dumps({"processes": {"W1/c": "x"}})}, None, id="not-a-count"
+        ),
+        pytest.param(
+            {"r1": json.dumps({"processes": {"W1/c": 0}})}, None, id="zero-processes"
+        ),
+    ],
+)
+def test_committed_processes_reads_the_baselines_reads_file(
+    tmp_path: Path, reads: dict[str, str], expected: dict | None
+) -> None:
+    side = tmp_path / "before"
+    _committed(side, [{"id": "W1/c", "row_kind": "whole", "run_id": "r1"}], reads)
+    if expected is None:
+        with pytest.raises(br.ReuseError, match="process count"):
+            br.committed_processes(side)
+        return
+    assert br.committed_processes(side) == expected

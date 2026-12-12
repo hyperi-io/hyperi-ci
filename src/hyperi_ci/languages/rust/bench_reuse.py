@@ -85,6 +85,10 @@ GATE_FLOOR = 1.0
 MIN_TICKS = 200
 SIBLING_SHARE = 0.01
 SIBLING_TICKS = 2
+# A cold arm reads once a process, so one read sums P processes of it. P grows on
+# the baseline until the summed ticks span COLD_TICKS, and stops at MAX_PROCESSES.
+COLD_TICKS = 2 * MIN_TICKS
+MAX_PROCESSES = 200
 SPLIT = "inconclusive (halves split, rerun)"
 # A median delta past the larger floor but under twice the build floor is settled
 # by one more comparison, both revisions rebuilt in one fresh path (section 5).
@@ -187,6 +191,25 @@ class SideRun:
     hosts: dict[str, Mapping[str, str] | None] = field(default_factory=dict)
 
 
+@dataclass(slots=True)
+class ColdPlan:
+    """How many processes each cold arm's read sums.
+
+    Attributes:
+        processes: P per arm, from the before side's committed reads file or
+            calibrated by this run.
+        fixed: The arms the before side's baseline requires, which never
+            calibrate.
+        unconfirmed: The arms whose calibration stopped at ``MAX_PROCESSES``
+            short of ``COLD_TICKS``.
+
+    """
+
+    processes: dict[str, int] = field(default_factory=dict)
+    fixed: frozenset[str] = frozenset()
+    unconfirmed: set[str] = field(default_factory=set)
+
+
 @dataclass(frozen=True, slots=True)
 class Arm:
     """One arm to compare.
@@ -267,6 +290,36 @@ def committed_floors(side_dir: Path) -> dict[str, float]:
     return floors
 
 
+def committed_processes(side_dir: Path) -> dict[str, int]:
+    """Return the processes each cold arm's read sums, per the side's committed reads.
+
+    The reads files are the ones the baseline TSV's ``run_id`` values name,
+    committed beside it. A missing file records none.
+
+    Raises:
+        ReuseError: A reads file is not JSON or a count is not an integer.
+
+    """
+    tsv = side_dir / BASELINE_TSV
+    run_ids = sorted({r.get("run_id", "") for r in bench_tsv.read_rows(tsv)} - {""})
+    processes: dict[str, int] = {}
+    for run_id in run_ids:
+        path = tsv.parent / READS_DIR / f"{run_id}.json"
+        if not path.is_file():
+            continue
+        try:
+            recorded = json.loads(path.read_text(encoding="utf-8")).get("processes")
+            counts = {str(k): int(v) for k, v in (recorded or {}).items()}
+        except (json.JSONDecodeError, AttributeError, TypeError, ValueError):
+            raise ReuseError(
+                f"{side_dir.name}'s {path.name}: unreadable process counts"
+            ) from None
+        if any(count < 1 for count in counts.values()):
+            raise ReuseError(f"{side_dir.name}'s {path.name}: a process count under 1")
+        processes.update(counts)
+    return processes
+
+
 def larger(*values: float | None) -> float | None:
     """Return the largest value given, None when every one is None."""
     known = [v for v in values if v is not None]
@@ -319,6 +372,36 @@ def filter_matches(pattern: str, key: str) -> bool:
     """
     escaped = re.sub(r"\\(.)", lambda m: "!" if m[1] == "!" else f"[{m[1]}]", pattern)
     return fnmatch.fnmatchcase(key, escaped)
+
+
+def escape_key(key: str) -> str:
+    """Return a ``GUNGRAUN_FILTER`` pattern that matches only ``key``."""
+    return re.sub(r"([\\*?\[\]!])", r"\\\1", key)
+
+
+def sum_cpus(
+    row_id: str, reads: Sequence[Sequence[Mapping[str, Any]]]
+) -> list[dict[str, Any]]:
+    """Return a cold read's pinned CPUs with each process's ticks summed.
+
+    Empty when any process recorded no CPU, so the read stays unsampled.
+
+    Raises:
+        ReuseError: The processes ran on different CPUs.
+
+    """
+    if not all(reads):
+        return []
+    first = sorted(c["cpu"] for c in reads[0])
+    summed = {c["cpu"]: dict(c) for c in reads[0]}
+    for cpus in reads[1:]:
+        if sorted(c["cpu"] for c in cpus) != first:
+            raise ReuseError(f"{row_id}'s processes ran on different CPUs")
+        for cpu in cpus:
+            total = summed[cpu["cpu"]]
+            total["interval_ticks"] += cpu["interval_ticks"]
+            total["sibling_busy_ticks"] += cpu["sibling_busy_ticks"]
+    return list(summed.values())
 
 
 def unrequested(
@@ -484,12 +567,146 @@ def _collect(run: SideRun, source: str, lines: Sequence[str]) -> None:
             run.fingerprints[row_id] = str(data["fingerprint"])
 
 
-def run_side(side_dir: Path, block: BenchBlock) -> SideRun:
+def _gungraun_into(
+    run: SideRun,
+    side_dir: Path,
+    source: str,
+    env: Mapping[str, str],
+    pattern: str = "",
+) -> list[str]:
+    """Run one gungraun source once into ``run``, filtered by ``pattern`` if given.
+
+    Returns the ids it counted.
+
+    Raises:
+        ReuseError: The run failed, or reported no benchmark with no filter set.
+
+    """
+    home = side_dir / "gungraun-home" / source
+    home.mkdir(parents=True, exist_ok=True)
+    rows = home / ROWS
+    rows.unlink(missing_ok=True)
+    for stale in home.glob(f"*{INVENTORY_SUFFIX}"):
+        stale.unlink()
+    cmd = [
+        str(side_dir / "bin" / source),
+        *GUNGRAUN_ARGS,
+        "--home",
+        str(home),
+        "--workspace-root",
+        str(side_dir),
+    ]
+    run_env = {**env, ROWS_ENV: str(rows)}
+    if pattern:
+        run_env[FILTER_ENV] = pattern
+    result = run_cmd(cmd, check=False, capture=True, env=run_env)
+    if result.returncode != 0:
+        raise ReuseError(
+            f"{side_dir.name}/{source}: gungraun exited {result.returncode}"
+        )
+    for inventory in sorted(home.glob(f"*{INVENTORY_SUFFIX}")):
+        _collect(run, source, inventory_lines(inventory))
+    if rows.is_file():
+        _collect(run, source, rows.read_text(encoding="utf-8").splitlines())
+    _collect(run, source, (result.stdout or "").splitlines())
+    n_of = {i: int(m["n"]) for i, m in run.meta.items() if "n" in m}
+    counts = gungraun_counts(result.stdout or "", n_of, key_ids(run.meta))
+    # A filter aimed at one bench target matches nothing in the others.
+    if not counts and not (pattern or os.environ.get(FILTER_ENV)):
+        raise ReuseError(f"{side_dir.name}/{source}: gungraun reported no benchmark")
+    for row_id, value in counts.items():
+        run.values[row_id] = value
+        run.observed.add(row_id)
+        run.meta.setdefault(row_id, {"source": source})
+    return list(counts)
+
+
+def _cold_read(
+    run: SideRun,
+    side_dir: Path,
+    source: str,
+    env: Mapping[str, str],
+    row_id: str,
+    plan: ColdPlan,
+) -> None:
+    """Replace a cold arm's read with the sum of P processes that run it alone.
+
+    The first process's ``cold`` flag holds for the read, and a later process
+    that disagrees fails it. The row's value is the sum divided by P.
+
+    Raises:
+        ReuseError: A required arm has no committed P, a process ran nothing,
+            or the processes disagree on the cold flag, fingerprint or CPUs.
+
+    """
+    count = plan.processes.get(row_id)
+    if count is None and row_id in plan.fixed:
+        raise ReuseError(
+            f"{row_id} is cold and before's baseline records no process count:"
+            " recalibrate the baseline"
+        )
+    pattern = escape_key(str(run.meta[row_id].get("bench_key") or row_id))
+    parts: list[SideRun] = []
+    while count is None or len(parts) < count:
+        part = SideRun()
+        _gungraun_into(part, side_dir, source, env, pattern)
+        if row_id not in part.values:
+            raise ReuseError(f"{side_dir.name}/{source}: {row_id} ran alone reads none")
+        if parts and part.meta[row_id].get("cold") != parts[0].meta[row_id].get("cold"):
+            raise ReuseError(
+                f"{side_dir.name}: {row_id}'s cold flag changed by process"
+            )
+        parts.append(part)
+        if count is None:
+            count = _calibrated(row_id, parts, plan)
+    prints = {p.fingerprints[row_id] for p in parts if row_id in p.fingerprints}
+    if len(prints) > 1:
+        raise ReuseError(f"{side_dir.name}: {row_id}'s fingerprint changed by process")
+    run.meta[row_id].update(parts[0].meta[row_id])
+    run.values[row_id] = sum(p.values[row_id] for p in parts) / len(parts)
+    run.fingerprints.pop(row_id, None)
+    if prints:
+        run.fingerprints[row_id] = prints.pop()
+    ticks = [p.ticks.get(row_id) for p in parts]
+    run.ticks.pop(row_id, None)
+    if all(t is not None for t in ticks):
+        run.ticks[row_id] = sum_cpus(row_id, [t for t in ticks if t is not None])
+    run.hosts[row_id] = parts[0].hosts.get(row_id)
+
+
+def _calibrated(row_id: str, parts: Sequence[SideRun], plan: ColdPlan) -> int | None:
+    """Return P once the processes so far span ``COLD_TICKS``, else None.
+
+    Calibration stops at ``MAX_PROCESSES`` and marks the arm unconfirmed.
+
+    Raises:
+        ReuseError: A process recorded no pinned CPU, so nothing spans.
+
+    """
+    ticks = [p.ticks.get(row_id) for p in parts]
+    if not all(ticks):
+        raise ReuseError(f"{row_id} is cold and records no pinned CPU to calibrate on")
+    summed = sum_cpus(row_id, [t for t in ticks if t])
+    if min(c["interval_ticks"] for c in summed) < COLD_TICKS:
+        if len(parts) < MAX_PROCESSES:
+            return None
+        plan.unconfirmed.add(row_id)
+    plan.processes[row_id] = len(parts)
+    return len(parts)
+
+
+def run_side(
+    side_dir: Path, block: BenchBlock, plan: ColdPlan | None = None
+) -> SideRun:
     """Run every source of one side once.
 
     Every source gets ``BENCH_FIXTURES`` when the side has fixtures. A gungraun
     source also gets ``BENCH_ROWS_FILE``, emptied before the run and read after it.
+    A gungraun arm that reports ``cold`` is read again from processes that run it
+    alone (``_cold_read``), P of them per ``plan``.
     """
+    if plan is None:
+        plan = ColdPlan()
     run = SideRun()
     runner_dir = side_dir / "runner"
     fixtures = side_dir / "fixtures"
@@ -514,43 +731,10 @@ def run_side(side_dir: Path, block: BenchBlock) -> SideRun:
                 )
             _collect(run, source.name, (result.stdout or "").splitlines())
             continue
-        home = side_dir / "gungraun-home" / source.name
-        home.mkdir(parents=True, exist_ok=True)
-        rows = home / ROWS
-        rows.unlink(missing_ok=True)
-        for stale in home.glob(f"*{INVENTORY_SUFFIX}"):
-            stale.unlink()
-        cmd = [
-            str(side_dir / "bin" / source.name),
-            *GUNGRAUN_ARGS,
-            "--home",
-            str(home),
-            "--workspace-root",
-            str(side_dir),
-        ]
-        result = run_cmd(
-            cmd, check=False, capture=True, env={**env, ROWS_ENV: str(rows)}
-        )
-        if result.returncode != 0:
-            raise ReuseError(
-                f"{side_dir.name}/{source.name}: gungraun exited {result.returncode}"
-            )
-        for inventory in sorted(home.glob(f"*{INVENTORY_SUFFIX}")):
-            _collect(run, source.name, inventory_lines(inventory))
-        if rows.is_file():
-            _collect(run, source.name, rows.read_text(encoding="utf-8").splitlines())
-        _collect(run, source.name, (result.stdout or "").splitlines())
-        n_of = {i: int(m["n"]) for i, m in run.meta.items() if "n" in m}
-        counts = gungraun_counts(result.stdout or "", n_of, key_ids(run.meta))
-        # A filter aimed at one bench target matches nothing in the others.
-        if not counts and not os.environ.get(FILTER_ENV):
-            raise ReuseError(
-                f"{side_dir.name}/{source.name}: gungraun reported no benchmark"
-            )
-        for row_id, value in counts.items():
-            run.values[row_id] = value
-            run.observed.add(row_id)
-            run.meta.setdefault(row_id, {"source": source.name})
+        counted = _gungraun_into(run, side_dir, source.name, env)
+        for row_id in counted:
+            if run.meta[row_id].get("cold") is True:
+                _cold_read(run, side_dir, source.name, env, row_id, plan)
     for row_id, meta in sorted(run.meta.items()):
         static, seen = meta.get(STATIC_VIEW), meta.get("view_id")
         if static is not None and seen is not None and str(static) != str(seen):
@@ -973,11 +1157,15 @@ def _run_all(
     repeats: int,
     order: Sequence[str] | None = None,
     start: int = 0,
+    plan: ColdPlan | None = None,
 ) -> _Runs:
     """Run each side ``repeats`` times in ``order``, ABBA then the floors by default.
 
-    Each read's place in the run order counts on from ``start``.
+    Each read's place in the run order counts on from ``start``. Every side's
+    cold reads share ``plan``, so a P calibrated on one side holds for the rest.
     """
+    if plan is None:
+        plan = ColdPlan()
     blocks = {side: _block(out / side) for side in sides}
     if order is None:
         order = (*ABBA, *(side for side in sides if side not in SIDES))
@@ -995,7 +1183,7 @@ def _run_all(
     count = start
     for _ in range(repeats):
         for side in order:
-            run = run_side(out / side, blocks[side])
+            run = run_side(out / side, blocks[side], plan)
             count += 1
             for row_id, value in run.values.items():
                 runs.values[side][row_id].append(value)
@@ -1826,6 +2014,7 @@ def reuse(
     lines: list[dict[str, str]] = []
     arms: list[Arm] = []
     committed: dict[str, float] = {}
+    plan = ColdPlan()
     try:
         if first_baseline and pattern:
             raise ReuseError(f"a first baseline runs unfiltered: unset {FILTER_ENV}")
@@ -1840,7 +2029,10 @@ def reuse(
             # Sink arms are known only once the runs report them, so they're checked then.
             _check_equivalents(arms, equivalents, set())
             committed = committed_floors(out / "before")
-        runs = _run_all(out, sides, repeats)
+            plan = ColdPlan(
+                committed_processes(out / "before"), frozenset(a.id for a in arms)
+            )
+        runs = _run_all(out, sides, repeats, plan=plan)
         controls = _control_ids(out, runs)
         if first_baseline:
             arms, lines = _first_baseline(runs)
@@ -1944,15 +2136,26 @@ def reuse(
         larger = near_floor(line)
         if larger is not None:
             near[index] = larger
+    for line in lines:
+        if line["id"] in plan.unconfirmed and line.get("verdict"):
+            line["verdict"] = (
+                f"inconclusive (unconfirmed: {MAX_PROCESSES} cold processes"
+                f" span under {COLD_TICKS} ticks)"
+            )
     log = read_log(out, run, runs, sink_ids, gungraun)
+    if plan.processes:
+        log["processes"] = dict(sorted(plan.processes.items()))
+        log["unconfirmed"] = sorted(plan.unconfirmed)
     _save_reads(out, run, log)
     recheck_runs = None
     if near and rechecks == RECHECK_SIDES:
         order = tuple(RECHECK + side for side in ABBA)
         last = max((r["seq"] for r in log["reads"]), default=0)
         try:
-            recheck_runs = _run_all(out, rechecks, repeats, order, start=last)
-        except (BenchConfigError, OSError, ValueError, KeyError) as exc:
+            recheck_runs = _run_all(
+                out, rechecks, repeats, order, start=last, plan=plan
+            )
+        except (ReuseError, BenchConfigError, OSError, ValueError, KeyError) as exc:
             error(f"  bench table: recheck: {exc}")
             return 1, ""
     for index, larger in near.items():
