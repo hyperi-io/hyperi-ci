@@ -101,6 +101,9 @@ PROOF_FILTER = "*::setup_only::*"
 PROOF_ARMS = ("bare", "burnt")
 # Instructions burnt may differ from bare on a host before the proof has no reading.
 PROOF_TOLERANCE = 256
+# The harness sets this when BENCH_N overrides the counts. Only absent or JSON false
+# is a gate reading.
+DIAGNOSIS_KEY = "diagnosis_n"
 SPLIT = "inconclusive (halves split, rerun)"
 # A median delta past the larger floor but under twice the build floor is settled
 # by one more comparison, both revisions rebuilt in one fresh path (section 5).
@@ -551,9 +554,19 @@ def check_insensitive(row_id: str, data: Mapping[str, Any]) -> None:
         )
 
 
+def check_gate_reading(row_id: str, data: Mapping[str, Any]) -> None:
+    """Raise ReuseError for a record from a diagnosis run, not a gate reading."""
+    if DIAGNOSIS_KEY in data and data[DIAGNOSIS_KEY] is not False:
+        raise ReuseError(
+            f"{row_id} has {DIAGNOSIS_KEY} {json.dumps(data[DIAGNOSIS_KEY])}:"
+            " a diagnosis run (BENCH_N), not a gate reading"
+        )
+
+
 def _collect(run: SideRun, source: str, lines: Sequence[str]) -> None:
     for kind, data in records(lines):
         row_id = str(data["id"])
+        check_gate_reading(row_id, data)
         if kind == "inventory":
             check_insensitive(row_id, data)
         meta = run.meta.setdefault(row_id, {"source": source})

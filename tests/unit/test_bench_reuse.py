@@ -2312,6 +2312,56 @@ def test_an_inventory_line_rejects_an_insensitive_two_thread_arm() -> None:
         br._collect(br.SideRun(), "app", ["BENCH_ROW " + json.dumps(line)])
 
 
+_OBSERVED = {"record": "observed", "id": "b", "fingerprint": 1}
+
+
+@pytest.mark.parametrize("record", [_INVENTORY, _OBSERVED], ids=["inventory", "row"])
+@pytest.mark.parametrize(
+    ("diagnosis", "shown"),
+    [
+        pytest.param({}, None, id="absent"),
+        pytest.param({"diagnosis_n": False}, None, id="false"),
+        pytest.param({"diagnosis_n": True}, "true", id="true"),
+        pytest.param({"diagnosis_n": "true"}, '"true"', id="string-true"),
+        pytest.param({"diagnosis_n": 1}, "1", id="one"),
+        pytest.param({"diagnosis_n": None}, "null", id="null"),
+    ],
+)
+def test_only_an_absent_or_false_diagnosis_n_is_a_gate_reading(
+    record: dict, diagnosis: dict, shown: str | None
+) -> None:
+    line = "BENCH_ROW " + json.dumps({**record, **diagnosis})
+    if shown is None:
+        br._collect(br.SideRun(), "app", [line])
+        return
+    with pytest.raises(br.ReuseError) as caught:
+        br._collect(br.SideRun(), "app", [line])
+    assert str(caught.value) == (
+        f"b has diagnosis_n {shown}: a diagnosis run (BENCH_N), not a gate reading"
+    )
+
+
+@pytest.mark.parametrize(
+    ("diagnosis", "reads"),
+    [
+        pytest.param(True, 0, id="diagnosis-run-fails-and-writes-no-reads"),
+        pytest.param(False, 1, id="false-is-a-gate-reading"),
+    ],
+)
+def test_a_diagnosis_run_fails_before_verdicts(
+    repo: Path, tmp_path: Path, diagnosis: bool, reads: int
+) -> None:
+    before = _commit(repo, {"W1/a": 100.0}, ["W1/a"])
+    after = _commit(
+        repo, {"W1/a": 100.0}, ["W1/a"], extra={"W1/a": {"diagnosis_n": diagnosis}}
+    )
+    out = tmp_path / "bundle"
+    assert _build(repo, before, after, out) == 0
+    rc, text = br.reuse(out, repeats=1)
+    assert (rc, bool(text)) == (1 - reads, bool(reads))
+    assert len(list((out / br.READS_DIR).glob("*.json"))) == reads
+
+
 def test_a_filter_leaves_out_only_unmatched_gungraun_arms() -> None:
     meta = {
         "after": {
