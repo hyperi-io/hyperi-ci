@@ -1732,6 +1732,13 @@ def bench_table_cmd(
             help="Also build the --before revision in two more paths",
         ),
     ] = False,
+    recheck: Annotated[
+        bool,
+        typer.Option(
+            "--recheck",
+            help="Also build both revisions in one fresh path, for --build-floor",
+        ),
+    ] = False,
     host_class: Annotated[
         str,
         typer.Option(
@@ -1766,8 +1773,9 @@ def bench_table_cmd(
     `--drop ID=REASON` reports an owner-approved drop as dropped, not missing.
     `--first-baseline` requires the AFTER side's static inventory instead, and
     runs six blocks so each floor reads 12 runs.
-    `--build-floor` adds two rebuilds of --before for each arm's build floor. A
-    clean comparison writes DIR/performance.tsv, the AFTER side as baseline
+    `--build-floor` adds two rebuilds of --before for each arm's build floor.
+    `--recheck` adds both revisions rebuilt in one fresh path, which settles a
+    row whose delta is under twice its build floor. A clean comparison writes DIR/performance.tsv, the AFTER side as baseline
     rows. Older gungraun on one side builds with an overlay that moves only the
     gungraun crates.
     """
@@ -1802,7 +1810,9 @@ def bench_table_cmd(
         )
         raise typer.Exit(2)
     root = Path(project_dir) if project_dir else Path.cwd()
-    raise typer.Exit(build(root, before, after, out, build_floor=build_floor))
+    raise typer.Exit(
+        build(root, before, after, out, build_floor=build_floor, recheck=recheck)
+    )
 
 
 mirror_app = typer.Typer(help="Docker Hub images served from the GHCR mirror")
