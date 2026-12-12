@@ -674,61 +674,89 @@ def test_a_side_predates_cpus_only_when_no_observed_row_has_them(
     assert br.predates_cpus(rows) is expected
 
 
+_OLD_BEFORE = "ok (no tick data: harness predates cpus on before)"
+_OLD_AFTER = "the after harness predates cpus, update the harness"
+
+
 @pytest.mark.parametrize(
-    ("before", "after", "verdicts"),
+    ("before", "after", "rc", "rows"),
     [
         pytest.param(
             {"W1/a": None, "W2/b": None},
             {"W1/a": _QUIET, "W2/b": _QUIET},
+            0,
             {
-                arm: f"incomparable (before harness predates cpus): {br.NEW_BASELINE}"
-                for arm in ("W1/a", "W2/b")
+                "W1/a": (_OLD_BEFORE, "pass"),
+                "W2/b": (
+                    _OLD_BEFORE,
+                    "not judged (no tick data: harness predates cpus)",
+                ),
             },
             id="before-predates",
         ),
         pytest.param(
+            {"W1/a": None, "W2/b": None},
+            {"W1/a": [_cpu(150)], "W2/b": _QUIET},
+            0,
+            {
+                "W1/a": (
+                    _OLD_BEFORE,
+                    "inconclusive (a read under 200 ticks on after,"
+                    " raise N to span 400, rerun)",
+                ),
+                "W2/b": (
+                    _OLD_BEFORE,
+                    "not judged (no tick data: harness predates cpus)",
+                ),
+            },
+            id="before-predates-after-still-checked",
+        ),
+        pytest.param(
             {"W1/a": _QUIET, "W2/b": _QUIET},
             {"W1/a": None, "W2/b": None},
-            {
-                arm: "inconclusive (the harness on after predates cpus, update it)"
-                for arm in ("W1/a", "W2/b")
-            },
+            1,
+            {arm: (_OLD_AFTER, "") for arm in ("W1/a", "W2/b")},
             id="after-predates",
         ),
         pytest.param(
             {"W1/a": None, "W2/b": None},
             {"W1/a": None, "W2/b": None},
-            {
-                arm: "inconclusive (the harness on before and after predates cpus,"
-                " update it)"
-                for arm in ("W1/a", "W2/b")
-            },
+            1,
+            {arm: (_OLD_AFTER, "") for arm in ("W1/a", "W2/b")},
             id="both-predate",
         ),
         pytest.param(
             {"W1/a": _QUIET, "W2/b": _QUIET},
             {"W1/a": _QUIET, "W2/b": None},
+            0,
             {
-                "W1/a": "pass",
-                "W2/b": "inconclusive (an observed row without cpus on after, rerun)",
+                "W1/a": ("ok", "pass"),
+                "W2/b": (
+                    "ok",
+                    "inconclusive (an observed row without cpus on after, rerun)",
+                ),
             },
             id="one-row-missed",
         ),
     ],
 )
 def test_a_harness_older_than_cpus_never_asks_for_a_rerun(
-    repo: Path, tmp_path: Path, before: dict, after: dict, verdicts: dict
+    repo: Path, tmp_path: Path, before: dict, after: dict, rc: int, rows: dict
 ) -> None:
     arms = {"W1/a": 100.0, "W2/b": 200.0}
-    old = _commit(repo, arms, list(arms), observed=before)
+    # W2/b reads CPU time, which gets no verdict without tick data.
+    extra = {"W2/b": {"metric": "task-clock"}}
+    old = _commit(repo, arms, list(arms), extra=extra, observed=before)
     (repo / "after.txt").write_text("after", encoding="utf-8")
-    new = _commit(repo, arms, list(arms), observed=after)
+    new = _commit(repo, arms, list(arms), extra=extra, observed=after)
     out = tmp_path / "bundle"
     assert bb.build_only(repo, old, new, out) == 0
-    rc, text = br.reuse(out, repeats=1)
-    assert rc == 0
-    rows = _table(text)
-    assert {arm: rows[arm]["verdict"] for arm in arms} == verdicts
+    got_rc, text = br.reuse(out, repeats=1)
+    assert got_rc == rc
+    table = _table(text)
+    assert {
+        arm: (table[arm]["status"], table[arm]["verdict"] or "") for arm in arms
+    } == rows
 
 
 @pytest.mark.parametrize(

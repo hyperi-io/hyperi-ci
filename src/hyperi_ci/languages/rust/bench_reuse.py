@@ -889,6 +889,9 @@ def _compare(
             else f"short reads on {', '.join(short)}"
         )
         return _Compared({"id": arm.id, "status": status, "unit": arm.unit}, True)
+    if predates_cpus(runs.ticks["after"]):
+        status = "the after harness predates cpus, update the harness"
+        return _Compared({"id": arm.id, "status": status, "unit": arm.unit}, True)
     meta = runs.meta["after"].get(arm.id, {})
     gross = got
     try:
@@ -935,10 +938,6 @@ def _compare(
             "view_id_before": view_id(before_meta),
         }
         reasons = incomparable(before_meta, meta)
-        if predates_cpus(runs.ticks["before"]) and not predates_cpus(
-            runs.ticks["after"]
-        ):
-            reasons.append("before harness predates cpus")
         if reasons:
             line["before"] = _median(got["before"])
             line["verdict"] = f"{INCOMPARABLE} ({', '.join(reasons)}): {NEW_BASELINE}"
@@ -983,13 +982,13 @@ def _apply_ticks(
     *,
     net: bool,
 ) -> None:
-    """Make the row inconclusive or provisional on its reads' ticks, and note why."""
+    """Make the row inconclusive or provisional on its reads' ticks, and note why.
+
+    A side whose harness predates ``cpus`` is left out of the checks, and a
+    CPU-time row read on one gets no verdict.
+    """
     old = [side for side in sides if predates_cpus(runs.ticks[side])]
-    if old:
-        line["verdict"] = (
-            f"inconclusive (the harness on {_sides(old)} predates cpus, update it)"
-        )
-        return
+    sides = [side for side in sides if side not in old]
     sink_ids = {
         str(m["sink_arm"]) for m in runs.meta["after"].values() if m.get("sink_arm")
     }
@@ -1001,12 +1000,16 @@ def _apply_ticks(
     reason, provisional, notes = tick_rules(
         check(arm_id), replay, sink_only=arm_id in sink_ids
     )
+    if old:
+        notes.insert(0, f"no tick data: harness predates cpus on {_sides(old)}")
     if notes:
         line["status"] += f" ({'; '.join(notes)})"
     if reason is not None:
         line["verdict"] = reason
     elif provisional and line.get("verdict"):
         line["verdict"] += provisional
+    if old and not _counts_instructions(meta):
+        line["verdict"] = "not judged (no tick data: harness predates cpus)"
 
 
 def _baseline_arm(
@@ -1026,6 +1029,10 @@ def _baseline_arm(
         noise_floor=_pct(own),
         build_floor=_pct(build),
     )
+
+
+def _counts_instructions(meta: Mapping[str, Any]) -> bool:
+    return "instructions" in str(meta.get("metric") or "instructions")
 
 
 def _median(values: Sequence[float]) -> str:
@@ -1059,7 +1066,7 @@ def _take_sink(
         "sink_before": _median(sink_reads["before"]),
         "sink_after": _median(sink_reads["after"]),
     }
-    if "instructions" not in str(meta.get("metric") or "instructions"):
+    if not _counts_instructions(meta):
         return got, columns, None
     columns |= {
         "gross_before": _median(got["before"]),
