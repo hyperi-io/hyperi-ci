@@ -1708,6 +1708,18 @@ def bench_table_cmd(
     reuse: Annotated[
         Path | None, typer.Option("--reuse", help="Run a built bundle and compare")
     ] = None,
+    wait_load: Annotated[
+        Path | None,
+        typer.Option(
+            "--wait-load",
+            help="After --build-only, never before: wait for a quiet host, warm"
+            " --cpus and save the load reading in this bundle",
+        ),
+    ] = None,
+    cpus: Annotated[
+        str,
+        typer.Option("--cpus", help="The CPUs --reuse runs pinned to, e.g. 0,2"),
+    ] = "",
     project_dir: ProjectDirOpt = None,
     before: Annotated[
         str | None, typer.Option("--before", help="The baseline revision")
@@ -1796,7 +1808,23 @@ def bench_table_cmd(
     rows, and every run writes its reads to DIR/performance-reads/. Older
     gungraun on one side builds with an overlay that moves only the gungraun
     crates. `--fallback-host` marks a run on a build mule.
+
+    `--wait-load DIR --cpus 0,2` runs between the two, once the bench binaries
+    are built: it waits up to 15 minutes for the 1-minute load to fall under
+    0.1, warms each CPU with a 45 s busy loop and saves the reading that cleared
+    the wait, which `--reuse` records as load_1m and fails without.
     """
+    if wait_load is not None:
+        from hyperi_ci.languages.rust import bench_load
+
+        try:
+            numbers = [int(c) for c in cpus.split(",") if c.strip()]
+            load = bench_load.wait_load(wait_load, numbers)
+        except (ValueError, bench_load.LoadError) as exc:
+            typer.echo(f"bench table --wait-load: {exc}", err=True)
+            raise typer.Exit(1) from exc
+        typer.echo(f"1-minute load {load:.2f}, saved in {wait_load}")
+        raise typer.Exit(0)
     if reuse is not None:
         from hyperi_ci.languages.rust.bench_reuse import reuse as compare
 
