@@ -103,7 +103,7 @@ A revision that commits no Cargo.lock gets one from `cargo generate-lockfile` be
 
 ## Run provenance
 
-Every row of one `--reuse` carries its `run_id` (UTC start, then 6 hex), `job_id` (the `HYPERI_JOB_ID` hyperi-ai's job ledger exports, else empty) and `started_at`. `warm_count` is the median of the reads' warm counts, empty on a cold row or when any read lacks one. Each win's status adds `warm-count check not run, #1144` until that check lands.
+Every row of one `--reuse` carries its `run_id` (UTC start, then 6 hex), `job_id` (the `HYPERI_JOB_ID` hyperi-ai's job ledger exports, else empty) and `started_at`. `warm_count` is the median of the reads' warm counts, empty on a cold row or when any read lacks one. A rise from before to after prints beside the row. A win whose rise is over 5% of the counted saving (`n` x before median x the delta) waits on the owner, and so does a Gungraun arm's win with a warm count missing on either side. Cold rows skip the check.
 
 `standing` reads `provisional` while `until` lists a condition, else `settled`:
 
