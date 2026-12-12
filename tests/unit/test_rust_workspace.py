@@ -537,6 +537,82 @@ class TestClippyExamples:
         assert rust_quality._has_example_target(tmp_path) is expected
 
 
+_BENCH = {
+    "version": 1,
+    "sources": [
+        {
+            "kind": "gungraun",
+            "package": "app",
+            "target": "instr",
+            "features": ["bench-internals", "transport-kafka"],
+        },
+        {"kind": "command", "name": "vs", "build": ["true"], "run": ["true"]},
+    ],
+}
+
+
+class TestClippyBenchFeatures:
+    @pytest.mark.parametrize(
+        ("linux", "bench", "features", "expected"),
+        [
+            pytest.param(
+                True,
+                _BENCH,
+                "bench-internals",
+                [
+                    "--features",
+                    "bench-internals",
+                    "--features",
+                    "app/bench-internals,app/transport-kafka",
+                ],
+                id="linux-adds-the-bench-features",
+            ),
+            pytest.param(True, _BENCH, "all", ["--all-features"], id="all-covers-them"),
+            pytest.param(
+                False,
+                _BENCH,
+                "bench-internals",
+                ["--features", "bench-internals"],
+                id="off-linux",
+            ),
+            pytest.param(
+                True,
+                None,
+                "bench-internals",
+                ["--features", "bench-internals"],
+                id="no-bench-block",
+            ),
+            pytest.param(
+                True,
+                {"version": 9},
+                "bench-internals",
+                ["--features", "bench-internals"],
+                id="invalid-block",
+            ),
+        ],
+    )
+    def test_the_tests_pass_adds_the_bench_features_on_linux(
+        self,
+        tools: _Tools,
+        monkeypatch: pytest.MonkeyPatch,
+        linux: bool,
+        bench: dict | None,
+        features: str,
+        expected: list[str],
+    ) -> None:
+        monkeypatch.setattr(f"{QUALITY}.is_linux", lambda: linux)
+        _write_manifest(Path.cwd(), "[package]\nname = 'app'\n")
+        raw: dict[str, Any] = {"quality": {"rust": {"package": "disabled"}}}
+        if bench is not None:
+            raw["bench"] = bench
+        rust_quality.run_clippy(CIConfig(_raw=raw), {"RUST_FEATURES": features})
+        cmd = tools.commands[f"clippy tests ({features})"]
+        assert cmd[cmd.index("--benches") + 1 : cmd.index("--")] == expected
+        assert "app/transport-kafka" not in " ".join(
+            tools.commands[f"clippy src ({features})"]
+        )
+
+
 class TestFeatureMatrixScope:
     """A scope the repo already chose is never doubled or widened."""
 
