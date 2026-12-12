@@ -51,7 +51,7 @@ semantics. The biggest user-visible changes:
 2. **Bump `hyperi-ci` to >= 2.0.0** in any local install:
 
    ```bash
-   uv tool install --force --refresh hyperi-ci@latest
+   uv tool install --force --refresh --python 3.15 hyperi-ci@latest
    ```
 
    Not `uv tool upgrade` -- it exits 0 without doing anything on an install
