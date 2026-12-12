@@ -722,7 +722,7 @@ def proof_mismatch(proof: Mapping[str, Mapping[str, int]]) -> str:
         if abs(burnt - bare) > PROOF_TOLERANCE:
             return (
                 f"no setup proof reading: burnt {burnt}, bare {bare} on {host},"
-                f" more than {PROOF_TOLERANCE} apart"
+                f" {abs(burnt - bare)} apart, over {PROOF_TOLERANCE}"
             )
     return ""
 
@@ -734,9 +734,8 @@ def proof_reading(
 
     On the harness a proof that didn't build, is missing, fails its sums or
     reads burnt and bare more than ``PROOF_TOLERANCE`` apart leaves the run
-    unconfirmed and never rejects the bundle. The counts still go to the reads
-    file. Off the harness
-    there's no proof and the rows stand.
+    unconfirmed, records no counts and never rejects the bundle. Off the
+    harness there's no proof and the rows stand.
 
     Args:
         side_dir: The bundle's after side.
@@ -766,7 +765,13 @@ def proof_reading(
     if not (side_dir / PROOF / PROOF).is_file():
         return {}, "no setup proof reading: the bundle has no proof executable"
     proof, why = read_proof(side_dir)
-    return proof, why or proof_mismatch(proof)
+    if why:
+        return {}, why
+    mismatch = proof_mismatch(proof)
+    if mismatch:
+        warn(f"  bench table: {mismatch}")
+        return {}, mismatch
+    return proof, ""
 
 
 def read_proof(side_dir: Path) -> tuple[dict[str, dict[str, int]], str]:
