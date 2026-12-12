@@ -58,8 +58,10 @@ mess, the GitHub side catches the mess you inherited.
 ## Install
 
 ```bash
-uv tool install hyperi-ci
+uv tool install --python 3.15 hyperi-ci
 ```
+
+Needs Python 3.15+. On an older default, `uvx` needs `--python 3.15` too.
 
 ## Set Up a Project
 
