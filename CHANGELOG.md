@@ -3,6 +3,14 @@
 Rendered by CI and committed back at the end of a release -- do not edit by
 hand. Release notes also appear on the GitHub Releases page, one per tag.
 
+## [2.17.35](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.34...v2.17.35) (2026-12-12)
+
+### Bug Fixes
+
+* **deps:** bump drifted pins (versions-audit) ([#874](https://github.com/hyperi-io/hyperi-ci/issues/874)) ([8ac62a5](https://github.com/hyperi-io/hyperi-ci/commit/8ac62a5b0d24cc3350cccd9c343a30f413a97c44))
+* **licenses:** rename inherited licence keys ([aaa9edc](https://github.com/hyperi-io/hyperi-ci/commit/aaa9edce998d4e1483c549ab1450a01a846898b4))
+* **test:** read cargo-deny pin from versions.yaml ([8b1dee7](https://github.com/hyperi-io/hyperi-ci/commit/8b1dee75c5ffb8f63a20c226f7a874056958f1de)), closes [#874](https://github.com/hyperi-io/hyperi-ci/issues/874)
+
 ## [2.17.34](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.33...v2.17.34) (2026-12-11)
 
 ### Bug Fixes
