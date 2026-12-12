@@ -3,6 +3,13 @@
 Rendered by CI and committed back at the end of a release -- do not edit by
 hand. Release notes also appear on the GitHub Releases page, one per tag.
 
+## [2.17.48](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.47...v2.17.48) (2026-12-12)
+
+### Bug Fixes
+
+* **bench:** drop unconfirmed floors ([8fb6af5](https://github.com/hyperi-io/hyperi-ci/commit/8fb6af5cc3751c12c084bfe26fb48804d3d7f514))
+* **bench:** fail diagnosis runs before verdicts ([f1c0981](https://github.com/hyperi-io/hyperi-ci/commit/f1c098198a3137d28b064d839c59c53b35248e40))
+
 ## [2.17.47](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.46...v2.17.47) (2026-12-12)
 
 ### Bug Fixes
