@@ -296,6 +296,19 @@ class TestWheels:
         assert "--zig" not in argv
         assert "--release" not in argv
 
+    @pytest.mark.parametrize(("lock", "locked"), [(True, True), (False, False)])
+    def test_a_binding_with_its_own_lock_builds_locked(
+        self, tmp_path: Path, lock: bool, locked: bool
+    ) -> None:
+        if lock:
+            (tmp_path / "Cargo.lock").write_text("version = 4\n", encoding="utf-8")
+        binding = bindings.Binding(tmp_path, "")
+        spec = bindings.WheelSpec("x86_64-unknown-linux-gnu")
+
+        argv = bindings.build_argv(binding, spec, tmp_path / "out", release=True)
+
+        assert ("--locked" in argv) is locked
+
     def test_an_interpreter_goes_to_maturin_only_when_named(
         self, tmp_path: Path
     ) -> None:
