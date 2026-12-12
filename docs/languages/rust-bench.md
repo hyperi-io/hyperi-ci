@@ -79,6 +79,8 @@ Each read's `observed` row carries `cpus`, one entry a pinned CPU: `cpu`, `inter
 - a sibling busy past 1% of the read's ticks or 2 ticks, whichever is larger
 - an observed row without `cpus`
 
+A rerun clears that last one only when the harness writes `cpus`. A side where no observed row has them was built with an older harness. An older BEFORE harness leaves that side out of the checks, and its status reads "no tick data". Its instruction rows keep their verdict, and its CPU-time rows read "not judged". An older AFTER harness fails the run until the harness is updated.
+
 A sink-only read under 200 ticks with its sibling busy within that limit makes the net verdict provisional. Rerun that arm once, and it goes to the owner if still provisional. A read with no observed row, such as a `command` source, gets "tick rules not applied" in its status.
 
 ## Verdicts and the baseline
