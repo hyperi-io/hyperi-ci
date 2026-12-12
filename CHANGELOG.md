@@ -3,6 +3,12 @@
 Rendered by CI and committed back at the end of a release -- do not edit by
 hand. Release notes also appear on the GitHub Releases page, one per tag.
 
+## [2.17.50](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.49...v2.17.50) (2026-12-12)
+
+### Bug Fixes
+
+* **bench:** regrow cold arms, mark below_floor ([6d4cc94](https://github.com/hyperi-io/hyperi-ci/commit/6d4cc9460041da560c179e14ce92588577d3cc37))
+
 ## [2.17.49](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.48...v2.17.49) (2026-12-12)
 
 ### Bug Fixes
