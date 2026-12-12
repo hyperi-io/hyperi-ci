@@ -2205,23 +2205,9 @@ def test_a_gungraun_side_joins_by_bench_key_and_reads_the_rows_file(
     assert "cpus" not in run.meta["W1/a"]
 
 
-@pytest.mark.parametrize(
-    ("pattern", "message"),
-    [
-        pytest.param(
-            "compile",
-            "after/app: gungraun reported no benchmark (GUNGRAUN_FILTER 'compile' "
-            "matched none)",
-            id="filter-matches-none",
-        ),
-        pytest.param(None, "after/app: gungraun reported no benchmark", id="no-filter"),
-    ],
-)
-def test_a_gungraun_source_with_no_summary_fails(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    pattern: str | None,
-    message: str,
+@pytest.mark.parametrize("pattern", [None, "compile"], ids=["no-filter", "filtered"])
+def test_a_gungraun_source_with_no_summary_fails_only_unfiltered(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pattern: str | None
 ) -> None:
     side = tmp_path / "after"
     (side / "bin").mkdir(parents=True)
@@ -2231,11 +2217,110 @@ def test_a_gungraun_source_with_no_summary_fails(
     binary.chmod(0o755)
     if pattern is None:
         monkeypatch.delenv(br.FILTER_ENV, raising=False)
+        with pytest.raises(br.ReuseError) as caught:
+            br.run_side(side, br._block(side))
+        assert str(caught.value) == "after/app: gungraun reported no benchmark"
     else:
         monkeypatch.setenv(br.FILTER_ENV, pattern)
-    with pytest.raises(br.ReuseError) as caught:
-        br.run_side(side, br._block(side))
-    assert str(caught.value) == message
+        assert br.run_side(side, br._block(side)).values == {}
+
+
+@pytest.mark.parametrize(
+    ("pattern", "key", "matches"),
+    [
+        pytest.param("*::a", "instr::app::f::a", True, id="star"),
+        pytest.param("*::a", "instr::app::f::ab", False, id="whole-key"),
+        pytest.param("instr::app::f::?", "instr::app::f::b", True, id="one-char"),
+        pytest.param("instr::*::[ab]", "instr::app::f::b", True, id="class"),
+        pytest.param("instr::*::[!ab]", "instr::app::f::b", False, id="negated-class"),
+        pytest.param("Instr::*", "instr::app::f::a", False, id="case-sensitive"),
+        pytest.param(r"instr::f::a\*", "instr::f::a*", True, id="escaped-star"),
+        pytest.param(r"instr::f::a\*", "instr::f::ab", False, id="escape-is-literal"),
+        pytest.param(r"instr::f::a\!", "instr::f::a!", True, id="escaped-bang"),
+        pytest.param(r"instr::f::a\]", "instr::f::a]", True, id="escaped-bracket"),
+        pytest.param("", "instr::f::a", False, id="empty"),
+    ],
+)
+def test_filter_matches_like_gungraun(pattern: str, key: str, matches: bool) -> None:
+    assert br.filter_matches(pattern, key) is matches
+
+
+@pytest.mark.parametrize(
+    ("fields", "rejected"),
+    [
+        pytest.param(
+            {"interference_sensitive": False, "threads": ["worker"]},
+            True,
+            id="one-worker",
+        ),
+        pytest.param(
+            {"interference_sensitive": False, "threads": ["a", "b"]},
+            True,
+            id="two-workers",
+        ),
+        pytest.param(
+            {"interference_sensitive": False, "threads": []}, False, id="no-worker"
+        ),
+        pytest.param(
+            {"interference_sensitive": True, "threads": ["worker"]},
+            False,
+            id="sensitive",
+        ),
+        pytest.param({"threads": ["worker"]}, False, id="undeclared-reads-true"),
+        pytest.param({"interference_sensitive": False}, False, id="no-thread-key"),
+        pytest.param(
+            {"interference_sensitive": False, "threads": 2},
+            False,
+            id="count-not-a-list",
+        ),
+    ],
+)
+def test_an_insensitive_arm_declares_no_worker_thread(
+    fields: dict, rejected: bool
+) -> None:
+    if rejected:
+        with pytest.raises(br.ReuseError, match="W1/a declares worker threads"):
+            br.check_insensitive("W1/a", fields)
+    else:
+        br.check_insensitive("W1/a", fields)
+
+
+def test_an_inventory_line_rejects_an_insensitive_two_thread_arm() -> None:
+    line = {**_INVENTORY, "interference_sensitive": False, "threads": ["worker"]}
+    with pytest.raises(br.ReuseError):
+        br._collect(br.SideRun(), "app", ["BENCH_ROW " + json.dumps(line)])
+
+
+def test_a_filter_leaves_out_only_unmatched_gungraun_arms() -> None:
+    meta = {
+        "after": {
+            "W1/a": {"source": "app", "bench_key": "instr::app::f::a"},
+            "W1/b": {"source": "app", "bench_key": "instr::app::f::b"},
+            "instr::app::f::a2": {"source": "app"},
+            "W2/cmd": {"source": "rows"},
+        },
+        "before": {"W1/old": {"source": "app", "bench_key": "instr::app::f::old"}},
+    }
+    arms = [br.Arm(i, "record") for i in [*meta["after"], "W1/old", "W9/unseen"]]
+    got = br.unrequested(arms, meta, "*::f::a*", frozenset({"app"}))
+    assert got == {"W1/b", "W1/old"}
+
+
+def test_a_filtered_run_records_the_filter_and_writes_no_baseline(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rev = _commit(repo, {"W1/a": 100.0}, ["W1/a"])
+    out = tmp_path / "bundle"
+    assert bb.build_only(repo, rev, rev, out) == 0
+    monkeypatch.setenv(br.FILTER_ENV, "*::a")
+    rc, text = br.reuse(out, repeats=1)
+    assert rc == 0
+    assert _table(text)["W1/a"]["status"] == f"ok{_NO_TICKS}"
+    assert not (out / "performance.tsv").exists()
+    (reads,) = (out / br.READS_DIR).glob("*.json")
+    assert json.loads(reads.read_text(encoding="utf-8"))["filter"] == "*::a"
+    (out / "before" / bb.BASELINE_TSV).unlink()
+    assert br.reuse(out, repeats=1, first_baseline=True) == (1, "")
 
 
 @pytest.mark.parametrize(

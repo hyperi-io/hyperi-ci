@@ -24,6 +24,7 @@ delta is near its build floor.
 import hashlib
 import json
 import os
+import re
 import shutil
 import tarfile
 import tomllib
@@ -59,6 +60,11 @@ MANIFEST = "manifest.json"
 SUMS = "MD5SUMS"
 # The committed baseline, one row an arm a revision (bench standard section 7).
 BASELINE_TSV = "docs/performance.tsv"
+# A package's version in `cargo tree` output, the mark on a repeated subtree,
+# and a path or git source, which differs between checkouts of one commit.
+_VERSION = re.compile(r" v\d+\.\d+\.\d+\S*")
+_REPEAT_MARK = re.compile(r" \(\*\)$")
+_SOURCE = re.compile(r" \([^()]*[/\\][^()]*\)")
 
 
 class BundleError(RuntimeError):
@@ -377,14 +383,31 @@ def _provenance(tree: Path, profile: str) -> dict[str, str]:
     }
 
 
+def feature_set_digest(tree_text: str) -> str:
+    """Return a sha256 of each package name's resolved features, versions left out.
+
+    ``tree_text`` is ``cargo tree -e features --prefix none`` output, so a
+    version-only ``cargo update`` doesn't move the digest, and neither does
+    a path or git source.
+    """
+    entries = {
+        _SOURCE.sub("", _VERSION.sub("", _REPEAT_MARK.sub("", line))).strip()
+        for line in tree_text.splitlines()
+    }
+    entries.discard("")
+    return hashlib.sha256("\n".join(sorted(entries)).encode()).hexdigest()
+
+
 def _feature_digest(tree: Path, source: Source) -> str:
-    """Return a sha256 of the source's resolved feature graph, empty if cargo can't."""
+    """Return the source's feature set digest, empty if cargo can't resolve it."""
     graph = run_cmd(
         [
             "cargo",
             "tree",
             "-e",
             "features",
+            "--prefix",
+            "none",
             "-p",
             source.package,
             *_features(source),
@@ -396,7 +419,7 @@ def _feature_digest(tree: Path, source: Source) -> str:
     )
     if graph.returncode != 0:
         return ""
-    return hashlib.sha256((graph.stdout or "").encode()).hexdigest()
+    return feature_set_digest(graph.stdout or "")
 
 
 def selection_dir(

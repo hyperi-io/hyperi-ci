@@ -51,7 +51,9 @@ A `BENCH_ROW` line carries `id`, `kind`, `tool`, `build_class`, `n`, `b`, `unit`
 
 An owner-approved drop goes in as `--drop ID=REASON`: the arm reports as dropped, and its baseline row keeps the reason in `dropped_reason`. A repo with no baseline yet runs `--first-baseline`, which requires every arm of the AFTER side's static inventory and fails any arm the inventory and the observed rows disagree on. It runs six ABBA blocks, so each arm's noise floor reads 12 runs.
 
-Every source runs with `BENCH_FIXTURES` set to the side's fixtures, when it has some. A gungraun source also runs with `BENCH_ROWS_FILE`, a file in its home emptied before each run and read after it. gungraun's perf tool keeps a benchmark's stdout, so teardown appends its `observed` lines there. Both variables need the harness's `pass_through_env`. A gungraun source that prints no summary fails and names `GUNGRAUN_FILTER` when it is set, because gungraun exits 0 when the filter matches nothing.
+Every source runs with `BENCH_FIXTURES` set to the side's fixtures, when it has some. A gungraun source also runs with `BENCH_ROWS_FILE`, a file in its home emptied before each run and read after it. gungraun's perf tool keeps a benchmark's stdout, so teardown appends its `observed` lines there. Both variables need the harness's `pass_through_env`. A gungraun source that prints no summary fails, unless `GUNGRAUN_FILTER` is set.
+
+A rerun under `GUNGRAUN_FILTER` checks only the required arms it asked for: a gungraun arm whose `bench_key` (else its id) the pattern matches, and every `command` arm. The rest print `not requested`. The reads file records the pattern, no `performance.tsv` is written, and a pattern that matches no required arm fails. `--first-baseline` takes no filter.
 
 A gungraun row's id is its summary's `module_path::id` (the module path alone when the benchmark has no id). An inventory row that names that key in `bench_key` gives the count its own id and `n` instead. Two rows naming one key fail the run.
 
@@ -107,7 +109,7 @@ Every row of one `--reuse` carries its `run_id` (UTC start, then 6 hex), `job_id
 
 `standing` reads `provisional` while `until` lists a condition, else `settled`:
 
-- `#1751` on a CPU-time row, or an arm whose `interference_sensitive` isn't false
+- `#1751` on a CPU-time row, or an arm whose `interference_sensitive` isn't false. An inventory line with `interference_sensitive: false` and a non-empty `threads` list fails the run, because each name is a worker beside the bench's own thread.
 - `#1613` on every row of a `--fallback-host` run, for a run on a build mule
 - `owner` on a net row whose short sink read left it provisional
 
