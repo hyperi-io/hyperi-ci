@@ -146,7 +146,8 @@ def row(arm: Arm, manifest: Mapping[str, object], host: Host) -> dict[str, str]:
     }
 
 
-def _rows(baseline: Path) -> list[dict[str, str]]:
+def read_rows(baseline: Path) -> list[dict[str, str]]:
+    """Return the baseline TSV's rows, none when the file is absent."""
     if not baseline.is_file():
         return []
     with baseline.open(encoding="utf-8", newline="") as handle:
@@ -155,14 +156,14 @@ def _rows(baseline: Path) -> list[dict[str, str]]:
 
 def dropped_rows(baseline: Path) -> list[dict[str, str]]:
     """Return the baseline's rows that record a dropped arm, carried forward as-is."""
-    return [r for r in _rows(baseline) if (r.get("dropped_reason") or "").strip()]
+    return [r for r in read_rows(baseline) if (r.get("dropped_reason") or "").strip()]
 
 
 def drop_rows(baseline: Path, drops: Mapping[str, str]) -> list[dict[str, str]]:
     """Return the baseline's row for each arm the owner approved dropping, with its reason."""
     return [
         {**r, "dropped_reason": drops[r["id"]]}
-        for r in _rows(baseline)
+        for r in read_rows(baseline)
         if r.get("id") in drops
     ]
 

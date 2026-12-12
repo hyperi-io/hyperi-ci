@@ -1760,10 +1760,12 @@ def bench_table_cmd(
     source with --locked and writes executables, runners, fixtures, a manifest
     and MD5SUMS to --out. `--reuse DIR` checks the sums, runs both sides in
     three ABBA blocks under the caller's pin, and writes DIR/table.tsv: every
-    required arm of the BEFORE baseline with a status and verdict. A missing
-    arm, or an arm whose two sides report different input fingerprints, fails.
+    required arm of the BEFORE baseline with a status and verdict. Each arm is
+    gated on the larger of its noise floor and the baseline's. A missing arm,
+    or an arm whose two sides report different input fingerprints, fails.
     `--drop ID=REASON` reports an owner-approved drop as dropped, not missing.
-    `--first-baseline` requires the AFTER side's static inventory instead.
+    `--first-baseline` requires the AFTER side's static inventory instead, and
+    runs six blocks so each floor reads 12 runs.
     `--build-floor` adds two rebuilds of --before for each arm's build floor. A
     clean comparison writes DIR/performance.tsv, the AFTER side as baseline
     rows. Older gungraun on one side builds with an overlay that moves only the

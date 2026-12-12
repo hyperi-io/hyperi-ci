@@ -34,8 +34,9 @@ _ROW = {
     "metric": "instructions",
 }
 
-# The build copies rows.py into BENCH_OUT. It prints one BENCH_ROW per arm in arms.json.
-_RUNNER = "import json, pathlib; [print('BENCH_ROW ' + json.dumps(r)) for r in json.loads(pathlib.Path('arms.json').read_text())]"
+# The build copies rows.py into BENCH_OUT. It prints one BENCH_ROW per arm in
+# arms.json, and adds one byte to runs.log a run.
+_RUNNER = "import json, pathlib; [print('BENCH_ROW ' + json.dumps(r)) for r in json.loads(pathlib.Path('arms.json').read_text())]; pathlib.Path('runs.log').open('a').write('x')"
 _BUILD = (
     "import os, pathlib, shutil; out = pathlib.Path(os.environ['BENCH_OUT']); "
     "shutil.copy('arms.json', out); (out / 'rows.py').write_text("
@@ -57,8 +58,10 @@ def _commit(
     extra: dict[str, dict] | None = None,
     dropped: dict[str, str] | None = None,
     inventory: list[str] | None = None,
+    floors: dict[str, str] | None = None,
 ) -> str:
     prints = prints or {}
+    floors = floors or {}
     arms: list[dict] = [{**_INVENTORY, "id": arm} for arm in inventory or []]
     for arm, value in values.items():
         row = {**_ROW, "id": arm, "value": value, "record": "result"}
@@ -71,9 +74,11 @@ def _commit(
     (repo / ".hyperi-ci.yaml").write_text(_CONFIG, encoding="utf-8")
     if required is not None:
         (repo / "docs").mkdir(exist_ok=True)
-        lines = ["id\tunit\trequired\tdropped_reason"]
-        lines += [f"{arm}\trecord\ttrue\t" for arm in required]
-        lines += [f"{arm}\trecord\ttrue\t{why}" for arm, why in (dropped or {}).items()]
+        lines = ["id\tunit\trequired\tnoise_floor\tdropped_reason"]
+        lines += [f"{arm}\trecord\ttrue\t{floors.get(arm, '')}\t" for arm in required]
+        lines += [
+            f"{arm}\trecord\ttrue\t\t{why}" for arm, why in (dropped or {}).items()
+        ]
         (repo / "docs" / "performance.tsv").write_text(
             "\n".join(lines) + "\n", encoding="utf-8"
         )
@@ -520,6 +525,89 @@ def test_an_arm_is_ungated_by_either_floor(
     noise: float | None, build: float | None, expected: str
 ) -> None:
     assert br.gate(noise, build) == expected
+
+
+@pytest.mark.parametrize(
+    ("committed", "rc", "noise", "gate"),
+    [
+        pytest.param("", 0, "0.000", "gated (no build floor)", id="none-committed"),
+        pytest.param("0.5", 0, "0.500", "gated (no build floor)", id="under"),
+        pytest.param(
+            "1.5", 0, "1.500", "ungated (noise floor 1.500% over 1%)", id="over"
+        ),
+        pytest.param("noisy", 1, "", "", id="not-a-number"),
+    ],
+)
+def test_an_arm_is_gated_on_the_larger_of_its_floor_and_the_baselines(
+    repo: Path, tmp_path: Path, committed: str, rc: int, noise: str, gate: str
+) -> None:
+    before = _commit(repo, {"W1/a": 100.0}, ["W1/a"], floors={"W1/a": committed})
+    after = _commit(repo, {"W1/a": 101.0}, ["W1/a"])
+    out = tmp_path / "bundle"
+    assert bb.build_only(repo, before, after, out) == 0
+    got_rc, text = br.reuse(out, repeats=1)
+    assert got_rc == rc
+    if rc:
+        assert text == ""
+        return
+    row = _table(text)["W1/a"]
+    assert (row["noise_floor"], row["before_noise_floor"], row["gate"]) == (
+        noise,
+        committed and f"{float(committed):.3f}",
+        gate,
+    )
+    written = _table((out / "performance.tsv").read_text(encoding="utf-8"))
+    assert written["W1/a"]["noise_floor"] == "0.000"
+
+
+@pytest.mark.parametrize(
+    ("own", "before", "expected"),
+    [
+        pytest.param(
+            1.5,
+            0.5,
+            "inconclusive (noise floor 1.500% over 1% against 0.500% at baseline, "
+            "owner's call)",
+            id="rose-past",
+        ),
+        pytest.param(
+            1.2,
+            1.0,
+            "inconclusive (noise floor 1.200% over 1% against 1.000% at baseline, "
+            "owner's call)",
+            id="baseline-at-the-gate",
+        ),
+        pytest.param(1.5, 1.2, None, id="baseline-over-too"),
+        pytest.param(1.0, 0.5, None, id="candidate-at-the-gate"),
+        pytest.param(0.8, 0.5, None, id="both-under"),
+        pytest.param(None, 0.5, None, id="no-candidate-floor"),
+        pytest.param(1.5, None, None, id="no-baseline-floor"),
+    ],
+)
+def test_a_candidate_floor_rising_past_the_gate_is_inconclusive(
+    own: float | None, before: float | None, expected: str | None
+) -> None:
+    assert br.floor_rise(own, before) == expected
+
+
+@pytest.mark.parametrize(
+    ("first", "runs"),
+    [
+        pytest.param(False, 6, id="compare-3-blocks"),
+        pytest.param(True, 12, id="first-baseline-6-blocks"),
+    ],
+)
+def test_the_block_count_defaults_to_the_standards_reads(
+    repo: Path, tmp_path: Path, first: bool, runs: int
+) -> None:
+    required = None if first else ["W1/a"]
+    before = _commit(repo, {"W1/a": 100.0}, required)
+    after = _commit(repo, {"W1/a": 100.0}, required, inventory=["W1/a"])
+    out = tmp_path / "bundle"
+    assert bb.build_only(repo, before, after, out) == 0
+    assert br.reuse(out, first_baseline=first)[0] == 0
+    log = out / "after" / "cmd" / "rows" / "runs.log"
+    assert len(log.read_text(encoding="utf-8")) == runs
 
 
 _COUNTS = (200.0, 100.0, 100.0)
