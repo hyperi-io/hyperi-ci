@@ -3,6 +3,12 @@
 Rendered by CI and committed back at the end of a release -- do not edit by
 hand. Release notes also appear on the GitHub Releases page, one per tag.
 
+## [2.17.40](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.39...v2.17.40) (2026-12-12)
+
+### Bug Fixes
+
+* **test:** stop the memory watch on swap thrash ([77d12b3](https://github.com/hyperi-io/hyperi-ci/commit/77d12b38fb3b81e874b711f66ce5f614b11e1b8e))
+
 ## [2.17.39](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.38...v2.17.39) (2026-12-12)
 
 ### Bug Fixes
