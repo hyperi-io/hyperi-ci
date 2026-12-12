@@ -2655,10 +2655,17 @@ def _harness_lock(*versions: str) -> str:
             id="proof-holds",
         ),
         pytest.param(
-            {"counts": {"bare": 500, "burnt": 900}},
+            {"counts": {"bare": 500, "burnt": 756}},
             None,
-            _floors("bench", 500, 900),
-            id="mismatch-leaves-verdicts",
+            _floors("bench", 500, 756),
+            id="gap-at-the-tolerance-holds",
+        ),
+        pytest.param(
+            {"counts": {"bare": 500, "burnt": 757}},
+            "inconclusive (unconfirmed: no setup proof reading:"
+            " burnt 757, bare 500 on bench, more than 256 apart)",
+            _floors("bench", 500, 757),
+            id="gap-past-the-tolerance-voids-every-verdict",
         ),
         pytest.param(
             {"counts": {"bare": 500, "burnt": 500}, "n": 2},
@@ -2740,11 +2747,23 @@ def test_reuse_reads_the_setup_proof_once_on_after(
 @pytest.mark.parametrize(
     ("proof", "mismatch"),
     [
-        pytest.param(_floors("bench", 500, 500), "", id="equal"),
+        pytest.param(_floors("bench", 500, 500), "", id="gap-0"),
+        pytest.param(_floors("bench", 500, 755), "", id="gap-255"),
+        pytest.param(_floors("bench", 500, 756), "", id="gap-256"),
         pytest.param(
-            _floors("bench", 500, 900),
-            "setup proof: burnt 900, bare 500 on bench",
-            id="burnt-differs",
+            _floors("bench", 500, 757),
+            "no setup proof reading: burnt 757, bare 500 on bench, more than 256 apart",
+            id="gap-257",
+        ),
+        pytest.param(
+            _floors("bench", 757, 500),
+            "no setup proof reading: burnt 500, bare 757 on bench, more than 256 apart",
+            id="burnt-under-bare-by-257",
+        ),
+        pytest.param(
+            {"counter_floor": {"bench": 500}, "burnt_floor": {}},
+            "no setup proof reading: no burnt count on bench",
+            id="no-burnt-for-the-host",
         ),
         pytest.param({}, "", id="no-reading"),
     ],
