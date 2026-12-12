@@ -100,6 +100,8 @@ INVENTORY_SCHEMA: dict[str, Any] = {
         "control": {"type": "boolean"},
         # The workload's sink-only arm, for an arm whose output the sink drops.
         "sink_arm": _TEXT,
+        # gungraun's ``module_path::id`` for this arm, so its count takes this id.
+        "bench_key": _TEXT,
     },
 }
 

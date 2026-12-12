@@ -711,6 +711,82 @@ def test_gungraun_counts_sum_instruction_events_over_n() -> None:
     assert br.gungraun_counts(output, {"instr::loader::parse": 9}) == {
         "instr::loader::parse": 1000.0
     }
+    assert br.gungraun_counts(
+        output, {"W1/parse": 3}, {"instr::loader::parse": "W1/parse"}
+    ) == {"W1/parse": 3000.0}
+
+
+@pytest.mark.parametrize(
+    ("meta", "ids"),
+    [
+        pytest.param(
+            {"W1/a": {"bench_key": "g::f::a"}, "W1/b": {"n": 1}},
+            {"g::f::a": "W1/a"},
+            id="one-key",
+        ),
+        pytest.param({"W1/a": {"n": 1}}, {}, id="no-key"),
+        pytest.param(
+            {"W1/a": {"bench_key": "g::f::a"}, "W1/b": {"bench_key": "g::f::a"}},
+            None,
+            id="duplicate-key",
+        ),
+    ],
+)
+def test_key_ids_map_gungraun_keys_to_row_ids(
+    meta: dict, ids: dict[str, str] | None
+) -> None:
+    if ids is None:
+        with pytest.raises(br.ReuseError, match="both name bench_key g::f::a"):
+            br.key_ids(meta)
+        return
+    assert br.key_ids(meta) == ids
+
+
+_GUNGRAUN_CONFIG = (
+    "bench:\n  version: 1\n  sources:\n    - kind: gungraun\n      name: app\n"
+    "      package: p\n      target: app\n"
+)
+
+# Stands in for a gungraun bench binary: writes the inventory to its home, appends
+# an observed row to BENCH_ROWS_FILE and prints one perf summary.
+_BENCH_BIN = """
+import json, os, pathlib, sys
+home = pathlib.Path(sys.argv[sys.argv.index("--home") + 1])
+inventory = {"id": "W1/a", "kind": "w", "tool": "gungraun", "build_class": "bench",
+             "n": 4, "b": 1, "unit": "record", "workload": "W1",
+             "bench_key": "instr::app::f::a"}
+(home / "instr-inventory.jsonl").write_text(json.dumps(inventory) + "\\n")
+observed = {"record": "observed", "id": "W1/a",
+            "fingerprint": os.environ.get("BENCH_FIXTURES", "none")}
+with open(os.environ["BENCH_ROWS_FILE"], "a", encoding="utf-8") as rows:
+    rows.write("BENCH_ROW " + json.dumps(observed) + "\\n")
+metrics = {"instructions:u": {"values": {"new": {"value": 400}}}}
+print(json.dumps({"module_path": "instr::app::f", "id": "a", "profiles": [
+    {"tool": "Perf", "data": {"parts": [{"metrics": metrics}]}}]}))
+"""
+
+
+@pytest.mark.parametrize("fixtures", [True, False], ids=["fixtures", "no-fixtures"])
+def test_a_gungraun_side_joins_by_bench_key_and_reads_the_rows_file(
+    tmp_path: Path, fixtures: bool
+) -> None:
+    side = tmp_path / "after"
+    (side / "bin").mkdir(parents=True)
+    (side / ".hyperi-ci.yaml").write_text(_GUNGRAUN_CONFIG, encoding="utf-8")
+    binary = side / "bin" / "app"
+    binary.write_text(f"#!{sys.executable}\n{_BENCH_BIN}", encoding="utf-8")
+    binary.chmod(0o755)
+    if fixtures:
+        (side / "fixtures").mkdir()
+    home = side / "gungraun-home" / "app"
+    home.mkdir(parents=True)
+    stale = {"record": "observed", "id": "stale", "fingerprint": 1}
+    (home / br.ROWS).write_text("BENCH_ROW " + json.dumps(stale) + "\n")
+    run = br.run_side(side, br._block(side))
+    assert run.values == {"W1/a": 100.0}
+    assert (run.inventory, run.observed) == ({"W1/a"}, {"W1/a"})
+    expected = str(side / "fixtures") if fixtures else "none"
+    assert run.fingerprints == {"W1/a": expected}
 
 
 @pytest.mark.parametrize(
