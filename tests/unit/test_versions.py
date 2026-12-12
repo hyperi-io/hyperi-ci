@@ -44,8 +44,12 @@ class TestShippedWithTheWheel:
 class TestReader:
     def test_tool_version_is_verbatim(self) -> None:
         # cargo-deny's tags carry no leading `v` and the download URL is built
-        # from this string, so normalising would 404.
-        assert versions.tool_version("cargo-deny") == "0.20.2"
+        # from this string, so normalising would 404. Compared to the file, not
+        # a literal, so a pin bump leaves the test alone.
+        data = yaml.safe_load(versions.VERSIONS_FILE.read_text(encoding="utf-8"))
+        for tool in ("cargo-deny", "gitleaks"):
+            assert versions.tool_version(tool) == data["tools"][tool]["version"]
+        assert re.fullmatch(r"\d+\.\d+\.\d+", versions.tool_version("cargo-deny"))
         assert versions.tool_version("gitleaks").startswith("v")
 
     def test_unknown_tool_raises_with_the_remedy(self) -> None:

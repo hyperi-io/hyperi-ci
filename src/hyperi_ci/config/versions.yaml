@@ -29,8 +29,8 @@
 #
 # What that trades away is real, so know it. gitleaks v8 -> v9 can now
 # auto-land, and a breaking CLI change is exactly what produced #64 (`detect`
-# removed). For the 0.x tools - cargo-deny (0.20.2), cargo-audit (v0.22.2) -
-# semver 4 makes the MINOR the breaking axis, so 0.20 -> 0.21 auto-lands too.
+# removed). For the 0.x tools (cargo-deny, cargo-audit) semver 4 makes the
+# MINOR the breaking axis, so 0.20 -> 0.21 auto-lands too.
 #
 # The safety net is CI, not the clamp: every bump goes through a PR and the
 # ci-test-* fleet exercises these tools for real. A tool whose flags moved
