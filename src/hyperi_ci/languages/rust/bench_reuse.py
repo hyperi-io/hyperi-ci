@@ -8,12 +8,14 @@
 """Run a bundle ``table --build-only`` wrote, interleaved, and compare by arm.
 
 The sides run in ABBA blocks (before, after, after, before, then any floor
-rebuilds), three blocks by default, so each side gets six reads. Rows join by
+rebuilds), three blocks by default, so each side gets six reads. A first
+baseline runs six blocks, so its noise floor comes from 12 reads. Rows join by
 id. The arms that must be present come from the BEFORE revision's committed
 ``docs/performance.tsv``, never the candidate's, so a candidate can add arms
-but drops one only on the owner's approval. Both sides of an arm must report
-the same input fingerprint, so a speed change is never two different corpora.
-Pinning, the lease and the load check stay with the caller.
+but drops one only on the owner's approval. Each arm is gated on the larger of
+its own noise floor and the one that TSV committed. Both sides of an arm must
+report the same input fingerprint, so a speed change is never two different
+corpora. Pinning, the lease and the load check stay with the caller.
 """
 
 import csv
@@ -48,6 +50,8 @@ from hyperi_ci.languages.rust.bench_config import (
 )
 
 REPEATS = 3
+# A baseline's noise floor reads 12 runs of the AFTER side (standard section 5).
+FIRST_BASELINE_REPEATS = 6
 ABBA = ("before", "after", "after", "before")
 GUNGRAUN_ARGS = ("--bench", "--default-tool=perf", "--output-format=json")
 INVENTORY = "instr-inventory.jsonl"
@@ -83,6 +87,7 @@ COLUMNS = (
     "gross_after",
     "gross_delta_pct",
     "noise_floor",
+    "before_noise_floor",
     "build_floor",
     "net_floor",
     "fingerprint",
@@ -160,17 +165,58 @@ def required_arms(side_dir: Path) -> list[Arm]:
             f"{side_dir.name} has no committed {BASELINE_TSV} "
             "(--first-baseline builds the first one)"
         )
-    with path.open(encoding="utf-8", newline="") as handle:
-        rows = list(csv.DictReader(handle, delimiter="\t"))
     arms = {
         r["id"]: Arm(r["id"], r.get("unit", ""))
-        for r in rows
+        for r in bench_tsv.read_rows(path)
         if r.get("required", "").lower() == "true"
         and not (r.get("dropped_reason") or "").strip()
     }
     if not arms:
         raise ReuseError(f"{side_dir.name}'s {BASELINE_TSV} marks no arm required")
     return sorted(arms.values(), key=lambda a: a.id)
+
+
+def committed_floors(side_dir: Path) -> dict[str, float]:
+    """Return the noise floor, in percent, the side's baseline TSV commits per arm.
+
+    An arm with an empty ``noise_floor`` has none.
+
+    Raises:
+        ReuseError: A ``noise_floor`` is not a number.
+
+    """
+    floors: dict[str, float] = {}
+    for r in bench_tsv.read_rows(side_dir / BASELINE_TSV):
+        text = (r.get("noise_floor") or "").strip()
+        if not text:
+            continue
+        try:
+            floors[r["id"]] = float(text)
+        except ValueError:
+            raise ReuseError(
+                f"{side_dir.name}'s {BASELINE_TSV}: {r['id']} has noise_floor {text!r}"
+            ) from None
+    return floors
+
+
+def larger(*values: float | None) -> float | None:
+    """Return the largest value given, None when every one is None."""
+    known = [v for v in values if v is not None]
+    return max(known) if known else None
+
+
+def floor_rise(own: float | None, before: float | None) -> str | None:
+    """Return the verdict when the candidate's floor rose past the gate, else None.
+
+    A candidate floor over the gate where the baseline's is at or under it
+    makes the row inconclusive until the owner's disposition at the PR.
+    """
+    if own is None or before is None or own <= GATE_FLOOR or before > GATE_FLOOR:
+        return None
+    return (
+        f"inconclusive (noise floor {own:.3f}% over {GATE_FLOOR:g}% "
+        f"against {before:.3f}% at baseline, owner's call)"
+    )
 
 
 def _block(side_dir: Path) -> BenchBlock:
@@ -594,10 +640,15 @@ def _compare(
     repeats: int,
     *,
     controls: set[str],
+    committed: Mapping[str, float],
     allow_no_fingerprint: bool,
     first: bool,
 ) -> _Compared:
-    """Compare one arm, or on a first baseline read the AFTER side alone."""
+    """Compare one arm, or on a first baseline read the AFTER side alone.
+
+    The arm and its sink arm are each gated on the larger of their own noise
+    floor and the one in ``committed``, the BEFORE side's baseline TSV.
+    """
     sides = (*SIDES, *floors)
     got = {side: runs.values[side].get(arm.id, []) for side in sides}
     needed = ("after",) if first else sides
@@ -620,11 +671,16 @@ def _compare(
         got, sink_columns, sink_reads = _take_sink(meta, got, runs, controls)
     except ValueError as exc:
         return _Compared({"id": arm.id, "status": str(exc), "unit": arm.unit}, True)
-    noise, build = _floors(gross, floors, repeats)
+    own = spread_pct(gross["after"])
+    before_floor = committed.get(arm.id)
+    noise, build = _floors(gross, floors, repeats, before_floor)
     net = None
     judge_noise, judge_build = noise, build
     if sink_reads is not None:
-        net = _net_floor(gross, sink_reads, got, floors, repeats)
+        sink_floor = committed.get(str(meta.get("sink_arm")))
+        net = _net_floor(
+            gross, sink_reads, got, floors, repeats, (before_floor, sink_floor)
+        )
         judge_noise, judge_build = net, (net if build is not None else None)
     compared_sides = ("after",) if first else SIDES
     status, failed, fingerprint = fingerprint_check(
@@ -640,6 +696,7 @@ def _compare(
         "b": str(meta.get("b", "")),
         "after": f"{statistics.median(got['after']):.1f}",
         "noise_floor": _pct(noise),
+        "before_noise_floor": _pct(before_floor),
         "build_floor": _pct(build),
         "net_floor": _pct(net),
         "fingerprint": fingerprint,
@@ -656,12 +713,15 @@ def _compare(
         except ValueError as exc:
             line["status"] = str(exc)
             return _Compared(line, True)
+        rise = floor_rise(own, before_floor)
+        if rise is not None:
+            line["verdict"] = rise
     baseline = bench_tsv.Arm(
         id=arm.id,
         values=gross["after"],
         meta=meta,
         required=bool(meta.get("required", True)) if first else True,
-        noise_floor=_pct(noise),
+        noise_floor=_pct(own),
         build_floor=_pct(build),
     )
     return _Compared(line, failed, baseline)
@@ -733,11 +793,15 @@ def _net_floor(
     net: Mapping[str, Sequence[float]],
     floors: Sequence[str],
     repeats: int,
+    committed: tuple[float | None, float | None],
 ) -> float | None:
-    """Return a net row's floor from both arms' floors and their after medians."""
+    """Return a net row's floor from both arms' floors and their after medians.
+
+    ``committed`` holds the arm's and the sink arm's baseline noise floors.
+    """
     return net_floor(
-        _floors(gross, floors, repeats),
-        _floors(sink, floors, repeats),
+        _floors(gross, floors, repeats, committed[0]),
+        _floors(sink, floors, repeats, committed[1]),
         statistics.median(gross["after"]),
         statistics.median(sink["after"]),
         statistics.median(net["after"]),
@@ -745,16 +809,22 @@ def _net_floor(
 
 
 def _floors(
-    got: Mapping[str, Sequence[float]], floors: Sequence[str], repeats: int
+    got: Mapping[str, Sequence[float]],
+    floors: Sequence[str],
+    repeats: int,
+    committed: float | None,
 ) -> tuple[float | None, float | None]:
-    """Return the noise floor of the after reads and the build floor, if rebuilt."""
+    """Return the noise floor to gate on and the build floor, if rebuilt.
+
+    The noise floor is the larger of the after reads' and ``committed``.
+    """
     rebuilt = ("before", *floors)
     build = (
         spread_pct([statistics.median(got[side]) for side in rebuilt])
         if floors and all(len(got[s]) == _reads(s, repeats) for s in rebuilt)
         else None
     )
-    return spread_pct(got["after"]), build
+    return larger(spread_pct(got["after"]), committed), build
 
 
 def _delta_columns(
@@ -803,7 +873,7 @@ def _drop(arms: list[Arm], drops: Mapping[str, str]) -> list[Arm]:
 
 def reuse(
     out: Path,
-    repeats: int = REPEATS,
+    repeats: int | None = None,
     *,
     allow_no_fingerprint: bool = False,
     host_class: str = "",
@@ -812,7 +882,9 @@ def reuse(
 ) -> tuple[int, str]:
     """Run the bundle in ``out`` and return the exit code and the comparison TSV.
 
-    Any missing required arm, failed checksum, failed run, invalid record or
+    ``repeats`` is the ABBA block count, ``REPEATS`` by default and
+    ``FIRST_BASELINE_REPEATS`` for a first baseline. Any missing required arm,
+    failed checksum, failed run, invalid record or
     fingerprint mismatch fails the comparison, and every required arm prints
     with a status. ``allow_no_fingerprint`` passes an arm a side reports no
     fingerprint for, never one whose fingerprints differ. ``drops`` maps each
@@ -826,6 +898,8 @@ def reuse(
     baseline rows for the owner to commit.
     """
     drops = dict(drops or {})
+    if repeats is None:
+        repeats = FIRST_BASELINE_REPEATS if first_baseline else REPEATS
     floors = tuple(name for name in FLOOR_SIDES if (out / name).is_dir())
     sides = (*SIDES, *floors)
     bad = [name for side in sides for name in check_sums(out / side)]
@@ -835,6 +909,7 @@ def reuse(
     load_1m = os.getloadavg()[0]
     lines: list[dict[str, str]] = []
     arms: list[Arm] = []
+    committed: dict[str, float] = {}
     try:
         if first_baseline and drops:
             raise ReuseError("a first baseline has no required arm to drop")
@@ -842,6 +917,7 @@ def reuse(
             raise ReuseError(f"before has a {BASELINE_TSV}: not a first baseline")
         if not first_baseline:
             arms = _drop(required_arms(out / "before"), drops)
+            committed = committed_floors(out / "before")
         runs = _run_all(out, sides, repeats)
         controls = _control_ids(out, runs)
         if first_baseline:
@@ -859,6 +935,7 @@ def reuse(
             floors,
             repeats,
             controls=controls,
+            committed=committed,
             allow_no_fingerprint=allow_no_fingerprint,
             first=first_baseline,
         )
