@@ -288,6 +288,7 @@ Two hygiene nudges run in the quality stage. Neither can fail a build.
 - A Rust-primary repo with no bin target in any member also gets `rust-cargo-lock-exists` off, since committing a library's `Cargo.lock` is the maintainer's call (<https://blog.rust-lang.org/2023/08/29/committing-lockfiles/>). A feature-gated bin still counts as an app.
 - The overrides are one generated layer file that `extends:` the shipped default. alint 0.13's repeatable `-c` honours only the first file, and 0.14 rejects a second outright. The layer carries `allow_out_of_root: true`, because it and the default both live outside the linted repo.
 - `oss-final-newline` skips `**/fixtures/**` and `**/testdata/**`, where a file can be a byte-exact response body.
+- `rust-floor-cfg-if` and `rust-floor-itoa` warn on a `cfg-if` or `itoa` dependency in any `Cargo.toml` table, workspace and target tables included. Our Rust floor (1.100) has `cfg_select!` and `core::fmt::NumBuffer` in std.
 - In CI each finding's log line starts with its rule id and path, as in `[oss-final-newline] docs/notes.md: file does not end with a newline`. The runner shows `title=` and `file=` only on the annotation.
 - To narrow a rule for one repo, commit an `.alint.yml`. It replaces the shipped default rather than adding to it, so copy that file's `extends:` list and add the override under `rules:`:
 

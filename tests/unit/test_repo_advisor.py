@@ -481,3 +481,48 @@ def test_default_config_skips_final_newline_in_fixtures_with_real_alint(
     assert result.returncode in (0, 1), out
     assert "notes.md" in out
     assert "body.txt" not in out
+
+
+@pytest.mark.skipif(shutil.which("alint") is None, reason="alint not installed")
+@pytest.mark.parametrize(
+    ("manifest", "expected"),
+    [
+        ('[dependencies]\ncfg-if = "1"\n', {"rust-floor-cfg-if"}),
+        ("[target.'cfg(unix)'.dependencies]\ncfg-if = \"1\"\n", {"rust-floor-cfg-if"}),
+        ('[workspace.dependencies]\nitoa = "1"\n', {"rust-floor-itoa"}),
+        ("[dependencies]\nitoa.workspace = true\n", {"rust-floor-itoa"}),
+        (
+            '[dev-dependencies]\ncfg-if = "1"\nitoa = "1"\n',
+            {"rust-floor-cfg-if", "rust-floor-itoa"},
+        ),
+        ('[dependencies]\nserde_json = { version = "1", features = ["std"] }\n', set()),
+        ("[features]\nfast = []\n", set()),
+    ],
+)
+def test_default_config_flags_crates_the_rust_floor_replaces_with_real_alint(
+    tmp_path: Path, manifest: str, expected: set[str]
+) -> None:
+    """Flag cfg-if and itoa in any dependency table, and nothing else."""
+    (tmp_path / "Cargo.toml").write_text(
+        f'[package]\nname = "a"\n\n{manifest}', encoding="utf-8", newline="\n"
+    )
+
+    result = subprocess.run(
+        [
+            "alint",
+            "check",
+            str(tmp_path),
+            "-c",
+            str(repo_advisor._DEFAULT_CONFIG),
+            "--compact",
+        ],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=False,
+    )
+    out = result.stdout + result.stderr
+    assert result.returncode in (0, 1), out
+    found = {word.rstrip(":") for word in out.split() if word.startswith("rust-floor-")}
+    assert found == expected, out

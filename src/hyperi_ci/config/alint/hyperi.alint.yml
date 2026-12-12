@@ -9,7 +9,7 @@
 # of its own, so the repo-hygiene advisory works with ZERO per-project config.
 # It extends alint's own bundled rulesets (the shared community baseline) -
 # the same ones `alint init` scaffolds - pre-including all four HyperI
-# languages, and narrows one rule. Each language set is fact-gated (a silent
+# languages, narrows one rule and adds the Rust floor rules. Each language set is fact-gated (a silent
 # no-op when that ecosystem is absent), so one file adapts to any repo.
 #
 # Precedence: a repo's own .alint.yml (from `alint init`) overrides this
@@ -32,3 +32,18 @@ rules:
     paths:
       include: ["**/*.md", "**/*.txt", "**/*.toml", "**/*.yml", "**/*.yaml"]
       exclude: ["**/fixtures/**", "**/testdata/**"]
+
+  # Crates the Rust 1.100 floor replaces with std. `$..` also finds target and
+  # workspace dependency tables.
+  - id: rust-floor-cfg-if
+    kind: toml_path_absent
+    paths: "**/Cargo.toml"
+    path: "$..['cfg-if']"
+    level: warning
+    message: "cfg-if is a dependency: std's cfg_select! (Rust 1.95) replaces it"
+  - id: rust-floor-itoa
+    kind: toml_path_absent
+    paths: "**/Cargo.toml"
+    path: "$..itoa"
+    level: warning
+    message: "itoa is a dependency: core::fmt::NumBuffer with format_into (Rust 1.98) replaces it"
