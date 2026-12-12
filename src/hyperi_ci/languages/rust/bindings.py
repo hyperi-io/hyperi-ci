@@ -158,6 +158,9 @@ def build_argv(
         "--out",
         str(out),
     ]
+    # A stale committed lock fails the build here instead of being rewritten.
+    if (binding.path / "Cargo.lock").is_file():
+        argv.append("--locked")
     if release:
         argv.append("--release")
     if interpreter:
