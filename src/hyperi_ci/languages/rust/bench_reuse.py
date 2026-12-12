@@ -39,6 +39,7 @@ from hyperi_ci.languages.rust.bench_bundle import (
     FLOOR_SIDES,
     LOCK,
     MANIFEST,
+    RECHECK_SIDES,
     SIDES,
     check_sums,
     missing_lock,
@@ -55,6 +56,7 @@ REPEATS = 3
 # A baseline's noise floor reads 12 runs of the AFTER side (standard section 5).
 FIRST_BASELINE_REPEATS = 6
 ABBA = ("before", "after", "after", "before")
+RECHECK = "recheck-"
 GUNGRAUN_ARGS = ("--bench", "--default-tool=perf", "--output-format=json")
 # Each bench target writes its static inventory as `<target>-inventory.jsonl`.
 INVENTORY_SUFFIX = "-inventory.jsonl"
@@ -80,6 +82,11 @@ MIN_TICKS = 200
 SIBLING_SHARE = 0.01
 SIBLING_TICKS = 2
 SPLIT = "inconclusive (halves split, rerun)"
+# A median delta past the larger floor but under twice the build floor is settled
+# by one more comparison, both revisions rebuilt in one fresh path (section 5).
+NEAR_FLOOR = "near build floor: recheck"
+RECHECK_NEUTRAL = "neutral (recheck inside the larger floor)"
+RECHECK_REVERSED = "inconclusive (recheck reversed, remeasure the build floor)"
 # The inventory's view id, kept apart from the one teardown observed.
 STATIC_VIEW = "static_view_id"
 # Observed fields that must match across the sides for the arm to compare.
@@ -113,6 +120,7 @@ COLUMNS = (
     "delta_min",
     "delta_max",
     "pairs",
+    "recheck_delta_pct",
     "sink_arm",
     "noise_floor",
     "before_noise_floor",
@@ -851,9 +859,16 @@ def tick_rules(
     return reason, provisional, notes
 
 
-def _run_all(out: Path, sides: Sequence[str], repeats: int) -> _Runs:
+def _run_all(
+    out: Path,
+    sides: Sequence[str],
+    repeats: int,
+    order: Sequence[str] | None = None,
+) -> _Runs:
+    """Run each side ``repeats`` times in ``order``, ABBA then the floors by default."""
     blocks = {side: _block(out / side) for side in sides}
-    floors = [side for side in sides if side not in SIDES]
+    if order is None:
+        order = (*ABBA, *(side for side in sides if side not in SIDES))
     runs = _Runs(
         values={side: defaultdict(list) for side in sides},
         prints={side: defaultdict(set) for side in sides},
@@ -864,7 +879,7 @@ def _run_all(out: Path, sides: Sequence[str], repeats: int) -> _Runs:
         hosts={side: defaultdict(list) for side in sides},
     )
     for _ in range(repeats):
-        for side in (*ABBA, *floors):
+        for side in order:
             run = run_side(out / side, blocks[side])
             for row_id, value in run.values.items():
                 runs.values[side][row_id].append(value)
@@ -880,6 +895,7 @@ def _run_all(out: Path, sides: Sequence[str], repeats: int) -> _Runs:
 
 
 def _reads(side: str, repeats: int) -> int:
+    side = side.removeprefix(RECHECK)
     return repeats * ABBA.count(side) if side in SIDES else repeats
 
 
@@ -1292,6 +1308,78 @@ def _delta_columns(
     return columns
 
 
+def near_floor(line: Mapping[str, str]) -> float | None:
+    """Return the larger floor a judged row's median delta is near, else None.
+
+    A row is near when its median delta clears its larger floor (noise or
+    build) but is under twice its build floor. A net row is gated on its net
+    floor alone, so that's both its floors. A row with no build floor, or no
+    floor it's gated on, is never near.
+    """
+    verdict = line.get("verdict", "")
+    if not line.get("delta_pct") or not line.get("build_floor"):
+        return None
+    if verdict.startswith(("inconclusive", "not judged")) or _new_baseline(line):
+        return None
+    floor = "net_floor" if line.get("row_kind") == bench_tsv.NET else "noise_floor"
+    if not line.get(floor):
+        return None
+    build = float(line[floor if floor == "net_floor" else "build_floor"])
+    larger = max(float(line[floor]), build)
+    median = abs(float(line["delta_pct"]))
+    return larger if larger < median < 2 * build else None
+
+
+def recheck_verdict(first: float, second: float, larger: float, verdict: str) -> str:
+    """Return a near-floor row's verdict from its recheck's median delta.
+
+    A recheck clearing the larger floor in the first comparison's direction
+    gives the row ``verdict``, one inside it leaves the row neutral, and one
+    clearing it the other way makes it inconclusive. There's no second recheck.
+    """
+    if abs(second) <= larger:
+        return RECHECK_NEUTRAL
+    if (second > 0) == (first > 0):
+        return verdict
+    return RECHECK_REVERSED
+
+
+def _recheck(line: dict[str, str], runs: _Runs, larger: float, verdict: str) -> None:
+    """Settle one near-floor row from the recheck sides' reads."""
+    net = line.get("row_kind") == bench_tsv.NET
+    sink = line.get("sink_arm", "") if net else ""
+
+    def reads(row_id: str) -> dict[str, list[float]]:
+        return {side: runs.values[RECHECK + side].get(row_id, []) for side in SIDES}
+
+    def ticks(row_id: str) -> TickCheck:
+        return check_ticks(
+            {side: runs.ticks[RECHECK + side].get(row_id, []) for side in SIDES}
+        )
+
+    try:
+        got = reads(line["id"])
+        if sink:
+            got = less_sink(got, reads(sink), sink)
+        deltas = abba_deltas(got["before"], got["after"], larger)
+    except ValueError as exc:
+        line["verdict"] = f"inconclusive (recheck: {exc})"
+        return
+    line["recheck_delta_pct"] = _pct(deltas.median)
+    reason, _, _ = tick_rules(
+        ticks(line["id"]),
+        ticks(sink) if sink else None,
+        sink_only=line.get("row_kind") == bench_tsv.SINK,
+    )
+    if reason is not None:
+        line["verdict"] = reason.replace("inconclusive (", "inconclusive (recheck: ", 1)
+    elif deltas.split:
+        line["verdict"] = "inconclusive (recheck halves split, rerun)"
+    else:
+        first = float(line["delta_pct"])
+        line["verdict"] = recheck_verdict(first, deltas.median, larger, verdict)
+
+
 def _drop(arms: list[Arm], drops: Mapping[str, str]) -> list[Arm]:
     unknown = sorted(set(drops) - {a.id for a in arms})
     if unknown:
@@ -1331,19 +1419,23 @@ def reuse(
     arm naming a ``sink_arm`` is judged on its reads less that arm's. An arm
     whose ``COMPARABLE`` fields differ across the sides is a new baseline with
     no verdict, and one whose view ids differ needs the owner's disposition. A
-    comparison with no failure writes ``out/performance.tsv``: the AFTER side as
-    baseline rows for the owner to commit.
+    row near its build floor (``near_floor``) is labelled, or settled by one
+    more ABBA pass when the bundle holds the recheck rebuilds. A comparison with
+    no failure writes ``out/performance.tsv``: the AFTER side as baseline rows
+    for the owner to commit.
     """
     drops = dict(drops or {})
     if repeats is None:
         repeats = FIRST_BASELINE_REPEATS if first_baseline else REPEATS
     floors = tuple(name for name in FLOOR_SIDES if (out / name).is_dir())
+    rechecks = tuple(name for name in RECHECK_SIDES if (out / name).is_dir())
     sides = (*SIDES, *floors)
-    bad = [name for side in sides for name in check_sums(out / side)]
+    built = (*sides, *rechecks)
+    bad = [name for side in built for name in check_sums(out / side)]
     if bad:
         error(f"  bench table: the bundle fails its MD5SUMS: {', '.join(bad)}")
         return 1, ""
-    unlocked = [side for side in sides if missing_lock(out / side)]
+    unlocked = [side for side in built if missing_lock(out / side)]
     if unlocked:
         error(
             f"  bench table: the bundle is incomplete, no effective {LOCK} in"
@@ -1440,6 +1532,25 @@ def reuse(
         line["runner_before"] = manifests["before"]["runner"]
         line["runner_after"] = manifests["after"]["runner"]
         line["overlay"] = overlay
+    near = {}
+    for index, line in enumerate(lines):
+        larger = near_floor(line)
+        if larger is not None:
+            near[index] = larger
+    recheck_runs = None
+    if near and rechecks == RECHECK_SIDES:
+        order = tuple(RECHECK + side for side in ABBA)
+        try:
+            recheck_runs = _run_all(out, rechecks, repeats, order)
+        except (BenchConfigError, OSError, ValueError, KeyError) as exc:
+            error(f"  bench table: recheck: {exc}")
+            return 1, ""
+    for index, larger in near.items():
+        line = lines[index]
+        if recheck_runs is None:
+            line["verdict"] = f"{NEAR_FLOOR} ({line['verdict']})"
+        else:
+            _recheck(line, recheck_runs, larger, line["verdict"])
     buffer = io.StringIO()
     writer = csv.DictWriter(
         buffer, fieldnames=COLUMNS, delimiter="\t", lineterminator="\n", restval=""

@@ -1446,6 +1446,157 @@ def test_build_floor_overlay_free_bundle_writes_the_baseline(
     assert written["W0/old"]["dropped_reason"] == "merged into W1/a"
 
 
+def _set_value(out: Path, side: str, arm: str, value: float) -> None:
+    """Change one arm's value in a built side, and its sums to match."""
+    path = out / side / "cmd" / "rows" / "arms.json"
+    rows = json.loads(path.read_text(encoding="utf-8"))
+    for row in rows:
+        if row["id"] == arm and "value" in row:
+            row["value"] = value
+    path.write_text(json.dumps(rows), encoding="utf-8")
+    bb.write_sums(out / side)
+
+
+@pytest.mark.parametrize(
+    ("recheck_after", "verdict", "recheck_delta"),
+    [
+        pytest.param(None, "near build floor: recheck (owner's call)", "", id="label"),
+        pytest.param(103.0, "owner's call", "3.000", id="agrees"),
+        pytest.param(101.0, br.RECHECK_NEUTRAL, "1.000", id="inside-the-floor"),
+        pytest.param(97.0, br.RECHECK_REVERSED, "-3.000", id="reversed"),
+    ],
+)
+def test_a_delta_near_the_build_floor_is_rechecked(
+    repo: Path,
+    tmp_path: Path,
+    recheck_after: float | None,
+    verdict: str,
+    recheck_delta: str,
+) -> None:
+    before = _commit(repo, {"W1/a": 100.0}, ["W1/a"])
+    after = _commit(repo, {"W1/a": 103.0}, ["W1/a"])
+    out = tmp_path / "bundle"
+    recheck = recheck_after is not None
+    assert (
+        bb.build_only(repo, before, after, out, build_floor=True, recheck=recheck) == 0
+    )
+    assert all((out / side).is_dir() == recheck for side in bb.RECHECK_SIDES)
+    # A 2% build floor puts +3% past the larger floor and under twice the build floor.
+    _set_value(out, "floor-2", "W1/a", 102.0)
+    if recheck_after is not None:
+        _set_value(out, "recheck-after", "W1/a", recheck_after)
+    rc, text = br.reuse(out, repeats=1)
+    assert rc == 0
+    row = _table(text)["W1/a"]
+    assert (row["build_floor"], row["delta_pct"]) == ("2.000", "3.000")
+    assert (row["verdict"], row["recheck_delta_pct"]) == (verdict, recheck_delta)
+
+
+@pytest.mark.parametrize(
+    ("line", "larger"),
+    [
+        pytest.param(
+            {"delta_pct": "3.0", "noise_floor": "0.5", "build_floor": "2.0"},
+            2.0,
+            id="near",
+        ),
+        pytest.param(
+            {"delta_pct": "-1.5", "noise_floor": "1.0", "build_floor": "0.8"},
+            1.0,
+            id="noise-is-the-larger-floor",
+        ),
+        pytest.param(
+            {"delta_pct": "1.5", "noise_floor": "0.5", "build_floor": "2.0"},
+            None,
+            id="inside-the-floor-stays-neutral",
+        ),
+        pytest.param(
+            {"delta_pct": "4.0", "noise_floor": "0.5", "build_floor": "2.0"},
+            None,
+            id="twice-the-build-floor-is-a-change",
+        ),
+        pytest.param(
+            {"delta_pct": "3.0", "noise_floor": "0.5", "build_floor": ""},
+            None,
+            id="no-build-floor",
+        ),
+        pytest.param(
+            {"delta_pct": "3.0", "noise_floor": "", "build_floor": "2.0"},
+            None,
+            id="no-noise-floor",
+        ),
+        pytest.param(
+            {
+                "delta_pct": "3.0",
+                "noise_floor": "0.5",
+                "build_floor": "2.0",
+                "verdict": br.SPLIT,
+            },
+            None,
+            id="inconclusive",
+        ),
+        pytest.param(
+            {
+                "row_kind": "net",
+                "delta_pct": "3.0",
+                "noise_floor": "0.1",
+                "build_floor": "0.1",
+                "net_floor": "2.0",
+            },
+            2.0,
+            id="net-row-reads-its-net-floor",
+        ),
+        pytest.param(
+            {
+                "row_kind": "net",
+                "delta_pct": "3.0",
+                "noise_floor": "0.1",
+                "build_floor": "0.1",
+                "net_floor": "",
+            },
+            None,
+            id="net-row-without-a-net-floor",
+        ),
+    ],
+)
+def test_a_row_is_near_the_build_floor_between_its_floors(
+    line: dict[str, str], larger: float | None
+) -> None:
+    assert br.near_floor({"verdict": "owner's call", **line}) == larger
+
+
+def test_a_net_row_is_rechecked_less_its_sink(repo: Path, tmp_path: Path) -> None:
+    arms = ["W1/a", "W1/sink"]
+    extra = {"W1/a": {"sink_arm": "W1/sink"}}
+    before = _commit(repo, {"W1/a": 300.0, "W1/sink": 200.0}, arms, extra=extra)
+    after = _commit(repo, {"W1/a": 303.0, "W1/sink": 200.0}, arms, extra=extra)
+    out = tmp_path / "bundle"
+    assert bb.build_only(repo, before, after, out, build_floor=True, recheck=True) == 0
+    # A 0.667% build floor on W1/a (303 after) gives the net of 103 a 1.961% floor.
+    _set_value(out, "floor-2", "W1/a", 302.0)
+    rc, text = br.reuse(out, repeats=1)
+    assert rc == 0
+    whole, net = _table(text)["W1/a"], _table(text, "net")["W1/a"]
+    assert (net["net_floor"], net["delta_pct"], net["recheck_delta_pct"]) == (
+        "1.961",
+        "3.000",
+        "3.000",
+    )
+    assert (net["verdict"], whole["verdict"], whole["recheck_delta_pct"]) == (
+        "owner's call",
+        "pass",
+        "1.000",
+    )
+
+
+def test_a_recheck_needs_the_build_floor(repo: Path, tmp_path: Path) -> None:
+    before = _commit(repo, {"W1/a": 100.0}, ["W1/a"])
+    after = _commit(repo, {"W1/a": 103.0}, ["W1/a"])
+    out = tmp_path / "bundle"
+    assert bb.build_only(repo, before, after, out, recheck=True) == 1
+    assert not out.exists()
+
+
 def test_without_floor_rebuilds_a_win_stays_unproven(
     repo: Path, tmp_path: Path
 ) -> None:

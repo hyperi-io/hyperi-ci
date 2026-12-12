@@ -16,7 +16,9 @@ gungraun-runner each lockfile resolves, the fixtures, a manifest and MD5SUMS.
 Where the two lockfiles resolve different gungraun versions, the older side
 builds with a bench-only overlay that moves only the gungraun crates to the
 newer version. ``--build-floor`` builds the BEFORE revision twice more, in two
-other paths, so ``--reuse`` can measure what a rebuild alone moves.
+other paths, so ``--reuse`` can measure what a rebuild alone moves. ``--recheck``
+builds both revisions once more, in turn in one fresh path, for a row whose
+delta is near its build floor.
 """
 
 import hashlib
@@ -45,6 +47,8 @@ from hyperi_ci.languages.rust.bench_config import (
 SIDES = ("before", "after")
 # Rebuilds of the BEFORE revision in other paths, for the build floor.
 FLOOR_SIDES = ("floor-2", "floor-3")
+# Both revisions rebuilt in one fresh path, to settle a delta near the build floor.
+RECHECK_SIDES = ("recheck-before", "recheck-after")
 SRC_DIR = ".bench-src"
 # The overlay moves the crates whose names start with this, and nothing else.
 GUNGRAUN_FAMILY = "gungraun"
@@ -66,7 +70,7 @@ class Side:
     """One revision of the comparison.
 
     Attributes:
-        name: ``before``, ``after`` or a floor rebuild.
+        name: ``before``, ``after``, a floor rebuild or a recheck rebuild.
         rev: The git revision.
         src_dir: Where the revision is extracted and built, under the repo.
         overlay_to: The gungraun version the overlay moves this side to.
@@ -535,12 +539,18 @@ def build_side(repo: Path, side: Side, out: Path) -> None:
 
 
 def plan_sides(
-    repo: Path, before: str, after: str, *, build_floor: bool = False
+    repo: Path,
+    before: str,
+    after: str,
+    *,
+    build_floor: bool = False,
+    recheck: bool = False,
 ) -> list[Side]:
     """Return the sides to build, with the overlay on the older gungraun side.
 
     A revision that commits no lockfile gets one generated here, so every side
-    built from it resolves the same versions.
+    built from it resolves the same versions. Each recheck side builds like the
+    side it rechecks, in one path the others don't use.
 
     Raises:
         BundleError: A lockfile doesn't parse, is ambiguous, or can't be generated.
@@ -574,16 +584,43 @@ def plan_sides(
             )
             for name in FLOOR_SIDES
         ]
+    if recheck:
+        sides += [
+            Side(
+                name,
+                side.rev,
+                f"{SRC_DIR}-recheck",
+                side.overlay_to,
+                side.generated_lock,
+            )
+            for name, side in zip(RECHECK_SIDES, sides[:2], strict=True)
+        ]
     return sides
 
 
 def build_only(
-    repo: Path, before: str, after: str, out: Path, *, build_floor: bool = False
+    repo: Path,
+    before: str,
+    after: str,
+    out: Path,
+    *,
+    build_floor: bool = False,
+    recheck: bool = False,
 ) -> int:
-    """Build both revisions, and the floor rebuilds when asked, into ``out``."""
+    """Build both revisions, and the floor and recheck rebuilds asked for, into ``out``.
+
+    A recheck reads the build floor, so it needs the floor rebuilds.
+    """
+    if recheck and not build_floor:
+        error(
+            "  bench table: --recheck needs --build-floor, its label reads that floor"
+        )
+        return 1
     sides: list[Side] = []
     try:
-        sides = plan_sides(repo, before, after, build_floor=build_floor)
+        sides = plan_sides(
+            repo, before, after, build_floor=build_floor, recheck=recheck
+        )
         for side in sides:
             build_side(repo, side, out)
     except BundleError as exc:
@@ -592,8 +629,9 @@ def build_only(
     finally:
         for src_dir in {SRC_DIR, f"{SRC_DIR}-lock", *(side.src_dir for side in sides)}:
             shutil.rmtree(repo / src_dir, ignore_errors=True)
-    # A floor left by an earlier --build-floor run would be read as this one's.
-    for name in () if build_floor else FLOOR_SIDES:
+    # Rebuilds left by an earlier run would be read as this one's.
+    stale = (() if build_floor else FLOOR_SIDES) + (() if recheck else RECHECK_SIDES)
+    for name in stale:
         shutil.rmtree(out / name, ignore_errors=True)
     success(f"  bench table: {len(sides)} side(s) built into {out}")
     return 0
