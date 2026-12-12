@@ -3,6 +3,14 @@
 Rendered by CI and committed back at the end of a release -- do not edit by
 hand. Release notes also appear on the GitHub Releases page, one per tag.
 
+## [2.17.36](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.35...v2.17.36) (2026-12-12)
+
+### Bug Fixes
+
+* **quality:** report stale Cargo.lock files ([0b7fe9b](https://github.com/hyperi-io/hyperi-ci/commit/0b7fe9b574030b7a480d5e48fae835bf1ee0566a))
+* **quality:** run the project's locked ty ([cb6e74d](https://github.com/hyperi-io/hyperi-ci/commit/cb6e74d5047b1a10572922ac38c21c212be9dd4c))
+* **quality:** warn on cfg-if and itoa ([91ff819](https://github.com/hyperi-io/hyperi-ci/commit/91ff819ac123380d53ebea1f5783de9ad76f75f8))
+
 ## [2.17.35](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.34...v2.17.35) (2026-12-12)
 
 ### Bug Fixes
