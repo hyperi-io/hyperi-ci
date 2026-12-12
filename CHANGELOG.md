@@ -3,6 +3,12 @@
 Rendered by CI and committed back at the end of a release -- do not edit by
 hand. Release notes also appear on the GitHub Releases page, one per tag.
 
+## [2.17.41](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.40...v2.17.41) (2026-12-12)
+
+### Bug Fixes
+
+* **bench:** build each side from one effective lockfile ([d1b8e1f](https://github.com/hyperi-io/hyperi-ci/commit/d1b8e1f934f89526760fa6b0011d3598fc6105c7))
+
 ## [2.17.40](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.39...v2.17.40) (2026-12-12)
 
 ### Bug Fixes
