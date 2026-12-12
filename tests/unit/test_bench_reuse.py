@@ -64,6 +64,7 @@ def _commit(
     dropped: dict[str, str] | None = None,
     inventory: list[str] | None = None,
     floors: dict[str, str] | None = None,
+    observed: dict[str, list | None] | None = None,
 ) -> str:
     prints = prints or {}
     floors = floors or {}
@@ -75,6 +76,10 @@ def _commit(
         if fingerprint is not None:
             row["fingerprint"] = fingerprint
         arms.append(row)
+    # An observed row per arm, with no cpus key where its value is None.
+    for arm, cpus in (observed or {}).items():
+        record = {"record": "observed", "id": arm, "fingerprint": f"fp-{arm}"}
+        arms.append(record if cpus is None else {**record, "cpus": cpus})
     (repo / "arms.json").write_text(json.dumps(arms), encoding="utf-8")
     (repo / ".hyperi-ci.yaml").write_text(_CONFIG, encoding="utf-8")
     if required is not None:
@@ -651,6 +656,79 @@ def test_each_reads_ticks_set_the_verdict(
     own = br.check_ticks({"before": before, "after": after})
     sink = None if replay is None else br.check_ticks(replay)
     assert br.tick_rules(own, sink, sink_only=sink_only) == expected
+
+
+@pytest.mark.parametrize(
+    ("rows", "expected"),
+    [
+        pytest.param({}, False, id="no-rows"),
+        pytest.param({"a": [None, None]}, False, id="no-observed-row"),
+        pytest.param({"a": [[], []], "b": [None]}, True, id="none-with-cpus"),
+        pytest.param({"a": [[], _QUIET]}, False, id="one-read-with-cpus"),
+        pytest.param({"a": [[]], "b": [_QUIET]}, False, id="another-row-with-cpus"),
+    ],
+)
+def test_a_side_predates_cpus_only_when_no_observed_row_has_them(
+    rows: dict, expected: bool
+) -> None:
+    assert br.predates_cpus(rows) is expected
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "verdicts"),
+    [
+        pytest.param(
+            {"W1/a": None, "W2/b": None},
+            {"W1/a": _QUIET, "W2/b": _QUIET},
+            {
+                arm: f"incomparable (before harness predates cpus): {br.NEW_BASELINE}"
+                for arm in ("W1/a", "W2/b")
+            },
+            id="before-predates",
+        ),
+        pytest.param(
+            {"W1/a": _QUIET, "W2/b": _QUIET},
+            {"W1/a": None, "W2/b": None},
+            {
+                arm: "inconclusive (the harness on after predates cpus, update it)"
+                for arm in ("W1/a", "W2/b")
+            },
+            id="after-predates",
+        ),
+        pytest.param(
+            {"W1/a": None, "W2/b": None},
+            {"W1/a": None, "W2/b": None},
+            {
+                arm: "inconclusive (the harness on before and after predates cpus,"
+                " update it)"
+                for arm in ("W1/a", "W2/b")
+            },
+            id="both-predate",
+        ),
+        pytest.param(
+            {"W1/a": _QUIET, "W2/b": _QUIET},
+            {"W1/a": _QUIET, "W2/b": None},
+            {
+                "W1/a": "pass",
+                "W2/b": "inconclusive (an observed row without cpus on after, rerun)",
+            },
+            id="one-row-missed",
+        ),
+    ],
+)
+def test_a_harness_older_than_cpus_never_asks_for_a_rerun(
+    repo: Path, tmp_path: Path, before: dict, after: dict, verdicts: dict
+) -> None:
+    arms = {"W1/a": 100.0, "W2/b": 200.0}
+    old = _commit(repo, arms, list(arms), observed=before)
+    (repo / "after.txt").write_text("after", encoding="utf-8")
+    new = _commit(repo, arms, list(arms), observed=after)
+    out = tmp_path / "bundle"
+    assert bb.build_only(repo, old, new, out) == 0
+    rc, text = br.reuse(out, repeats=1)
+    assert rc == 0
+    rows = _table(text)
+    assert {arm: rows[arm]["verdict"] for arm in arms} == verdicts
 
 
 @pytest.mark.parametrize(

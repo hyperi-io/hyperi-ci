@@ -734,6 +734,16 @@ def check_ticks(reads: Mapping[str, Sequence[Cpus | None]]) -> TickCheck:
     )
 
 
+def predates_cpus(rows: Mapping[str, Sequence[Cpus | None]]) -> bool:
+    """Return whether a side observed rows and none of them recorded a pinned CPU.
+
+    A harness that writes ``cpus`` writes them on every observed row, so a side
+    without any was built with an older harness and never gains them on a rerun.
+    """
+    observed = [cpus for reads in rows.values() for cpus in reads if cpus is not None]
+    return bool(observed) and not any(observed)
+
+
 def _sides(sides: Sequence[str]) -> str:
     return " and ".join(sides)
 
@@ -925,6 +935,10 @@ def _compare(
             "view_id_before": view_id(before_meta),
         }
         reasons = incomparable(before_meta, meta)
+        if predates_cpus(runs.ticks["before"]) and not predates_cpus(
+            runs.ticks["after"]
+        ):
+            reasons.append("before harness predates cpus")
         if reasons:
             line["before"] = _median(got["before"])
             line["verdict"] = f"{INCOMPARABLE} ({', '.join(reasons)}): {NEW_BASELINE}"
@@ -970,6 +984,12 @@ def _apply_ticks(
     net: bool,
 ) -> None:
     """Make the row inconclusive or provisional on its reads' ticks, and note why."""
+    old = [side for side in sides if predates_cpus(runs.ticks[side])]
+    if old:
+        line["verdict"] = (
+            f"inconclusive (the harness on {_sides(old)} predates cpus, update it)"
+        )
+        return
     sink_ids = {
         str(m["sink_arm"]) for m in runs.meta["after"].values() if m.get("sink_arm")
     }
