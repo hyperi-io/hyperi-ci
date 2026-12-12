@@ -119,6 +119,7 @@ FLOOR_RAISED = "remeasured after opposite-direction recheck"
 EQUIVALENT = "output changed: equivalent"
 EXPECT_DIFFERS = "expected digest differs"
 STATIC_VIEW = bench_tsv.STATIC_VIEW
+STATIC_COLD = bench_tsv.STATIC_COLD
 # A win whose warm-count rise passes this share of the counted saving waits on the
 # owner, so work moved into the warm iteration can't buy it (benchmarks.md, Measurement).
 WARM_RISE_SHARE = 0.05
@@ -128,7 +129,7 @@ COMPARABLE = (
     ("expect", "expected digest"),
     ("state_digest", "start state digest"),
     ("end_state_digest", "end state digest"),
-    ("cold", "cold flag"),
+    (STATIC_COLD, "cold flag"),
     ("resettable", "resettable flag"),
     ("host", "host"),
     ("schedule", "call schedule"),
@@ -138,7 +139,7 @@ KNOWN = (
     ("expect", "expected digest"),
     ("state_digest", "start state digest"),
     ("end_state_digest", "end state digest"),
-    ("cold", "cold flag"),
+    (STATIC_COLD, "cold flag"),
     ("resettable", "resettable flag"),
 )
 JOB_ENV = "HYPERI_JOB_ID"
@@ -636,7 +637,7 @@ def _collect(run: SideRun, source: str, lines: Sequence[str]) -> None:
             check_insensitive(row_id, data)
         meta = run.meta.setdefault(row_id, {"source": source})
         skip = (
-            ("record", "value", "view_id")
+            ("record", "value", "view_id", "cold")
             if kind == "inventory"
             else ("record", "value", "cpus")
         )
@@ -644,6 +645,8 @@ def _collect(run: SideRun, source: str, lines: Sequence[str]) -> None:
         if kind == "inventory":
             if "view_id" in data:
                 meta[STATIC_VIEW] = data["view_id"]
+            if "cold" in data:
+                meta[STATIC_COLD] = inventory_cold(row_id, data)
             run.inventory.add(row_id)
             continue
         run.observed.add(row_id)
@@ -726,6 +729,39 @@ def check_cold_n(row_id: str, meta: Mapping[str, Any]) -> None:
         )
 
 
+def inventory_cold(row_id: str, data: Mapping[str, Any]) -> bool:
+    """Return the inventory line's ``cold`` flag, after checking a cold arm's ``n``.
+
+    Raises:
+        ReuseError: The flag isn't a boolean, or a cold arm's ``n`` isn't 1.
+
+    """
+    cold = data["cold"]
+    if type(cold) is not bool:
+        raise ReuseError(
+            f"{row_id}'s inventory cold is {json.dumps(cold)}, not a boolean"
+        )
+    if cold:
+        check_cold_n(row_id, data)
+    return cold
+
+
+def check_cold_flag(row_id: str, meta: Mapping[str, Any]) -> None:
+    """Raise ReuseError for an observed ``cold`` flag that isn't the inventory's.
+
+    An inventory line without the flag marks a warm arm.
+    """
+    seen = meta.get("cold")
+    if seen is None:
+        return
+    static = bench_tsv.is_cold(meta)
+    if seen is not static:
+        raise ReuseError(
+            f"{row_id} observed cold {json.dumps(seen)},"
+            f" its static inventory says {json.dumps(static)}"
+        )
+
+
 def unconfirmed_arms(arm_ids: Iterable[str], proof_why: str) -> dict[str, str]:
     """Return why each arm is unconfirmed, by id: every arm when there's no proof."""
     return {arm_id: proof_why for arm_id in sorted(set(arm_ids))} if proof_why else {}
@@ -742,13 +778,14 @@ def _cold_read(
     """Replace a cold arm's read with the sum of P processes that run it alone.
 
     An arm with no P calibrates it, and the candidate side raises a P whose
-    summed ticks are short (``_grows``). The first process's ``cold`` flag
-    holds for the read, and a later process that disagrees fails it. The row's
-    value is the sum divided by P. An arm below the floor reads nothing.
+    summed ticks are short (``_grows``). A process whose observed ``cold``
+    flag isn't the inventory's fails the read. The row's value is the sum
+    divided by P. An arm below the floor reads nothing.
 
     Raises:
         ReuseError: A required arm has no committed P, a process ran nothing,
-            or the processes disagree on the cold flag, fingerprint or CPUs.
+            observed a cold flag its inventory doesn't, or the processes
+            disagree on the fingerprint or CPUs.
 
     """
     count = plan.processes.get(row_id)
@@ -765,10 +802,7 @@ def _cold_read(
         _gungraun_into(part, side_dir, source, env, pattern)
         if row_id not in part.values:
             raise ReuseError(f"{side_dir.name}/{source}: {row_id} ran alone reads none")
-        if parts and part.meta[row_id].get("cold") != parts[0].meta[row_id].get("cold"):
-            raise ReuseError(
-                f"{side_dir.name}: {row_id}'s cold flag changed by process"
-            )
+        check_cold_flag(row_id, part.meta[row_id])
         parts.append(part)
         if len(parts) == target and _grows(row_id, parts, count, side_dir.name):
             target += 1
@@ -977,9 +1011,10 @@ def run_side(
 
     Every source gets ``BENCH_FIXTURES`` when the side has fixtures. A gungraun
     source also gets ``BENCH_ROWS_FILE``, emptied before the run and read after it.
-    A gungraun arm that reports ``cold`` is read again from processes that run it
-    alone (``_cold_read``), P of them per ``plan``, and has no value when it's
-    below the floor (``ColdPlan.skips``).
+    A gungraun arm its inventory marks ``cold`` is read again from processes that
+    run it alone (``_cold_read``), P of them per ``plan``, and has no value when
+    it's below the floor (``ColdPlan.skips``). An observed ``cold`` flag that
+    isn't the inventory's fails the side (``check_cold_flag``).
     """
     if plan is None:
         plan = ColdPlan()
@@ -1009,9 +1044,9 @@ def run_side(
             continue
         counted = _gungraun_into(run, side_dir, source.name, env)
         for row_id in counted:
-            if run.meta[row_id].get("cold") is not True:
+            check_cold_flag(row_id, run.meta[row_id])
+            if not bench_tsv.is_cold(run.meta[row_id]):
                 continue
-            check_cold_n(row_id, run.meta[row_id])
             if plan.skips(row_id, side_dir.name, run.fingerprints.get(row_id)):
                 run.values.pop(row_id, None)
                 run.ticks.pop(row_id, None)
@@ -2520,7 +2555,7 @@ def reuse(
         raised = {r["arm"]: r["to"] for r in log["floor_raises"]}
     for line in lines:
         meta = runs.meta["after"].get(line["id"], {})
-        if meta.get("cold") is True:
+        if bench_tsv.is_cold(meta):
             continue
         rise = warm_rise(
             runs.warm.get("before", {}).get(line["id"], []),

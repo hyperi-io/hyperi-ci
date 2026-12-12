@@ -42,13 +42,15 @@ A rerun clears that last one only when the harness writes `cpus`. A side where n
 
 A sink-only read under 200 ticks with its sibling busy within that limit makes the net verdict provisional. Rerun that arm once, and it goes to the owner if still provisional. A read with no observed row, such as a `command` source, gets "tick rules not applied" in its status.
 
-## Cold arms and the setup proof
+## Cold arms
 
-An arm that reports `cold: true` declares `n` 1 in its inventory line, or the run fails before any read. It measures once a process, so each of its reads is P processes that run the arm alone (`GUNGRAUN_FILTER` set to its escaped `bench_key`). The read's value is the sum divided by P, and the tick rules check the summed ticks. A baseline grows P until the summed ticks reach 400. The reads file records P per arm under `processes`, and later runs start from the BEFORE side's committed reads file. A required cold arm with no recorded P fails the run, so recalibrate the baseline. A process whose `cold` flag, fingerprint or CPUs differ from the first fails the read.
+An arm is cold when its inventory line says `cold: true`, and a line without `cold` is warm. A cold arm declares `n` 1 there, or the run fails before any read. A non-boolean `cold`, or an observed `cold` that differs from the inventory's, fails the run. It measures once a process, so each of its reads is P processes that run the arm alone (`GUNGRAUN_FILTER` set to its escaped `bench_key`). The read's value is the sum divided by P, and the tick rules check the summed ticks. A baseline grows P until the summed ticks reach 400. The reads file records P per arm under `processes`, and later runs start from the BEFORE side's committed reads file. A required cold arm with no recorded P fails the run, so recalibrate the baseline. A process whose fingerprint or CPUs differ from the first fails the read.
 
-The committed P is a starting point, not a ceiling. An AFTER read whose summed ticks are under 400 grows P one process at a time, then the run drops its reads and reads both sides again at the new P, which the reads file records.
+An AFTER read whose summed ticks are under 400 grows P one process at a time, then the run drops its reads and reads both sides again at the new P, which the reads file records.
 
 A cold arm still under 400 ticks at 200 processes is `below_floor`: no reading, no verdict, a `::warning::` annotation, and exit 0. `performance.tsv` is still written, with an empty median, min and max for the arm, and `owner` in its `until`. The reads file lists it under `below_floor`. A later run skips its reads while its fingerprint matches the baseline row's, and a changed fingerprint reads it again at 200. Expect it for any cold call under about 20 ms. Drop the arm with a `dropped_reason`, or move it to a warm arm.
+
+## The setup proof
 
 When the AFTER lockfile resolves `grippo-bench-harness`, the bundle builds its `proof` bench too, and each run reads its `setup_only` arms once (`GUNGRAUN_FILTER` `*::setup_only::*`). The reads file records the counts per host, `bare` as `counter_floor` and `burnt` as `burnt_floor`. No row subtracts them, and no fixed limit applies to either. No proof reading (a failed build or run, no proof executable or one failing MD5SUMS, no arm or count, `n` not 1, `burnt` and `bare` more than 256 instructions apart on a host) makes every verdict `inconclusive (unconfirmed: ...)`, records neither count and never rejects the bundle. A gap past 256 prints both counts and the gap as a warning. A repo off the harness prints a warning and its verdicts stand.
 

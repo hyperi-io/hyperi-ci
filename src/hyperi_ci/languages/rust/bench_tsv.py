@@ -75,6 +75,8 @@ HOST_CHOICE = "#1613"
 OWNER = "owner"
 # The inventory's view id, kept apart from the one teardown observed.
 STATIC_VIEW = "static_view_id"
+# The inventory's cold flag, the only one that makes an arm cold.
+STATIC_COLD = "static_cold"
 NO_VIEW = "none"
 
 
@@ -176,6 +178,11 @@ def view_id(meta: Mapping[str, object], *, gungraun: bool) -> str:
     return "" if gungraun else NO_VIEW
 
 
+def is_cold(meta: Mapping[str, object]) -> bool:
+    """Return whether the arm's inventory line marks it cold."""
+    return meta.get(STATIC_COLD) is True
+
+
 def warm_count(arm: Arm) -> str:
     """Return the median of the reads' warm counts, empty on a cold row or a gap."""
     counts = [
@@ -183,7 +190,7 @@ def warm_count(arm: Arm) -> str:
         for c in arm.warm_counts
         if isinstance(c, int | float) and not isinstance(c, bool)
     ]
-    if arm.meta.get("cold") is True or not counts:
+    if is_cold(arm.meta) or not counts:
         return ""
     if len(counts) != len(arm.warm_counts):
         return ""
@@ -264,7 +271,7 @@ def row(arm: Arm, manifest: Mapping[str, object], run: Run) -> dict[str, str]:
         "allocator": _text(meta.get("allocator")),
         "load_1m": f"{run.load_1m:.2f}",
         "resettable": _text(meta.get("resettable")),
-        "cold": _text(meta.get("cold")),
+        "cold": _text(meta.get(STATIC_COLD)),
         "warm_count": warm_count(arm),
         "view_id": view_id(meta, gungraun=arm.gungraun),
         "state_digest": _text(meta.get("state_digest")),
