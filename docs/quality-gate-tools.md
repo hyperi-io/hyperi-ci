@@ -53,6 +53,7 @@ semgrep and gitleaks run once at the dispatch level because their rulesets are l
 
 - The feature matrix keeps its per-member `-p` in a workspace mixing lib and bin-only members, and adds nothing when `feature_matrix.extra_args` names a scope.
 - `--all-features` turns on every member's features, mutually exclusive ones included, as a virtual workspace already does. Narrow it with `quality.rust.features`, where `|` separates feature sets that run one after another. Unset, quality clippies the sets in `test.rust.features`. The test stage keeps its own default of `all`, so a quality-only matrix never narrows the tests.
+- On Linux the tests and benches pass adds each feature a `bench:` gungraun source enables (`package/feature`), so a bench arm behind a Linux-only feature compiles. An invalid `bench:` block warns and adds none.
 
 **Python source directories are detected, not configured.** ruff S and D, vulture and `--cov` scan `src/` when it holds a `.py` file. Otherwise they scan every top-level directory holding a `.py` file, apart from:
 
