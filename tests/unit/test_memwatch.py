@@ -14,6 +14,7 @@ import pytest
 
 from hyperi_ci import memwatch
 from hyperi_ci.config import CIConfig
+from hyperi_ci.memory import Refaults
 from hyperi_ci.memwatch import MemoryWatch, WatchSettings, processes, tree
 
 _HEARTBEAT = 30.0
@@ -139,6 +140,21 @@ class _Feed:
         return self._values.pop(0)
 
 
+class _Refaults:
+    """Cumulative refault counts that give each heartbeat the (anon, file) listed."""
+
+    def __init__(self, deltas: list[tuple[int, int] | None]) -> None:
+        self._values: list[Refaults | None] = [Refaults(1000, 1000)]
+        anon, file = 1000, 1000
+        for delta in deltas:
+            if delta is not None:
+                anon, file = anon + delta[0], file + delta[1]
+            self._values.append(None if delta is None else Refaults(anon, file))
+
+    def __call__(self) -> Refaults | None:
+        return self._values.pop(0)
+
+
 def _run(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -147,6 +163,7 @@ def _run(
     *,
     available: int | None = 2 * 1024**3,
     total: int | None = 16 * 1024**3,
+    refaults: list[tuple[int, int] | None] | None = None,
 ) -> tuple[MemoryWatch, list[tuple[int, int]], list[str], list[str]]:
     proc = _proc(tmp_path, [(10, 1, "cargo", 1024), (11, 10, "nextest", 4 * 1024**2)])
     kills: list[tuple[int, int]] = []
@@ -161,6 +178,7 @@ def _run(
         read_available=lambda: available,
         read_swap=lambda: None,
         read_total=lambda: total,
+        read_refaults=(lambda: None) if refaults is None else _Refaults(refaults),
         kill=lambda pid, signum: kills.append((pid, signum)),
     )
     for n in range(len(shares)):
@@ -229,6 +247,39 @@ class TestWatch:
         assert bool(kills) is aborts
         assert len(errors) == int(aborts)
 
+    @pytest.mark.parametrize(
+        ("refaults", "aborts"),
+        [
+            pytest.param([(50_000, 9_000), (80_000, 9_000)], True, id="swap-thrash"),
+            pytest.param([(0, 90_000), (3, 120_000)], False, id="page-cache-only"),
+            pytest.param([(0, 0), (0, 0)], False, id="neither"),
+            pytest.param([(255, 0), (255, 0)], False, id="under-the-floor"),
+            pytest.param([(256, 0), (256, 0)], True, id="at-the-floor"),
+            pytest.param([(50_000, 0), (0, 50_000)], False, id="thrash-then-reclaim"),
+            pytest.param([None, None], True, id="unreadable"),
+        ],
+    )
+    def test_a_stall_counts_only_while_swapped_pages_come_back(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        refaults: list[tuple[int, int] | None],
+        aborts: bool,
+    ) -> None:
+        """Page-cache refaults alone are reclaim, and anon refaults are thrash."""
+        watch, kills, _said, errors = _run(
+            tmp_path,
+            monkeypatch,
+            WatchSettings(30, 2, 100),
+            [100, 100],
+            available=int(13.2 * 1024**3),
+            total=int(15.3 * 1024**3),
+            refaults=refaults,
+        )
+        assert watch.aborted is aborts
+        assert bool(kills) is aborts
+        assert len(errors) == int(aborts)
+
     def test_kills_what_is_left_a_heartbeat_later(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -244,13 +295,18 @@ class TestWatch:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         _watch, _kills, said, _errors = _run(
-            tmp_path, monkeypatch, WatchSettings(50, 4), [25, None]
+            tmp_path,
+            monkeypatch,
+            WatchSettings(50, 4),
+            [25, None],
+            refaults=[(12, 3400), None],
         )
         assert said == [
             "  memory watch 30s: 2.0 GiB available, swap unknown used, full stall"
-            " 25%; largest: nextest 4.0 GiB, cargo 0.0 GiB",
-            "  memory watch 60s: 2.0 GiB available, swap unknown used, no PSI;"
-            " largest: nextest 4.0 GiB, cargo 0.0 GiB",
+            " 25%, refaults 12 anon, 3400 file; largest: nextest 4.0 GiB,"
+            " cargo 0.0 GiB",
+            "  memory watch 60s: 2.0 GiB available, swap unknown used, no PSI,"
+            " refaults unknown; largest: nextest 4.0 GiB, cargo 0.0 GiB",
         ]
 
     def test_a_process_gone_before_the_signal_is_skipped(
@@ -273,6 +329,7 @@ class TestWatch:
             read_available=lambda: None,
             read_swap=lambda: None,
             read_total=lambda: None,
+            read_refaults=lambda: None,
             kill=kill,
         )
         watch(_HEARTBEAT, 10)

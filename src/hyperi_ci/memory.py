@@ -336,6 +336,45 @@ def cgroup_v2_memory_stall(
     return MemoryStall(some, full, kills)
 
 
+@dataclass(frozen=True, slots=True)
+class Refaults:
+    """Evicted pages this cgroup has faulted back in, from ``memory.stat``.
+
+    Attributes:
+        anon: Anonymous pages read back from swap. A climb is swap thrash.
+        file: Page-cache pages read back from disk. A climb alone is reclaim.
+
+    """
+
+    anon: int
+    file: int
+
+
+def cgroup_v2_refaults(
+    root: Path = CGROUP_ROOT, proc_self_cgroup: Path = PROC_SELF_CGROUP
+) -> Refaults | None:
+    """Return the anon and file refault counts of this process's cgroup so far.
+
+    Args:
+        root: The unified hierarchy mount.
+        proc_self_cgroup: The file naming this process's cgroup.
+
+    Returns:
+        The counts, or None where ``memory.stat`` lacks the split counters,
+        as on kernels before 5.9.
+
+    """
+    directory = cgroup_v2_peak_file(root, proc_self_cgroup).parent
+    found: dict[str, int] = {}
+    for line in (_read_text(directory / "memory.stat") or "").splitlines():
+        key, _, value = line.partition(" ")
+        if value.strip().isdigit():
+            found[key] = int(value)
+    anon = found.get("workingset_refault_anon")
+    file = found.get("workingset_refault_file")
+    return None if anon is None or file is None else Refaults(anon, file)
+
+
 def available_memory(
     *,
     cgroup_root: Path = CGROUP_ROOT,

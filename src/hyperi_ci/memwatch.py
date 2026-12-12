@@ -9,9 +9,9 @@
 A free runner's tests share a cgroup with the runner agent, and swap lets them
 outgrow RAM. When they thrash it the agent starves, GitHub loses the runner,
 and it keeps no log of the step. Each heartbeat logs memory, swap, the share of
-the interval every task spent stalled on memory, and the largest processes. A
-stall held for ``abort_after_samples`` heartbeats stops the command, so the
-step ends with that log.
+the interval every task spent stalled on memory, the pages faulted back in, and
+the largest processes. A stall held for ``abort_after_samples`` heartbeats while
+swapped pages fault back in stops the command, so the step ends with that log.
 """
 
 import os
@@ -24,8 +24,10 @@ from hyperi_ci.common import error, info, is_linux
 from hyperi_ci.config import CIConfig
 from hyperi_ci.memory import (
     GIB,
+    Refaults,
     available_memory,
     cgroup_v2_memory_stall,
+    cgroup_v2_refaults,
     memory_limit,
     swap_used,
 )
@@ -33,6 +35,8 @@ from hyperi_ci.memory import (
 PROC = Path("/proc")
 _TOP = 5
 _KEY = "test.memory_watch"
+# 1 MiB of 4 KiB pages a heartbeat, noise next to the GiBs a thrashing run reads back.
+_THRASH_PAGES = 256
 
 
 @dataclass(frozen=True, slots=True)
@@ -188,9 +192,10 @@ class MemoryWatch:
         read_available: Callable[[], int | None] = _available,
         read_swap: Callable[[], int | None] = swap_used,
         read_total: Callable[[], int | None] = _total,
+        read_refaults: Callable[[], Refaults | None] = cgroup_v2_refaults,
         kill: Callable[[int, int], None] = os.kill,
     ) -> None:
-        """Take the stall baseline the first heartbeat measures from.
+        """Take the stall and refault baselines the first heartbeat measures from.
 
         Args:
             settings: When to stop the command.
@@ -200,6 +205,8 @@ class MemoryWatch:
             read_available: Memory available, in bytes.
             read_swap: Swap in use, in bytes.
             read_total: The memory limit available is measured against, in bytes.
+            read_refaults: Pages the cgroup has faulted back in, cumulative,
+                or None where the kernel does not split anon from file.
             kill: Sends a signal to a pid.
 
         """
@@ -209,9 +216,11 @@ class MemoryWatch:
         self._read_available = read_available
         self._read_swap = read_swap
         self._read_total = read_total
+        self._read_refaults = read_refaults
         self._kill = kill
         self._last_elapsed = 0.0
         self._last_stall = read_stall()
+        self._last_refaults = read_refaults()
         self._run = 0
         self.aborted = False
 
@@ -232,26 +241,35 @@ class MemoryWatch:
         largest = sorted(procs, key=lambda p: p.rss, reverse=True)[:_TOP]
         top = ", ".join(f"{p.name} {_gib(p.rss)}" for p in largest)
         stall = "no PSI" if share is None else f"full stall {share:.0f}%"
+        refaults = self._refaults()
+        faulted = (
+            "refaults unknown"
+            if refaults is None
+            else f"refaults {refaults.anon} anon, {refaults.file} file"
+        )
         available = self._read_available()
         info(
             f"  memory watch {elapsed:.0f}s: {_gib(available)} available,"
-            f" swap {_gib(self._read_swap())} used, {stall}; largest: {top}"
+            f" swap {_gib(self._read_swap())} used, {stall}, {faulted};"
+            f" largest: {top}"
         )
         limit = self._settings.abort_stall_percent
         stalled = limit > 0 and share is not None and share >= limit
-        # A stall with memory to spare is reclaim or compaction, not the thrash
-        # that loses a runner, so it does not count toward the stop.
-        held = stalled and self._short_of_memory(available)
+        # A stall with memory to spare, or with only page cache coming back,
+        # is reclaim or compaction, not the thrash that loses a runner.
+        thrashing = refaults is None or refaults.anon >= _THRASH_PAGES
+        held = stalled and thrashing and self._short_of_memory(available)
         self._run = self._run + 1 if held else 0
         if self._run < self._settings.abort_after_samples:
             return
         scarce = self._settings.abort_below_available_percent
         error(
             f"memory watch: every task was stalled on memory for {limit}% or more"
-            f" of {self._run} heartbeats running, with under {scarce}% of memory"
-            " available, so the test command was stopped before the runner is"
-            " lost. Cut the tests' memory or concurrency, or raise"
-            f" {_KEY}.abort_stall_percent (0 never stops)."
+            f" of {self._run} heartbeats running, with swapped pages faulting"
+            f" back in and under {scarce}% of memory available, so the test"
+            " command was stopped before the runner is lost. Cut the tests'"
+            f" memory or concurrency, or raise {_KEY}.abort_stall_percent"
+            " (0 never stops)."
         )
         self.aborted = True
         self._signal(pid, procs, signal.SIGTERM)
@@ -263,6 +281,15 @@ class MemoryWatch:
             return True
         scarce = self._settings.abort_below_available_percent
         return available * 100 < scarce * total
+
+    def _refaults(self) -> Refaults | None:
+        """Return the pages faulted back in since the last heartbeat."""
+        now = self._read_refaults()
+        before = self._last_refaults
+        self._last_refaults = now
+        if now is None or before is None:
+            return None
+        return Refaults(max(0, now.anon - before.anon), max(0, now.file - before.file))
 
     def _stall_share(self, elapsed: float) -> float | None:
         now = self._read_stall()
