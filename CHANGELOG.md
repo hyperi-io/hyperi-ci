@@ -3,6 +3,19 @@
 Rendered by CI and committed back at the end of a release -- do not edit by
 hand. Release notes also appear on the GitHub Releases page, one per tag.
 
+## [2.17.44](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.43...v2.17.44) (2026-12-12)
+
+### Bug Fixes
+
+* **bench:** compare equivalent outputs and raise the build floor ([c6d6a49](https://github.com/hyperi-io/hyperi-ci/commit/c6d6a49cbe8c34ab4e7e48d12636ae08162545f7))
+* **bench:** give each arm whole, net and sink rows ([9a71437](https://github.com/hyperi-io/hyperi-ci/commit/9a71437d39b2e44ead6758dc99952390c7087a62))
+* **bench:** mark the bundle extract as filtered for semgrep ([278c570](https://github.com/hyperi-io/hyperi-ci/commit/278c57057870eca97e9aaae70af50816b4b8119f))
+* **bench:** recheck deltas near the build floor ([7871f7e](https://github.com/hyperi-io/hyperi-ci/commit/7871f7e26e80b37664b6acb4a52612927a6daac1))
+* **bench:** record run provenance in the baseline TSV ([6176081](https://github.com/hyperi-io/hyperi-ci/commit/61760811221e2f36b280f5e066add781504a158d)), closes [#1139](https://github.com/hyperi-io/hyperi-ci/issues/1139) [#1751](https://github.com/hyperi-io/hyperi-ci/issues/1751) [#1613](https://github.com/hyperi-io/hyperi-ci/issues/1613) [#1144](https://github.com/hyperi-io/hyperi-ci/issues/1144)
+* **bench:** stop warm work counting as a win ([19b6bfb](https://github.com/hyperi-io/hyperi-ci/commit/19b6bfbefd2752a39817af9c400e0427ccd09744))
+* **bench:** treat a missing floor as inconclusive ([c250dc7](https://github.com/hyperi-io/hyperi-ci/commit/c250dc716d4ff1eb9813f63abf6f4f2dcbe410bf))
+* clear the three type errors on main ([ffe745c](https://github.com/hyperi-io/hyperi-ci/commit/ffe745c1522bab08e5f207692020a63698a64719))
+
 ## [2.17.43](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.42...v2.17.43) (2026-12-12)
 
 ### Bug Fixes
