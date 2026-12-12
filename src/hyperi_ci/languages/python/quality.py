@@ -28,6 +28,7 @@ from packaging.version import InvalidVersion, Version
 
 from hyperi_ci.common import error, get_exclude_dirs, info, run_cmd, warn
 from hyperi_ci.config import CIConfig
+from hyperi_ci.deps.ecosystems import packages_from_toml_lock
 from hyperi_ci.languages.python import licenses
 from hyperi_ci.languages.quality_common import (
     Via,
@@ -403,6 +404,15 @@ def _build_ruff_format_cmd(
     return cmd
 
 
+def _ty_spec() -> str:
+    """Return the ty requirement: the project's locked ty, else versions.yaml's pin.
+
+    A project that locks ty gets the type errors its own ty reports.
+    """
+    locked = packages_from_toml_lock(Path("uv.lock")).get("ty")
+    return f"ty=={locked or tool_version('ty')}"
+
+
 def run(config: CIConfig, extra_env: dict[str, str] | None = None) -> int:
     """Run Python quality checks.
 
@@ -470,13 +480,12 @@ def run(config: CIConfig, extra_env: dict[str, str] | None = None) -> int:
     )
 
     # In the project's environment, so ty resolves the project's imports.
-    ty_spec = f"ty=={tool_version('ty')}"
     had_failure |= not run_gate_tool(
         "ty",
         ["ty", "check"],
         resolve_tool_mode("ty", config, language="python"),
         via="uv-with",
-        spec=ty_spec,
+        spec=_ty_spec(),
     )
 
     sources = get_python_source_paths(config)
