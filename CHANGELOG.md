@@ -3,6 +3,12 @@
 Rendered by CI and committed back at the end of a release -- do not edit by
 hand. Release notes also appear on the GitHub Releases page, one per tag.
 
+## [2.17.51](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.50...v2.17.51) (2026-12-12)
+
+### Bug Fixes
+
+* **bench:** take the cold flag from the inventory ([221d366](https://github.com/hyperi-io/hyperi-ci/commit/221d3663363fe1df76a08de917e2aee7d11bdc3e))
+
 ## [2.17.50](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.49...v2.17.50) (2026-12-12)
 
 ### Bug Fixes
