@@ -89,6 +89,7 @@ class Run:
         host_class: The CPU class and arch, never a host name.
         load_1m: The 1-minute load when the run started.
         fallback_host: It ran on a build mule, not the quiet mule.
+        filter: The ``GUNGRAUN_FILTER`` the run ran under, empty when unfiltered.
 
     """
 
@@ -98,6 +99,7 @@ class Run:
     host_class: str = ""
     load_1m: float = 0.0
     fallback_host: bool = False
+    filter: str = ""
 
 
 @dataclass(frozen=True, slots=True)
