@@ -3,6 +3,12 @@
 Rendered by CI and committed back at the end of a release -- do not edit by
 hand. Release notes also appear on the GitHub Releases page, one per tag.
 
+## [2.17.42](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.41...v2.17.42) (2026-12-12)
+
+### Bug Fixes
+
+* **bench:** check each read against its pinned CPU ticks ([6810c79](https://github.com/hyperi-io/hyperi-ci/commit/6810c79afa9dae4c1df47e724bd3f2696d8bf401))
+
 ## [2.17.41](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.40...v2.17.41) (2026-12-12)
 
 ### Bug Fixes
