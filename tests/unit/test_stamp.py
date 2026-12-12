@@ -21,6 +21,7 @@ from hyperi_ci.cli import app
 from hyperi_ci.config import load_config
 from hyperi_ci.stamp import (
     SKIP_STAMP_CMD_ENV,
+    STAMPED_ENV,
     replace_toml_table_version,
     stamp_paths,
     stamp_version,
@@ -225,15 +226,35 @@ class TestVersionFileWrite:
 
 
 class TestRustManifestStamp:
-    def test_stamps_package_version(self, tmp_path) -> None:
+    def test_stamps_package_version(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         (tmp_path / "Cargo.toml").write_text(
             '[package]\nname = "x"\nversion = "0.0.0"\n\n[dependencies]\nfoo = "1.2.3"\n'
         )
+        gh_env = tmp_path / "github-env"
+        monkeypatch.setenv("GITHUB_ENV", str(gh_env))
         stamp_version("1.2.3", project_dir=tmp_path)
         txt = (tmp_path / "Cargo.toml").read_text()
         assert 'version = "1.2.3"' in txt
         # dependency pin must be untouched
         assert 'foo = "1.2.3"' in txt
+        assert f"{STAMPED_ENV}=1.2.3\n" in gh_env.read_text(encoding="utf-8")
+
+    def test_a_failed_stamp_command_exports_no_signal(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        (tmp_path / "Cargo.toml").write_text(
+            '[package]\nname = "x"\nversion = "0.0.0"\n'
+        )
+        _configure(
+            tmp_path, {"stamp_cmd": [sys.executable, "-c", "raise SystemExit(3)"]}
+        )
+        gh_env = tmp_path / "github-env"
+        monkeypatch.setenv("GITHUB_ENV", str(gh_env))
+
+        assert stamp_version("1.2.3", project_dir=tmp_path) == 1
+        assert not gh_env.exists()
 
     @pytest.mark.parametrize(
         ("manifest", "want"),

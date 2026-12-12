@@ -17,8 +17,10 @@ builds a manylinux and a musllinux wheel for its own arch with ``--zig``.
 Windows and macOS legs build natively.
 """
 
+import os
 import re
 import tempfile
+import tomllib
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -30,7 +32,12 @@ from hyperi_ci.config import CIConfig
 from hyperi_ci.crate_shape import maturin_pyproject
 from hyperi_ci.languages.python.parallel import parallel_args
 from hyperi_ci.languages.rust import cpu_floor
-from hyperi_ci.stamp import StampError, replace_toml_table_version, repo_paths
+from hyperi_ci.stamp import (
+    STAMPED_ENV,
+    StampError,
+    replace_toml_table_version,
+    repo_paths,
+)
 from hyperi_ci.versions import tool_version
 
 ENABLED_KEY = "build.python_bindings.enabled"
@@ -170,6 +177,120 @@ def build_argv(
     return argv
 
 
+def resolution(lock_text: str) -> tuple:
+    """Return what a Cargo.lock resolves, with the versions of local crates left out.
+
+    A local crate is an entry with no source, the version a release stamp moves.
+    Each dependency is resolved to the package it names, so cargo writing a
+    reference with or without a version or source changes nothing here.
+    """
+    data = tomllib.loads(lock_text)
+    packages = data.get("package", [])
+    by_name: dict[str, list[dict]] = {}
+    for package in packages:
+        by_name.setdefault(package["name"], []).append(package)
+
+    def identity(package: dict) -> tuple[str, str, str]:
+        source = package.get("source", "")
+        return package["name"], source, package["version"] if source else ""
+
+    def target(reference: str) -> tuple[str, ...]:
+        name, _, rest = reference.partition(" ")
+        version, _, source = rest.partition(" ")
+        source = source.removeprefix("(").removesuffix(")")
+        found = [
+            p
+            for p in by_name.get(name, [])
+            if version in ("", p["version"]) and source in ("", p.get("source"))
+        ]
+        # Cargo names a sourced package's source only when a local one shares it.
+        if len(found) > 1 and not source:
+            found = [p for p in found if "source" not in p]
+        return identity(found[0]) if len(found) == 1 else ("unresolved", reference)
+
+    entries = sorted(
+        (
+            identity(p),
+            p.get("checksum", ""),
+            tuple(sorted(target(d) for d in p.get("dependencies", []))),
+        )
+        for p in packages
+    )
+    unused = sorted(identity(p) for p in data.get("patch", {}).get("unused", []))
+    return data.get("version"), entries, unused, data.get("metadata")
+
+
+def _local_versions(lock_text: str) -> list[tuple[str, str]]:
+    packages = tomllib.loads(lock_text).get("package", [])
+    return [(p["name"], p["version"]) for p in packages if "source" not in p]
+
+
+def moved_beyond_stamp(before: str, after: str, version: str) -> bool:
+    """Say whether a lock changed in any way a release stamp to ``version`` can't explain.
+
+    Only a local crate may move, and only to ``version``.
+    """
+    if resolution(after) != resolution(before):
+        return True
+    kept = set(_local_versions(before))
+    return any(v != version and (n, v) not in kept for n, v in _local_versions(after))
+
+
+def refresh_stamped_lock(binding: Binding, root: Path) -> int:
+    """Write the stamped versions into a binding's own Cargo.lock, through cargo.
+
+    Runs only after ``stamp-version`` in this job, which sets the manifests and
+    no lockfile. Any other change means the committed lock was stale, so the
+    original bytes go back and the build fails as ``--locked`` would.
+
+    Returns:
+        Exit code (0 = success, including no stamp or no lock).
+
+    """
+    version = os.environ.get(STAMPED_ENV, "")
+    lock = binding.path / "Cargo.lock"
+    if not version or not lock.is_file():
+        return 0
+    name = f"{binding.path.name}/Cargo.lock"
+    manifest = str(binding.path / "Cargo.toml")
+    argv = ["cargo", "metadata", "--format-version", "1", "--manifest-path", manifest]
+    try:
+        before = lock.read_bytes()
+    except OSError as exc:
+        error(f"could not read {name}: {exc}")
+        return 1
+    rc = 1
+    try:
+        result = run_cmd(argv, check=False, capture=True, cwd=root)
+        if result.returncode != 0:
+            error(result.stderr.strip() or f"cargo metadata exited {result.returncode}")
+            rc = result.returncode
+        elif moved_beyond_stamp(
+            before.decode("utf-8"), lock.read_text(encoding="utf-8"), version
+        ):
+            error(
+                f"{name} is stale beyond the release version: run "
+                "`cargo metadata --format-version 1` in the binding and commit the lock"
+            )
+        else:
+            info(f"Stamped {name}: {version}")
+            rc = 0
+    except (OSError, ValueError, KeyError) as exc:
+        error(f"could not check {name}: {exc}")
+    if rc != 0:
+        _restore(lock, before)
+    return rc
+
+
+def _restore(lock: Path, before: bytes) -> None:
+    """Put a lock's committed bytes back, if anything changed them."""
+    try:
+        if not lock.is_file() or lock.read_bytes() != before:
+            lock.write_bytes(before)
+    except OSError as exc:
+        error(f"could not restore {lock}: {exc}")
+
+
 def build_wheels(config: CIConfig, targets: Sequence[str], root: Path) -> int:
     """Build every binding's release wheels for the leg's targets into dist/wheels/.
 
@@ -191,6 +312,10 @@ def build_wheels(config: CIConfig, targets: Sequence[str], root: Path) -> int:
         return 0
     out = root / WHEEL_DIR
     out.mkdir(parents=True, exist_ok=True)
+    for binding in bindings:
+        rc = refresh_stamped_lock(binding, root)
+        if rc != 0:
+            return rc
     for binding in bindings:
         for target in targets:
             for spec in wheel_specs(target):

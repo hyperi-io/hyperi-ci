@@ -5,6 +5,8 @@
 # License:   BUSL-1.1 - HYPERI PTY LIMITED
 # Copyright: (c) 2026 HYPERI PTY LIMITED
 
+import shutil
+import subprocess
 from pathlib import Path
 from typing import Any
 
@@ -14,7 +16,7 @@ from hyperi_ci.config import CIConfig
 from hyperi_ci.languages.python import parallel
 from hyperi_ci.languages.python import release as py_release
 from hyperi_ci.languages.rust import bindings
-from hyperi_ci.stamp import StampError
+from hyperi_ci.stamp import STAMPED_ENV, StampError
 from hyperi_ci.versions import tool_version
 
 MATURIN = '[build-system]\nbuild-backend = "maturin"\n'
@@ -32,6 +34,59 @@ def _binding(root: Path, name: str, pyproject: str = MATURIN) -> Path:
     (path / "pyproject.toml").write_text(pyproject, encoding="utf-8")
     (path / "Cargo.toml").write_text(BINDING_CARGO, encoding="utf-8")
     return path
+
+
+_REGISTRY = "registry+https://github.com/rust-lang/crates.io-index"
+_CRATE = '[package]\nname = "{}"\nversion = "{}"\nedition = "2021"\n{}'
+
+
+def _registry_core(version: str) -> str:
+    return (
+        f'[[package]]\nname = "core"\nversion = "{version}"\nsource = "{_REGISTRY}"\n'
+    )
+
+
+def _lock(
+    *,
+    xpy: str = "0.1.0",
+    core: str = "0.1.0",
+    serde: str = "1.0.0",
+    checksum: str = "aa",
+    deps: str = '"core", "serde"',
+    extra: str = "",
+    lock_version: int = 4,
+) -> str:
+    return (
+        f"version = {lock_version}\n\n"
+        f'[[package]]\nname = "x-py"\nversion = "{xpy}"\ndependencies = [{deps}]\n\n'
+        f'[[package]]\nname = "core"\nversion = "{core}"\n\n'
+        f'[[package]]\nname = "serde"\nversion = "{serde}"\n'
+        f'source = "{_REGISTRY}"\nchecksum = "{checksum}"\n\n{extra}'
+    )
+
+
+def _path_crates(root: Path) -> list[str]:
+    """Lay out a root crate ``core`` with an x-py binding over it, locked at 0.1.0.
+
+    Returns the ``cargo metadata`` argv for the binding, offline.
+    """
+    deps = '\n[dependencies]\ncore = { path = ".." }\n\n[workspace]\n'
+    for crate, name, tail in ((root, "core", ""), (root / "x-py", "x-py", deps)):
+        (crate / "src").mkdir(parents=True)
+        (crate / "src" / "lib.rs").write_text("", encoding="utf-8")
+        manifest = _CRATE.format(name, "0.1.0", tail)
+        (crate / "Cargo.toml").write_text(manifest, encoding="utf-8")
+    cargo = ["cargo", "metadata", "--format-version", "1", "--offline"]
+    argv = [*cargo, "--manifest-path", str(root / "x-py" / "Cargo.toml")]
+    subprocess.run(argv, check=True, capture_output=True)
+    return argv
+
+
+def _stamp_crates(root: Path, version: str) -> None:
+    for manifest in (root / "Cargo.toml", root / "x-py" / "Cargo.toml"):
+        text = manifest.read_text(encoding="utf-8")
+        stamped = text.replace('"0.1.0"', f'"{version}"', 1)
+        manifest.write_text(stamped, encoding="utf-8")
 
 
 class TestFindBindings:
@@ -308,6 +363,91 @@ class TestWheels:
         argv = bindings.build_argv(binding, spec, tmp_path / "out", release=True)
 
         assert ("--locked" in argv) is locked
+
+    @pytest.mark.parametrize(
+        ("before", "after", "equal"),
+        [
+            pytest.param(
+                _lock(), _lock(xpy="0.4.7", core="0.4.7"), True, id="local-moved"
+            ),
+            pytest.param(
+                _lock(
+                    deps='"core 0.1.0", "core 0.4.7", "serde"',
+                    extra=_registry_core("0.4.7"),
+                ),
+                _lock(
+                    core="0.4.7",
+                    deps=f'"core 0.4.7", "core 0.4.7 ({_REGISTRY})", "serde"',
+                    extra=_registry_core("0.4.7"),
+                ),
+                True,
+                id="local-moved-onto-a-registry-namesake",
+            ),
+            pytest.param(_lock(), _lock(serde="1.0.1"), False, id="registry-moved"),
+            pytest.param(_lock(), _lock(checksum="bb"), False, id="checksum-changed"),
+            pytest.param(
+                _lock(), _lock(extra=_registry_core("2.0.0")), False, id="package-added"
+            ),
+            pytest.param(
+                _lock(), _lock(deps='"core", "log", "serde"'), False, id="dep-added"
+            ),
+            pytest.param(_lock(), _lock(lock_version=3), False, id="format-changed"),
+            pytest.param(_lock(), _lock(), True, id="unchanged"),
+            pytest.param(
+                _lock(), _lock(core="0.2.0"), False, id="unstamped-local-drift"
+            ),
+        ],
+    )
+    def test_only_a_stamp_explains_a_lock_change(
+        self, before: str, after: str, equal: bool
+    ) -> None:
+        stale = bindings.moved_beyond_stamp(before, after, "0.4.7")
+
+        assert stale is not equal
+
+    def test_no_stamp_leaves_the_lock_and_runs_no_cargo(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        (tmp_path / "Cargo.lock").write_text(_lock(), encoding="utf-8")
+        monkeypatch.setenv("PATH", str(tmp_path / "no-bin"))
+
+        rc = bindings.refresh_stamped_lock(bindings.Binding(tmp_path, ""), tmp_path)
+
+        assert rc == 0
+        assert (tmp_path / "Cargo.lock").read_text(encoding="utf-8") == _lock()
+
+    @pytest.mark.skipif(shutil.which("cargo") is None, reason="needs cargo")
+    @pytest.mark.parametrize("stale", [False, True], ids=["current", "stale"])
+    def test_a_stamped_lock_refreshes_only_when_otherwise_current(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stale: bool
+    ) -> None:
+        argv = _path_crates(tmp_path)
+        lock = tmp_path / "x-py" / "Cargo.lock"
+        committed = lock.read_bytes()
+        if stale:
+            util = tmp_path / "util"
+            (util / "src").mkdir(parents=True)
+            (util / "src" / "lib.rs").write_text("", encoding="utf-8")
+            manifest = _CRATE.format("util", "0.1.0", "")
+            (util / "Cargo.toml").write_text(manifest, encoding="utf-8")
+            binding = tmp_path / "x-py" / "Cargo.toml"
+            text = binding.read_text(encoding="utf-8")
+            added = text.replace(
+                "[workspace]", 'util = { path = "../util" }\n[workspace]'
+            )
+            binding.write_text(added, encoding="utf-8")
+        _stamp_crates(tmp_path, "0.4.7")
+        monkeypatch.setenv(STAMPED_ENV, "0.4.7")
+
+        binding = bindings.Binding(tmp_path / "x-py", "")
+        rc = bindings.refresh_stamped_lock(binding, tmp_path)
+
+        assert rc == (1 if stale else 0)
+        if stale:
+            assert lock.read_bytes() == committed
+        else:
+            subprocess.run([*argv, "--locked"], check=True, capture_output=True)
+            assert 'name = "core"\nversion = "0.4.7"' in lock.read_text("utf-8")
 
     def test_an_interpreter_goes_to_maturin_only_when_named(
         self, tmp_path: Path
