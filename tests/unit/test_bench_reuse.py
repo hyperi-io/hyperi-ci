@@ -97,8 +97,14 @@ def _commit(
     return git(repo, "rev-parse", "HEAD")
 
 
-def _table(text: str) -> dict[str, dict[str, str]]:
-    return {row["id"]: row for row in csv.DictReader(io.StringIO(text), delimiter="\t")}
+def _table(text: str, kind: str = "") -> dict[str, dict[str, str]]:
+    """Key the table's rows by id: whole and sink rows, or those of ``kind``."""
+    rows = csv.DictReader(io.StringIO(text), delimiter="\t")
+    return {
+        r["id"]: r
+        for r in rows
+        if (r["row_kind"] == kind if kind else r["row_kind"] != "net")
+    }
 
 
 @pytest.fixture
@@ -109,7 +115,10 @@ def repo(tmp_path: Path) -> Path:
 def test_every_required_arm_compares(repo: Path, tmp_path: Path) -> None:
     before = _commit(repo, {"W1/a": 100.0, "W2/b": 200.0}, ["W1/a", "W2/b"])
     after = _commit(
-        repo, {"W1/a": 110.0, "W2/b": 200.0, "W3/new": 5.0}, ["W1/a", "W2/b"]
+        repo,
+        {"W1/a": 110.0, "W2/b": 200.0, "W3/new": 5.0, "W3/sink": 2.0},
+        ["W1/a", "W2/b"],
+        extra={"W3/new": {"sink_arm": "W3/sink"}},
     )
     out = tmp_path / "bundle"
     assert bb.build_only(repo, before, after, out) == 0
@@ -129,6 +138,10 @@ def test_every_required_arm_compares(repo: Path, tmp_path: Path) -> None:
     assert rows["W1/a"]["pairs"] == "10.000,10.000,10.000,10.000"
     assert rows["W1/a"]["fingerprint"] == "fp-W1/a"
     assert rows["W3/new"]["status"] == "new arm (not in the baseline)"
+    assert (rows["W3/sink"]["status"], rows["W3/sink"]["row_kind"]) == (
+        "new arm (not in the baseline)",
+        "sink",
+    )
     assert rows["W1/a"]["before_revision"] == before[:12]
 
 
@@ -301,7 +314,7 @@ def test_abba_deltas(
     deltas = br.abba_deltas(before, after, noise=noise)
     assert (round(deltas.median, 3), deltas.split) == (median, split)
     assert len(deltas.pairs) == 6
-    columns = br._delta_columns({"before": before, "after": after}, None, noise, 0.1)
+    columns = br._delta_columns({"before": before, "after": after}, noise, 0.1)
     assert columns["verdict"] == verdict
 
 
@@ -516,8 +529,11 @@ def test_an_arm_compares_only_when_its_sides_match(
     assert bb.build_only(repo, before, after, out) == 0
     rc, text = br.reuse(out, repeats=1)
     assert rc == 0
-    row = _table(text)["W1/a"]
+    whole = _table(text)["W1/a"]
+    row = _table(text, "net").get("W1/a", whole)
     assert row["verdict"] == verdict
+    if row is not whole:
+        assert whole["verdict"] == f"not judged ({_VIEWS})"
     assert (row["view_id_before"], row["view_id_after"]) == views
     expected = (bt.expected_digest(before_extra), bt.expected_digest(after_extra))
     assert (row["expect_before"], row["expect_after"]) == expected
@@ -545,6 +561,49 @@ def test_an_older_baselines_run_sum_digest_is_dropped(tmp_path: Path) -> None:
     )
     written = _table(bt.render(bt.dropped_rows(baseline)))
     assert (written["W0/old"]["expect"], "digest" in written["W0/old"]) == ("", False)
+    assert (written["W0/old"]["row_kind"], written["W0/old"]["net_sink"]) == (
+        "whole",
+        "",
+    )
+
+
+@pytest.mark.parametrize(
+    ("kind", "metric", "sink", "error"),
+    [
+        pytest.param("whole", "instructions", "", None, id="whole"),
+        pytest.param("sink", "task-clock", "", None, id="sink"),
+        pytest.param("net", "instructions", "W1/s", None, id="net"),
+        pytest.param("gross", "instructions", "", "row kind 'gross'", id="unknown"),
+        pytest.param(
+            "net", "task-clock", "W1/s", "not an instruction metric", id="net-cpu-time"
+        ),
+        pytest.param("net", "instructions", "", "names no sink", id="net-no-sink"),
+        pytest.param(
+            "whole", "instructions", "W1/s", "names sink 'W1/s'", id="whole-with-sink"
+        ),
+    ],
+)
+def test_a_rows_kind_fits_its_metric_and_sink(
+    tmp_path: Path, kind: str, metric: str, sink: str, error: str | None
+) -> None:
+    baseline = tmp_path / bb.BASELINE_TSV
+    baseline.parent.mkdir()
+    baseline.write_text(
+        "id\tmetric\trow_kind\tnet_sink\tnoise_floor\n"
+        f"W1/a\t{metric}\t{kind}\t{sink}\t0.4\n",
+        encoding="utf-8",
+    )
+    arm = bt.Arm("W1/a", [1.0], {"metric": metric}, row_kind=kind, net_sink=sink)
+    if error is None:
+        assert bt.read_rows(baseline)[0]["row_kind"] == kind
+        assert bt.row(arm, {}, bt.Host())["net_sink"] == sink
+        floors = br.committed_floors(tmp_path)
+        assert floors == ({} if kind == "net" else {"W1/a": 0.4})
+        return
+    with pytest.raises(ValueError, match=error):
+        bt.read_rows(baseline)
+    with pytest.raises(ValueError, match=error):
+        bt.row(arm, {}, bt.Host())
 
 
 @pytest.mark.parametrize(
@@ -1088,30 +1147,25 @@ _SINK = {"W1/a": {"sink_arm": "W1/sink"}}
 
 
 @pytest.mark.parametrize(
-    ("metric", "judged", "gross"),
+    ("metric", "net"),
     [
         pytest.param(
             "instructions",
-            ("100.0", "40.0", "-60.000"),
-            ("300.0", "250.0", "-16.667"),
-            id="instructions-less-the-sink",
+            ("100.0", "40.0", "-60.000", "0.000", "W1/sink"),
+            id="instructions-get-a-net-row",
         ),
-        pytest.param(
-            "task-clock",
-            ("300.0", "250.0", "-16.667"),
-            ("", "", ""),
-            id="cpu-time-judged-whole",
-        ),
+        pytest.param("task-clock", None, id="cpu-time-has-no-net-row"),
     ],
 )
-def test_a_sink_arm_is_taken_off_instruction_rows_only(
+@pytest.mark.parametrize("sink_required", [True, False], ids=["required", "unrequired"])
+def test_a_sink_arm_gives_whole_net_and_sink_rows(
     repo: Path,
     tmp_path: Path,
     metric: str,
-    judged: tuple[str, str, str],
-    gross: tuple[str, str, str],
+    net: tuple[str, ...] | None,
+    sink_required: bool,
 ) -> None:
-    arms = ["W1/a", "W1/sink"]
+    arms = ["W1/a", "W1/sink"] if sink_required else ["W1/a"]
     extra = {"W1/a": {"sink_arm": "W1/sink", "metric": metric}}
     before = _commit(repo, {"W1/a": 300.0, "W1/sink": 200.0}, arms, extra=extra)
     after = _commit(repo, {"W1/a": 250.0, "W1/sink": 210.0}, arms, extra=extra)
@@ -1119,18 +1173,40 @@ def test_a_sink_arm_is_taken_off_instruction_rows_only(
     assert bb.build_only(repo, before, after, out) == 0
     rc, text = br.reuse(out, repeats=1)
     assert rc == 0
-    row = _table(text)["W1/a"]
-    assert (row["before"], row["after"], row["delta_pct"]) == judged
-    assert (row["gross_before"], row["gross_after"], row["gross_delta_pct"]) == gross
-    assert row["net_floor"] == ("0.000" if metric == "instructions" else "")
-    assert (row["sink_arm"], row["sink_before"], row["sink_after"]) == (
-        "W1/sink",
+    whole, sink = _table(text)["W1/a"], _table(text)["W1/sink"]
+    assert (whole["row_kind"], whole["before"], whole["after"], whole["delta_pct"]) == (
+        "whole",
+        "300.0",
+        "250.0",
+        "-16.667",
+    )
+    assert (whole["sink_arm"], whole["net_floor"]) == ("", "")
+    assert (sink["row_kind"], sink["before"], sink["after"]) == (
+        "sink",
         "200.0",
         "210.0",
     )
-    assert _table(text)["W1/sink"]["sink_arm"] == ""
+    nets = _table(text, "net")
+    if net is None:
+        assert nets == {}
+    else:
+        row = nets["W1/a"]
+        columns = ("before", "after", "delta_pct", "net_floor", "sink_arm")
+        assert tuple(row[c] for c in columns) == net
     written = _table((out / "performance.tsv").read_text(encoding="utf-8"))
-    assert written["W1/a"]["median"] == "250.0"
+    assert (written["W1/a"]["median"], written["W1/a"]["net_sink"]) == ("250.0", "")
+    assert (written["W1/sink"]["row_kind"], written["W1/sink"]["required"]) == (
+        "sink",
+        str(sink_required).lower(),
+    )
+    written_net = _table((out / "performance.tsv").read_text(encoding="utf-8"), "net")
+    if net is None:
+        assert written_net == {}
+    else:
+        assert (written_net["W1/a"]["median"], written_net["W1/a"]["net_sink"]) == (
+            "40.0",
+            "W1/sink",
+        )
 
 
 @pytest.mark.parametrize(

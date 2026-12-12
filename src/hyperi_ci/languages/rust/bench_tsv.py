@@ -5,7 +5,7 @@
 # License:   BUSL-1.1 - HYPERI PTY LIMITED
 # Copyright: (c) 2026 HYPERI PTY LIMITED
 
-"""The committed baseline TSV, one row an arm a revision (bench standard section 6).
+"""The committed baseline TSV, one row an arm, metric and row kind a revision.
 
 ``table --reuse`` writes the AFTER side in this shape as ``DIR/performance.tsv``
 for the owner to review and commit as the next baseline.
@@ -29,6 +29,8 @@ COLUMNS = (
     "required",
     "control",
     "metric",
+    "row_kind",
+    "net_sink",
     "median",
     "min",
     "max",
@@ -49,6 +51,10 @@ COLUMNS = (
     "load_1m",
     "dropped_reason",
 )
+WHOLE = "whole"
+NET = "net"
+SINK = "sink"
+ROW_KINDS = (WHOLE, NET, SINK)
 
 
 @dataclass(frozen=True, slots=True)
@@ -76,6 +82,8 @@ class Arm:
         required: Whether the baseline requires it.
         noise_floor: Its noise floor in percent, empty when unknown.
         build_floor: Its build floor in percent, empty when unknown.
+        row_kind: ``whole``, ``net`` (less its sink arm) or ``sink`` (a sink arm).
+        net_sink: The sink arm a net row's reads are less, empty on any other row.
 
     """
 
@@ -85,6 +93,8 @@ class Arm:
     required: bool = False
     noise_floor: str = ""
     build_floor: str = ""
+    row_kind: str = WHOLE
+    net_sink: str = ""
 
 
 def _rustc_field(verbose: str, key: str) -> str:
@@ -114,13 +124,20 @@ def _mapping(value: object) -> Mapping[str, object]:
 
 
 def row(arm: Arm, manifest: Mapping[str, object], host: Host) -> dict[str, str]:
-    """Return one TSV row for an AFTER arm."""
+    """Return one TSV row for an AFTER arm.
+
+    Raises:
+        ValueError: The row's kind and sink don't hold together (see ``check_kind``).
+
+    """
     meta = arm.meta
     provenance = _mapping(manifest.get("provenance"))
     verbose = _text(provenance.get("rustc"))
     digests = _mapping(manifest.get("feature_digests"))
     source = _text(meta.get("source"))
     gungraun_row = source in digests
+    metric = _text(meta.get("metric")) or ("instructions" if gungraun_row else "")
+    check_kind(arm.id, arm.row_kind, metric, arm.net_sink)
     return {
         "workload": _text(meta.get("workload")),
         "id": arm.id,
@@ -131,7 +148,9 @@ def row(arm: Arm, manifest: Mapping[str, object], host: Host) -> dict[str, str]:
         "path_label": _text(meta.get("path_label")),
         "required": _text(arm.required),
         "control": _text(bool(meta.get("control", False))),
-        "metric": _text(meta.get("metric")) or ("instructions" if gungraun_row else ""),
+        "metric": metric,
+        "row_kind": arm.row_kind,
+        "net_sink": arm.net_sink,
         "median": f"{statistics.median(arm.values):.1f}",
         "min": f"{min(arm.values):.1f}",
         "max": f"{max(arm.values):.1f}",
@@ -158,7 +177,12 @@ def read_rows(baseline: Path) -> list[dict[str, str]]:
     """Return the baseline TSV's rows, none when the file is absent.
 
     An older baseline's ``digest`` column held the run's sum, not an expected
-    digest, so it's dropped and ``expect`` reads empty.
+    digest, so it's dropped and ``expect`` reads empty. A row with no
+    ``row_kind`` is a whole row.
+
+    Raises:
+        ValueError: A row's kind and sink don't hold together (see ``check_kind``).
+
     """
     if not baseline.is_file():
         return []
@@ -168,7 +192,36 @@ def read_rows(baseline: Path) -> list[dict[str, str]]:
         if "expect" not in r:
             r.pop("digest", None)
             r["expect"] = ""
+        r["row_kind"] = r.get("row_kind") or WHOLE
+        r["net_sink"] = r.get("net_sink") or ""
+        try:
+            check_kind(
+                r.get("id", ""), r["row_kind"], r.get("metric") or "", r["net_sink"]
+            )
+        except ValueError as exc:
+            raise ValueError(f"{baseline.name}: {exc}") from None
     return rows
+
+
+def check_kind(row_id: str, kind: str, metric: str, sink: str) -> None:
+    """Fail a row whose kind is unknown or doesn't fit its metric and sink.
+
+    Only an instruction metric has a net row, and only a net row names a sink.
+
+    Raises:
+        ValueError: The kind is unknown, a net row isn't on an instruction
+            metric or names no sink, or another row names one.
+
+    """
+    if kind not in ROW_KINDS:
+        raise ValueError(f"{row_id} has row kind {kind!r}")
+    if kind == NET and "instructions" not in metric:
+        raise ValueError(
+            f"{row_id} is a net row on {metric!r}, not an instruction metric"
+        )
+    if (kind == NET) != bool(sink):
+        named = f"names sink {sink!r}" if sink else "names no sink"
+        raise ValueError(f"{row_id} is a {kind} row and {named}")
 
 
 def dropped_rows(baseline: Path) -> list[dict[str, str]]:

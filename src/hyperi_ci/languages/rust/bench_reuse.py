@@ -25,7 +25,7 @@ import os
 import statistics
 from collections import defaultdict
 from collections.abc import Iterator, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -100,6 +100,7 @@ NEW_BASELINE = "new baseline, owner's disposition"
 RESCHEDULED = "schedule changed: new baseline"
 COLUMNS = (
     "id",
+    "row_kind",
     "status",
     "verdict",
     "gate",
@@ -113,11 +114,6 @@ COLUMNS = (
     "delta_max",
     "pairs",
     "sink_arm",
-    "sink_before",
-    "sink_after",
-    "gross_before",
-    "gross_after",
-    "gross_delta_pct",
     "noise_floor",
     "before_noise_floor",
     "build_floor",
@@ -165,16 +161,18 @@ class SideRun:
 
 @dataclass(frozen=True, slots=True)
 class Arm:
-    """One required arm.
+    """One arm to compare.
 
     Attributes:
         id: The arm id.
         unit: What one operation is.
+        required: False for a sink arm the baseline doesn't require.
 
     """
 
     id: str
     unit: str
+    required: bool = True
 
 
 @dataclass(frozen=True, slots=True)
@@ -227,6 +225,8 @@ def committed_floors(side_dir: Path) -> dict[str, float]:
     """
     floors: dict[str, float] = {}
     for r in bench_tsv.read_rows(side_dir / BASELINE_TSV):
+        if r["row_kind"] == bench_tsv.NET:
+            continue
         text = (r.get("noise_floor") or "").strip()
         if not text:
             continue
@@ -911,9 +911,13 @@ def _first_baseline(runs: _Runs) -> tuple[list[Arm], list[dict[str, str]]]:
 
 @dataclass(frozen=True, slots=True)
 class _Compared:
-    line: dict[str, str]
+    lines: list[dict[str, str]]
     failed: bool
-    baseline: bench_tsv.Arm | None = None
+    baseline: list[bench_tsv.Arm] = field(default_factory=list)
+
+
+def _failed(arm: Arm, status: str) -> _Compared:
+    return _Compared([{"id": arm.id, "status": status, "unit": arm.unit}], True)
 
 
 def _compare(
@@ -930,47 +934,35 @@ def _compare(
 ) -> _Compared:
     """Compare one arm, or on a first baseline read the AFTER side alone.
 
-    The arm and its sink arm are each gated on the larger of their own noise
-    floor and the one in ``committed``, the BEFORE side's baseline TSV. A
-    fingerprint that differs fails the arm only when its source is in
-    ``steady``, and otherwise makes it a new baseline.
+    The arm gets a whole row on its own reads. An instruction arm naming a sink
+    arm gets a net row too, judged on its reads less the sink arm's. Each is
+    gated on the larger of its own noise floor and the one in ``committed``, the
+    BEFORE side's baseline TSV. A fingerprint that differs fails the arm only
+    when its source is in ``steady``, and otherwise makes it a new baseline.
     """
     sides = (*SIDES, *floors)
-    got = {side: runs.values[side].get(arm.id, []) for side in sides}
+    gross = {side: runs.values[side].get(arm.id, []) for side in sides}
     needed = ("after",) if first else sides
-    missing = [side for side in needed if not got[side]]
+    missing = [side for side in needed if not gross[side]]
     short = [
-        f"{side} ({len(got[side])} of {_reads(side, repeats)})"
+        f"{side} ({len(gross[side])} of {_reads(side, repeats)})"
         for side in needed
-        if got[side] and len(got[side]) != _reads(side, repeats)
+        if gross[side] and len(gross[side]) != _reads(side, repeats)
     ]
-    if missing or short:
-        status = (
-            f"missing on {' and '.join(missing)}"
-            if missing
-            else f"short reads on {', '.join(short)}"
-        )
-        return _Compared({"id": arm.id, "status": status, "unit": arm.unit}, True)
+    if missing:
+        return _failed(arm, f"missing on {' and '.join(missing)}")
+    if short:
+        return _failed(arm, f"short reads on {', '.join(short)}")
     if predates_cpus(runs.ticks["after"]):
-        status = "the after harness predates cpus, update the harness"
-        return _Compared({"id": arm.id, "status": status, "unit": arm.unit}, True)
+        return _failed(arm, "the after harness predates cpus, update the harness")
     meta = runs.meta["after"].get(arm.id, {})
-    gross = got
     try:
-        got, sink_columns, sink_reads = _take_sink(meta, got, runs, controls)
+        got, sink_columns, sink_reads = _take_sink(meta, gross, runs, controls)
     except ValueError as exc:
-        return _Compared({"id": arm.id, "status": str(exc), "unit": arm.unit}, True)
+        return _failed(arm, str(exc))
     own = spread_pct(gross["after"])
     before_floor = committed.get(arm.id)
     noise, build = _floors(gross, floors, repeats, before_floor)
-    net = None
-    judge_noise, judge_build = noise, build
-    if sink_reads is not None:
-        sink_floor = committed.get(str(meta.get("sink_arm")))
-        net = _net_floor(
-            gross, sink_reads, got, floors, repeats, (before_floor, sink_floor)
-        )
-        judge_noise, judge_build = net, (net if build is not None else None)
     compared_sides = ("after",) if first else SIDES
     status, failed, fingerprint = fingerprint_check(
         {side: runs.prints[side].get(arm.id, set()) for side in compared_sides},
@@ -982,68 +974,128 @@ def _compare(
         and str(meta.get("source")) not in (steady or set())
     )
     failed = failed and not rescheduled
-    line = {
+    shared = {
         "id": arm.id,
         "status": f"{status} (first baseline)" if first and not failed else status,
-        "gate": gate(noise, build, net),
         "unit": arm.unit,
         "n": str(meta.get("n", "")),
         "b": str(meta.get("b", "")),
-        "after": f"{statistics.median(got['after']):.1f}",
         "noise_floor": _pct(noise),
         "before_noise_floor": _pct(before_floor),
         "build_floor": _pct(build),
-        "net_floor": _pct(net),
         "fingerprint": fingerprint,
         "expect_after": bench_tsv.expected_digest(meta),
         "view_id_after": view_id(meta),
-        **sink_columns,
     }
     if not first:
         before_meta = runs.meta["before"].get(arm.id, {})
-        line |= {
+        shared |= {
             "expect_before": bench_tsv.expected_digest(before_meta),
             "view_id_before": view_id(before_meta),
         }
-        others = incomparable(before_meta, meta)
-        reasons = ["schedule changed", *others] if rescheduled else others
-        if reasons:
-            line["before"] = _median(got["before"])
-            line["verdict"] = (
-                RESCHEDULED
-                if not others
-                else f"{INCOMPARABLE} ({', '.join(reasons)}): {NEW_BASELINE}"
+    whole = shared | {"row_kind": bench_tsv.WHOLE, "gate": gate(noise, build)}
+    judged = [(whole, gross, noise, build, False)]
+    baseline = [_baseline_arm(arm, gross, meta, own, build, first=first)]
+    if sink_reads is not None:
+        sink_floor = committed.get(str(meta.get("sink_arm")))
+        net = _net_floor(
+            gross, sink_reads, got, floors, repeats, (before_floor, sink_floor)
+        )
+        net_line = (
+            shared
+            | sink_columns
+            | {
+                "gate": gate(noise, build, net),
+                "net_floor": _pct(net),
+            }
+        )
+        judged.append((net_line, got, net, net if build is not None else None, True))
+        baseline.append(
+            bench_tsv.Arm(
+                id=arm.id,
+                values=got["after"],
+                meta=meta,
+                required=baseline[0].required,
+                noise_floor=_pct(spread_pct(got["after"])),
+                row_kind=bench_tsv.NET,
+                net_sink=sink_columns["sink_arm"],
             )
-            return _Compared(line, failed, _baseline_arm(arm, gross, meta, own, build))
-        try:
-            line |= _delta_columns(
-                got,
-                gross if sink_reads is not None else None,
-                judge_noise,
-                judge_build,
+        )
+    lines = []
+    for line, reads, judge_noise, judge_build, is_net in judged:
+        line["after"] = _median(reads["after"])
+        lines.append(line)
+        if not first:
+            paired = _judge(
+                line,
+                (reads, judge_noise, judge_build),
+                meta,
+                runs,
+                (own, before_floor),
+                rescheduled=rescheduled,
+                net=is_net,
             )
-        except ValueError as exc:
-            line["status"] = str(exc)
-            return _Compared(line, True)
-        rise = floor_rise(own, before_floor)
-        if rise is not None:
-            line["verdict"] = rise
-        if line["view_id_before"] != line["view_id_after"]:
-            judged = line["verdict"] if sink_reads is not None else "not judged"
-            line["verdict"] = f"{judged} (view ids differ, owner's disposition)"
-        elif meta.get("resettable") is False:
-            median = abba_deltas(got["before"], got["after"], judge_noise or 0.0).median
-            if median >= NON_RESETTABLE_DISPOSITION:
-                line["verdict"] += (
-                    f" (non-resettable, median {median:+.3f}% at or over"
-                    f" +{NON_RESETTABLE_DISPOSITION:g}%, owner's disposition)"
-                )
-    if not failed:
-        net = sink_reads is not None
-        _apply_ticks(line, arm.id, meta, runs, compared_sides, net=net)
-    return _Compared(
-        line, failed, _baseline_arm(arm, gross, meta, own, build, first=first)
-    )
+            if not paired:
+                failed, baseline = True, []
+                continue
+            if _new_baseline(line):
+                continue
+        if not failed:
+            _apply_ticks(line, arm.id, meta, runs, compared_sides, net=is_net)
+    return _Compared(lines, failed, baseline)
+
+
+def _new_baseline(line: Mapping[str, str]) -> bool:
+    return line.get("verdict", "").startswith((INCOMPARABLE, RESCHEDULED))
+
+
+def _judge(
+    line: dict[str, str],
+    judged: tuple[Mapping[str, Sequence[float]], float | None, float | None],
+    meta: Mapping[str, Any],
+    runs: _Runs,
+    own_floors: tuple[float | None, float | None],
+    *,
+    rescheduled: bool,
+    net: bool,
+) -> bool:
+    """Write one row's verdict, False when its reads don't pair.
+
+    ``judged`` is the reads with the noise and build floors they're gated on,
+    and ``own_floors`` the arm's after-read spread and committed noise floor.
+    """
+    reads, noise, build = judged
+    own, before_floor = own_floors
+    before_meta = runs.meta["before"].get(line["id"], {})
+    others = incomparable(before_meta, meta)
+    reasons = ["schedule changed", *others] if rescheduled else others
+    if reasons:
+        line["before"] = _median(reads["before"])
+        line["verdict"] = (
+            RESCHEDULED
+            if not others
+            else f"{INCOMPARABLE} ({', '.join(reasons)}): {NEW_BASELINE}"
+        )
+        return True
+    try:
+        line |= _delta_columns(reads, noise, build)
+    except ValueError as exc:
+        line["status"] = str(exc)
+        return False
+    rise = floor_rise(own, before_floor)
+    if rise is not None:
+        line["verdict"] = rise
+    if line["view_id_before"] != line["view_id_after"]:
+        shown = line["verdict"] if net else "not judged"
+        line["verdict"] = f"{shown} (view ids differ, owner's disposition)"
+    elif meta.get("resettable") is False:
+        median = abba_deltas(reads["before"], reads["after"], noise or 0.0).median
+        if median >= NON_RESETTABLE_DISPOSITION:
+            line["verdict"] += (
+                f" (non-resettable, median {median:+.3f}% at or over"
+                f" +{NON_RESETTABLE_DISPOSITION:g}%, owner's disposition)"
+            )
+    return True
 
 
 def _apply_ticks(
@@ -1113,7 +1165,7 @@ def _baseline_arm(
         id=arm.id,
         values=gross["after"],
         meta=meta,
-        required=bool(meta.get("required", True)) if first else True,
+        required=bool(meta.get("required", True)) if first else arm.required,
         noise_floor=_pct(own),
         build_floor=_pct(build),
     )
@@ -1133,11 +1185,11 @@ def _take_sink(
     runs: _Runs,
     controls: set[str],
 ) -> tuple[dict[str, list[float]], dict[str, str], dict[str, list[float]] | None]:
-    """Return the reads to judge, the sink columns, and the reads taken off.
+    """Return the net reads, the net row's columns, and the reads taken off.
 
-    An instruction row is judged less its sink-only arm. Any other row, such as
-    CPU time, is judged whole with the sink-only arm's medians beside it, and
-    nothing is taken off.
+    An instruction row gets a net row, its reads less its sink-only arm's. Any
+    other row, such as CPU time, is judged whole and gets none. Its sink-only
+    arm has a sink row of its own either way.
 
     Raises:
         ValueError: The sink-only arm is a control, or can't be taken off.
@@ -1148,18 +1200,10 @@ def _take_sink(
         return got, {}, None
     if sink in controls:
         raise ValueError(f"sink arm {sink} is the workload's control")
-    sink_reads = {side: runs.values[side].get(sink, []) for side in got}
-    columns = {
-        "sink_arm": sink,
-        "sink_before": _median(sink_reads["before"]),
-        "sink_after": _median(sink_reads["after"]),
-    }
     if not _counts_instructions(meta):
-        return got, columns, None
-    columns |= {
-        "gross_before": _median(got["before"]),
-        "gross_after": _median(got["after"]),
-    }
+        return got, {}, None
+    sink_reads = {side: runs.values[side].get(sink, []) for side in got}
+    columns = {"row_kind": bench_tsv.NET, "sink_arm": sink}
     return less_sink(got, sink_reads, sink), columns, sink_reads
 
 
@@ -1225,11 +1269,10 @@ def _floors(
 
 def _delta_columns(
     got: Mapping[str, Sequence[float]],
-    gross: Mapping[str, Sequence[float]] | None,
     noise: float | None,
     build: float | None,
 ) -> dict[str, str]:
-    """Return the judged columns, and the gross delta when a sink was taken off.
+    """Return the judged columns.
 
     Raises:
         ValueError: The reads don't pair (see ``abba_deltas``).
@@ -1246,12 +1289,6 @@ def _delta_columns(
         "delta_max": _pct(max(deltas.pairs)),
         "pairs": ",".join(f"{p:.3f}" for p in deltas.pairs),
     }
-    if gross is not None:
-        gross_pairs = abba_deltas(gross["before"], gross["after"], 0.0).pairs
-        columns |= {
-            "gross_before": f"{statistics.median(gross['before']):.1f}",
-            "gross_delta_pct": _pct(statistics.median(gross_pairs)),
-        }
     return columns
 
 
@@ -1336,7 +1373,20 @@ def reuse(
     steady = steady_sources(manifests)
     failed = len(lines)
     baseline: list[bench_tsv.Arm] = []
-    for arm in arms:
+    sink_ids = {
+        str(m["sink_arm"]) for m in runs.meta["after"].values() if m.get("sink_arm")
+    }
+    arm_ids = {a.id for a in arms}
+    named = {
+        str(m["sink_arm"])
+        for i, m in runs.meta["after"].items()
+        if i in arm_ids and m.get("sink_arm")
+    }
+    sinks = [
+        Arm(i, str(runs.meta["after"].get(i, {}).get("unit", "")), required=False)
+        for i in sorted(named - arm_ids - set(drops))
+    ]
+    for arm in [*arms, *sinks]:
         compared = _compare(
             arm,
             runs,
@@ -1348,10 +1398,9 @@ def reuse(
             first=first_baseline,
             steady=steady,
         )
-        lines.append(compared.line)
+        lines += compared.lines
         failed += compared.failed
-        if compared.baseline is not None:
-            baseline.append(compared.baseline)
+        baseline += compared.baseline
     lines += [
         {"id": i, "status": f"dropped (approved: {why})"}
         for i, why in sorted(drops.items())
@@ -1364,12 +1413,10 @@ def reuse(
         and abs(float(line["delta_pct"])) > float(line.get("noise_floor") or 0)
     ]
     for line in lines:
-        verdict_text = line.get("verdict", "")
-        new_baseline = verdict_text.startswith((INCOMPARABLE, RESCHEDULED))
-        if drifted and verdict_text and not new_baseline:
+        if drifted and line.get("verdict") and not _new_baseline(line):
             line["verdict"] = f"inconclusive (control {drifted[0]} drifted)"
     if not first_baseline:
-        known = {a.id for a in arms} | set(drops)
+        known = {a.id for a in [*arms, *sinks]} | set(drops)
         extra = sorted(set(runs.values["after"]) - known)
         lines += [{"id": i, "status": "new arm (not in the baseline)"} for i in extra]
         baseline += [
@@ -1385,6 +1432,9 @@ def reuse(
         f"{side}: {m['overlay']}" for side, m in manifests.items() if m.get("overlay")
     )
     for line in lines:
+        line.setdefault("row_kind", bench_tsv.WHOLE)
+        if line["id"] in sink_ids and line["row_kind"] == bench_tsv.WHOLE:
+            line["row_kind"] = bench_tsv.SINK
         line["before_revision"] = manifests["before"]["commit"][:12]
         line["after_revision"] = manifests["after"]["commit"][:12]
         line["runner_before"] = manifests["before"]["runner"]
@@ -1400,7 +1450,16 @@ def reuse(
         error(f"  bench table: {failed} required arm(s) missing or failed")
         return 1, buffer.getvalue()
     host = bench_tsv.Host(host_class=host_class, load_1m=load_1m)
-    rows = [bench_tsv.row(a, manifests["after"], host) for a in baseline]
+    rows = [
+        bench_tsv.row(
+            replace(a, row_kind=bench_tsv.SINK)
+            if a.id in sink_ids and a.row_kind == bench_tsv.WHOLE
+            else a,
+            manifests["after"],
+            host,
+        )
+        for a in baseline
+    ]
     before_tsv = out / "before" / BASELINE_TSV
     rows += bench_tsv.dropped_rows(before_tsv) + bench_tsv.drop_rows(before_tsv, drops)
     (out / "performance.tsv").write_text(
