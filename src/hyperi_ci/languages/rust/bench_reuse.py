@@ -84,14 +84,17 @@ SPLIT = "inconclusive (halves split, rerun)"
 STATIC_VIEW = "static_view_id"
 # Observed fields that must match across the sides for the arm to compare.
 COMPARABLE = (
-    ("digest", "expected digest"),
+    # ``digest`` is the run's sum, which moves with N, so only ``expect`` compares.
+    ("expect", "expected digest"),
     ("state_digest", "start state digest"),
     ("end_state_digest", "end state digest"),
     ("cold", "cold flag"),
     ("resettable", "resettable flag"),
     ("host", "host"),
+    ("schedule", "call schedule"),
 )
 NO_VIEW = "none"
+DIFFERS = "fingerprint differs"
 INCOMPARABLE = "incomparable"
 NEW_BASELINE = "new baseline, owner's disposition"
 COLUMNS = (
@@ -119,8 +122,8 @@ COLUMNS = (
     "build_floor",
     "net_floor",
     "fingerprint",
-    "digest_before",
-    "digest_after",
+    "expect_before",
+    "expect_after",
     "view_id_before",
     "view_id_after",
     "before_revision",
@@ -146,6 +149,7 @@ class SideRun:
         inventory: The ids the static inventory lists.
         observed: The ids teardown or a metric reported.
         ticks: The pinned CPUs' ticks teardown observed per row id.
+        hosts: The host teardown observed per row id, None when it wrote none.
 
     """
 
@@ -155,6 +159,7 @@ class SideRun:
     inventory: set[str] = field(default_factory=set)
     observed: set[str] = field(default_factory=set)
     ticks: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
+    hosts: dict[str, Mapping[str, str] | None] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)
@@ -390,6 +395,7 @@ def _collect(run: SideRun, source: str, lines: Sequence[str]) -> None:
         if kind == "observed":
             # An empty list marks an observed row that recorded no pinned CPU.
             run.ticks[row_id] = data.get("cpus", [])
+            run.hosts[row_id] = data.get("host")
         if kind == "result":
             run.values[row_id] = float(data["value"])
         if data.get("fingerprint") is not None:
@@ -495,11 +501,23 @@ def fingerprint_check(
         return f"no fingerprint on {where}", True, ""
     found = {side: next(iter(prints)) for side, prints in seen.items()}
     if len(set(found.values())) > 1:
-        status = (
-            f"fingerprint differs (before {found['before']}, after {found['after']})"
-        )
+        status = f"{DIFFERS} (before {found['before']}, after {found['after']})"
         return status, True, ""
     return "ok", False, next(iter(found.values()))
+
+
+def steady_sources(manifests: Mapping[str, Mapping[str, Any]]) -> set[str]:
+    """Return the sources whose fixture records both sides select the same way.
+
+    That needs equal fixture hashes and equal, non-null selection trees. A
+    fingerprint that differs on any other source is a new baseline, not a failure.
+    """
+    before, after = manifests["before"], manifests["after"]
+    if before.get("fixtures") != after.get("fixtures"):
+        return set()
+    old = before.get("selection_trees") or {}
+    new = after.get("selection_trees") or {}
+    return {name for name, tree in new.items() if tree and old.get(name) == tree}
 
 
 def _field(meta: Mapping[str, Any], key: str) -> str:
@@ -507,6 +525,10 @@ def _field(meta: Mapping[str, Any], key: str) -> str:
     if isinstance(value, bool):
         return str(value).lower()
     if isinstance(value, Mapping):
+        # A host with an unreadable part compares as unreported, so host_rules
+        # reports it instead of a host difference.
+        if not all(value.values()):
+            return ""
         return json.dumps(value, sort_keys=True)
     return "" if value is None else str(value)
 
@@ -664,6 +686,37 @@ class _Runs:
     observed: dict[str, set[str]]
     # Each read's pinned CPUs, None with no observed row, empty with no cpus on it.
     ticks: dict[str, dict[str, list[Cpus | None]]]
+    # Each read's host, beside its ticks, None when it has none.
+    hosts: dict[str, dict[str, list[Mapping[str, str] | None]]]
+
+
+def host_rules(
+    reads: Mapping[str, Sequence[tuple[Cpus | None, Mapping[str, str] | None]]],
+) -> list[str]:
+    """Return why an arm's hosts make it inconclusive, empty when they don't.
+
+    Args:
+        reads: Each read's pinned CPUs and host per side. A read with neither
+            ran on the job's host.
+
+    """
+    unreadable: dict[str, set[str]] = defaultdict(set)
+    missing: set[str] = set()
+    for side, side_reads in reads.items():
+        for cpus, host in side_reads:
+            if host is not None:
+                unreadable[side] |= {part for part, got in host.items() if not got}
+            elif cpus:
+                missing.add(side)
+    reasons = [
+        f"host unreadable ({', '.join(sorted(parts))}) on {side}"
+        for side, parts in sorted(unreadable.items())
+        if parts
+    ]
+    if missing:
+        where = _sides(sorted(missing))
+        reasons.append(f"an observed row with cpus but no host on {where}")
+    return reasons
 
 
 @dataclass(frozen=True, slots=True)
@@ -807,6 +860,7 @@ def _run_all(out: Path, sides: Sequence[str], repeats: int) -> _Runs:
         inventory={side: set() for side in sides},
         observed={side: set() for side in sides},
         ticks={side: defaultdict(list) for side in sides},
+        hosts={side: defaultdict(list) for side in sides},
     )
     for _ in range(repeats):
         for side in (*ABBA, *floors):
@@ -814,6 +868,7 @@ def _run_all(out: Path, sides: Sequence[str], repeats: int) -> _Runs:
             for row_id, value in run.values.items():
                 runs.values[side][row_id].append(value)
                 runs.ticks[side][row_id].append(run.ticks.get(row_id))
+                runs.hosts[side][row_id].append(run.hosts.get(row_id))
             for row_id, fingerprint in run.fingerprints.items():
                 runs.prints[side][row_id].add(fingerprint)
             for row_id, meta in run.meta.items():
@@ -870,11 +925,14 @@ def _compare(
     committed: Mapping[str, float],
     allow_no_fingerprint: bool,
     first: bool,
+    steady: set[str] | None = None,
 ) -> _Compared:
     """Compare one arm, or on a first baseline read the AFTER side alone.
 
     The arm and its sink arm are each gated on the larger of their own noise
-    floor and the one in ``committed``, the BEFORE side's baseline TSV.
+    floor and the one in ``committed``, the BEFORE side's baseline TSV. A
+    fingerprint that differs fails the arm only when its source is in
+    ``steady``, and otherwise makes it a new baseline.
     """
     sides = (*SIDES, *floors)
     got = {side: runs.values[side].get(arm.id, []) for side in sides}
@@ -917,6 +975,12 @@ def _compare(
         {side: runs.prints[side].get(arm.id, set()) for side in compared_sides},
         allow_no_fingerprint,
     )
+    rescheduled = (
+        not first
+        and status.startswith(DIFFERS)
+        and str(meta.get("source")) not in (steady or set())
+    )
+    failed = failed and not rescheduled
     line = {
         "id": arm.id,
         "status": f"{status} (first baseline)" if first and not failed else status,
@@ -930,17 +994,18 @@ def _compare(
         "build_floor": _pct(build),
         "net_floor": _pct(net),
         "fingerprint": fingerprint,
-        "digest_after": _field(meta, "digest"),
+        "expect_after": bench_tsv.expected_digest(meta),
         "view_id_after": view_id(meta),
         **sink_columns,
     }
     if not first:
         before_meta = runs.meta["before"].get(arm.id, {})
         line |= {
-            "digest_before": _field(before_meta, "digest"),
+            "expect_before": bench_tsv.expected_digest(before_meta),
             "view_id_before": view_id(before_meta),
         }
-        reasons = incomparable(before_meta, meta)
+        reasons = ["schedule changed"] if rescheduled else []
+        reasons += incomparable(before_meta, meta)
         if reasons:
             line["before"] = _median(got["before"])
             line["verdict"] = f"{INCOMPARABLE} ({', '.join(reasons)}): {NEW_BASELINE}"
@@ -987,9 +1052,22 @@ def _apply_ticks(
 ) -> None:
     """Make the row inconclusive or provisional on its reads' ticks, and note why.
 
-    A side whose harness predates ``cpus`` is left out of the checks, and a
-    CPU-time row read on one gets no verdict.
+    A side whose harness predates ``cpus`` is left out of the tick checks, and a
+    CPU-time row read on one gets no verdict. An unreadable or missing host
+    makes the row inconclusive whatever the ticks show.
     """
+    hosts = host_rules(
+        {
+            side: list(
+                zip(
+                    runs.ticks[side].get(arm_id, []),
+                    runs.hosts[side].get(arm_id, []),
+                    strict=True,
+                )
+            )
+            for side in sides
+        }
+    )
     old = [side for side in sides if predates_cpus(runs.ticks[side])]
     sides = [side for side in sides if side not in old]
     sink_ids = {
@@ -1013,6 +1091,8 @@ def _apply_ticks(
         line["verdict"] += provisional
     if old and not _counts_instructions(meta):
         line["verdict"] = "not judged (no tick data: harness predates cpus)"
+    if hosts:
+        line["verdict"] = f"inconclusive ({'; '.join(hosts)})"
 
 
 def _baseline_arm(
@@ -1195,8 +1275,10 @@ def reuse(
 
     ``repeats`` is the ABBA block count, ``REPEATS`` by default and
     ``FIRST_BASELINE_REPEATS`` for a first baseline. Any missing required arm,
-    failed checksum, failed run, invalid record or
-    fingerprint mismatch fails the comparison, and every required arm prints
+    failed checksum, failed run or invalid record fails the comparison, and so
+    does a fingerprint mismatch on a source whose fixtures and selection tree
+    match across the sides. A mismatch on any other source, a ``command``
+    source included, makes the arm a new baseline. Every required arm prints
     with a status. ``allow_no_fingerprint`` passes an arm a side reports no
     fingerprint for, never one whose fingerprints differ. ``drops`` maps each
     required arm the owner approved dropping to the reason, which reports it as
@@ -1246,6 +1328,7 @@ def reuse(
         error(f"  bench table: {exc}")
         return 1, ""
     manifests = {side: _manifest(out / side) for side in SIDES}
+    steady = steady_sources(manifests)
     failed = len(lines)
     baseline: list[bench_tsv.Arm] = []
     for arm in arms:
@@ -1258,6 +1341,7 @@ def reuse(
             committed=committed,
             allow_no_fingerprint=allow_no_fingerprint,
             first=first_baseline,
+            steady=steady,
         )
         lines.append(compared.line)
         failed += compared.failed

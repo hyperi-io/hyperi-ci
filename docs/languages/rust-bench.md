@@ -53,17 +53,25 @@ An owner-approved drop goes in as `--drop ID=REASON`: the arm reports as dropped
 
 Every source runs with `BENCH_FIXTURES` set to the side's fixtures, when it has some. A gungraun source also runs with `BENCH_ROWS_FILE`, a file in its home emptied before each run and read after it. gungraun's perf tool keeps a benchmark's stdout, so teardown appends its `observed` lines there. Both variables need the harness's `pass_through_env`. A gungraun source that prints no summary fails and names `GUNGRAUN_FILTER` when it is set, because gungraun exits 0 when the filter matches nothing.
 
-A gungraun row's id is its summary's `module_path::id` (the module path alone when the benchmark has no id). An inventory row that names that key in `bench_key` gives the count its own id and `n` instead. Two rows naming one key fail the run. Each arm's `observed` or `result` BENCH_ROW carries a `fingerprint` of the input it read, any JSON scalar compared as text. An arm fails when its two sides report different fingerprints, when one side's repeats disagree, or when a side reports none. `--allow-no-fingerprint` passes the last case with a status note, for a repo that doesn't emit one yet.
+A gungraun row's id is its summary's `module_path::id` (the module path alone when the benchmark has no id). An inventory row that names that key in `bench_key` gives the count its own id and `n` instead. Two rows naming one key fail the run.
 
 Each ABBA block gives two pairs, the first A with the first B and the second B with the second A. `delta_pct` is the median of the six pair deltas, and `pairs` keeps them raw. When the first and second pairs' medians differ by more than the noise floor, the verdict is `inconclusive (halves split, rerun)`. Drift and interference on one read a block both split the halves, and six reads a side can't tell them apart.
+
+## Fingerprints
+
+Each arm's `observed` or `result` BENCH_ROW carries a `fingerprint` of the input it read, any JSON scalar compared as text. An arm fails when one side's repeats disagree, or when a side reports none. `--allow-no-fingerprint` passes the last case with a status note, for a repo that doesn't emit one yet.
+
+Two sides that report different fingerprints fail the arm only when the fixtures hash and the source's selection tree match across the sides. Otherwise the code that picks the input changed, and the verdict reads `incomparable (schedule changed): new baseline, owner's disposition`. Each side's manifest records `selection_trees`, the git tree id per gungraun source of the directory holding its bench target: the crate's directory for a workspace member, `benches/<target>` (or its single file) for the root package. A `command` source's is null, so a mismatch there is always a new baseline.
 
 ## Comparable arms
 
 Each bench target writes its static inventory to `<target>-inventory.jsonl` in its gungraun home. The verb removes old ones before a run and reads every one after it. An observed `view_id` that differs from the inventory's fails the run.
 
-The verb compares each arm's `digest` (the expected digest), `state_digest`, `end_state_digest`, `cold`, `resettable` and `host` across the sides. `host` is an object of `hostname`, `cpu_model` and `kernel`, all strings. A field only one side reports is no difference, because that baseline predates it. A side with no `host` ran in the same job as the other, so it shares that host. A difference between two reported values makes the arm a new baseline: its verdict reads `incomparable (...): new baseline, owner's disposition` and the run doesn't fail.
+The verb compares each arm's `expect`, `state_digest`, `end_state_digest`, `cold`, `resettable`, `host` and `schedule` across the sides. `expect` is the fixture's expected digest, null when it has none. An observed row's `digest` is the run's sum, which moves with its `n`, so it isn't compared. A field only one side reports is no difference, because that baseline predates it. A difference between two reported values makes the arm a new baseline: its verdict reads `incomparable (...): new baseline, owner's disposition` and the run doesn't fail.
 
-`digest_before`, `digest_after`, `view_id_before` and `view_id_after` show both sides, with `none` for an arm with no view. When the view ids differ, a net row keeps its verdict with the owner's disposition added, and a whole arm reads `not judged`.
+`host` is an object of `hostname`, `cpu_model` and `kernel`, all strings. A side with no `host` ran in the same job as the other, so it shares that host. An empty part is one the harness couldn't read, and makes the row inconclusive with no rerun, naming the part: `host unreadable (cpu_model) on before`. An observed row with `cpus` but no `host` is malformed and does the same.
+
+`expect_before` and `expect_after` show both sides' expected digests, and the baseline keeps the AFTER side's in its `expect` column. An older baseline's `digest` column reads as `expect`. `view_id_before` and `view_id_after` show both view ids, with `none` for an arm with no view. When the view ids differ, a net row keeps its verdict with the owner's disposition added, and a whole arm reads `not judged`.
 
 ## Sink arms
 

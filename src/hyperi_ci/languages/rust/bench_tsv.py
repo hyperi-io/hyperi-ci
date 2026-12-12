@@ -35,7 +35,7 @@ COLUMNS = (
     "noise_floor",
     "build_floor",
     "fingerprint",
-    "digest",
+    "expect",
     "revision",
     "host_class",
     "runner_version",
@@ -101,6 +101,11 @@ def _text(value: object) -> str:
     return "" if value is None else str(value)
 
 
+def expected_digest(meta: Mapping[str, object]) -> str:
+    """Return the arm's expected digest, or a harness older than ``expect``'s digest."""
+    return _text(meta["expect"] if "expect" in meta else meta.get("digest"))
+
+
 def _mapping(value: object) -> Mapping[str, object]:
     return value if isinstance(value, Mapping) else {}
 
@@ -130,7 +135,7 @@ def row(arm: Arm, manifest: Mapping[str, object], host: Host) -> dict[str, str]:
         "noise_floor": arm.noise_floor,
         "build_floor": arm.build_floor,
         "fingerprint": _text(meta.get("fingerprint")),
-        "digest": _text(meta.get("digest")),
+        "expect": expected_digest(meta),
         "revision": _text(manifest.get("commit"))[:12],
         "host_class": host.host_class,
         "runner_version": _text(manifest.get("runner")) if gungraun_row else "",
@@ -147,11 +152,19 @@ def row(arm: Arm, manifest: Mapping[str, object], host: Host) -> dict[str, str]:
 
 
 def read_rows(baseline: Path) -> list[dict[str, str]]:
-    """Return the baseline TSV's rows, none when the file is absent."""
+    """Return the baseline TSV's rows, none when the file is absent.
+
+    An older baseline's ``digest`` column held the expected digest, so it reads
+    as ``expect``.
+    """
     if not baseline.is_file():
         return []
     with baseline.open(encoding="utf-8", newline="") as handle:
-        return list(csv.DictReader(handle, delimiter="\t"))
+        rows = list(csv.DictReader(handle, delimiter="\t"))
+    for r in rows:
+        if "expect" not in r and "digest" in r:
+            r["expect"] = r.pop("digest")
+    return rows
 
 
 def dropped_rows(baseline: Path) -> list[dict[str, str]]:

@@ -76,10 +76,10 @@ def _commit(
         if fingerprint is not None:
             row["fingerprint"] = fingerprint
         arms.append(row)
-    # An observed row per arm, with no cpus key where its value is None.
+    # An observed row per arm, with no cpus or host where its value is None.
     for arm, cpus in (observed or {}).items():
         record = {"record": "observed", "id": arm, "fingerprint": f"fp-{arm}"}
-        arms.append(record if cpus is None else {**record, "cpus": cpus})
+        arms.append(record if cpus is None else {**record, "cpus": cpus, "host": _HOST})
     (repo / "arms.json").write_text(json.dumps(arms), encoding="utf-8")
     (repo / ".hyperi-ci.yaml").write_text(_CONFIG, encoding="utf-8")
     if required is not None:
@@ -320,28 +320,40 @@ def test_abba_deltas_rejects_unpaired_reads(
         br.abba_deltas(before, after, noise=0.0)
 
 
+_DIFFER = "fingerprint differs (before 7, after 8)"
+_RESCHEDULED = "incomparable (schedule changed): new baseline, owner's disposition"
+
+
 @pytest.mark.parametrize(
-    ("before_print", "after_print", "allow", "rc", "status"),
+    ("before_print", "after_print", "allow", "trees", "rc", "status", "verdict"),
     [
-        pytest.param("7", "7", False, 0, f"ok{_NO_TICKS}", id="same"),
+        pytest.param("7", "7", False, None, 0, f"ok{_NO_TICKS}", "pass", id="same"),
         pytest.param(
-            "7", "8", False, 1, "fingerprint differs (before 7, after 8)", id="differ"
+            "7", "8", False, ("t1", "t1"), 1, _DIFFER, "pass", id="differ-same-schedule"
         ),
         pytest.param(
-            "7",
-            "8",
-            True,
-            1,
-            "fingerprint differs (before 7, after 8)",
-            id="differ-allowed",
+            "7", "8", True, ("t1", "t1"), 1, _DIFFER, "pass", id="differ-allowed"
         ),
-        pytest.param("7", None, False, 1, "no fingerprint on after", id="missing"),
+        pytest.param(
+            "7", "8", False, ("t1", "t2"), 0, _DIFFER, _RESCHEDULED, id="tree-moved"
+        ),
+        pytest.param(
+            "7", "8", False, (None, None), 0, _DIFFER, _RESCHEDULED, id="null-tree"
+        ),
+        pytest.param(
+            "7", "8", False, None, 0, _DIFFER, _RESCHEDULED, id="command-source"
+        ),
+        pytest.param(
+            "7", None, False, None, 1, "no fingerprint on after", "pass", id="missing"
+        ),
         pytest.param(
             None,
             None,
             True,
+            None,
             0,
             f"ok (no fingerprint on before and after){_NO_TICKS}",
+            "pass",
             id="missing-allowed",
         ),
     ],
@@ -352,16 +364,54 @@ def test_both_sides_must_read_the_same_input(
     before_print: str | None,
     after_print: str | None,
     allow: bool,
+    trees: tuple[str | None, str | None] | None,
     rc: int,
     status: str,
+    verdict: str,
 ) -> None:
     before = _commit(repo, {"W1/a": 100.0}, ["W1/a"], {"W1/a": before_print})
-    after = _commit(repo, {"W1/a": 90.0}, ["W1/a"], {"W1/a": after_print})
+    after = _commit(repo, {"W1/a": 101.0}, ["W1/a"], {"W1/a": after_print})
     out = tmp_path / "bundle"
     assert bb.build_only(repo, before, after, out) == 0
+    for side, tree in zip(br.SIDES, trees or (), strict=False):
+        manifest = out / side / bb.MANIFEST
+        data = json.loads(manifest.read_text(encoding="utf-8"))
+        data["selection_trees"] = {"rows": tree}
+        manifest.write_text(json.dumps(data), encoding="utf-8")
+        bb.write_sums(out / side)
     got_rc, text = br.reuse(out, repeats=1, allow_no_fingerprint=allow)
     assert got_rc == rc
-    assert _table(text)["W1/a"]["status"] == status
+    row = _table(text)["W1/a"]
+    assert (row["status"], row["verdict"]) == (status, verdict)
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "steady"),
+    [
+        pytest.param(
+            {"fixtures": "f", "selection_trees": {"a": "t", "b": "t"}},
+            {"fixtures": "f", "selection_trees": {"a": "t", "b": "u"}},
+            {"a"},
+            id="per-source",
+        ),
+        pytest.param(
+            {"fixtures": "f", "selection_trees": {"a": "t"}},
+            {"fixtures": "g", "selection_trees": {"a": "t"}},
+            set(),
+            id="fixtures-moved",
+        ),
+        pytest.param(
+            {"fixtures": "f"},
+            {"fixtures": "f", "selection_trees": {"a": "t"}},
+            set(),
+            id="before-predates-trees",
+        ),
+    ],
+)
+def test_a_steady_source_needs_equal_fixtures_and_trees(
+    before: dict, after: dict, steady: set[str]
+) -> None:
+    assert br.steady_sources({"before": before, "after": after}) == steady
 
 
 _NEW = "new baseline, owner's disposition"
@@ -376,11 +426,18 @@ _HOST = {"hostname": "bench", "cpu_model": "i7-1255U", "kernel": "7.0.0"}
             {"digest": "d1"}, {"digest": "d1"}, "pass", ("none", "none"), id="equal"
         ),
         pytest.param(
-            {"digest": "d1"},
-            {"digest": "d2"},
+            {"expect": 1},
+            {"expect": 2},
             f"incomparable (expected digest differs): {_NEW}",
             ("none", "none"),
-            id="digest-differs",
+            id="expect-differs",
+        ),
+        pytest.param(
+            {"digest": "d1", "expect": 1},
+            {"digest": "d2", "expect": 1},
+            "pass",
+            ("none", "none"),
+            id="run-sum-differs-is-no-difference",
         ),
         pytest.param(
             {},
@@ -397,11 +454,11 @@ _HOST = {"hostname": "bench", "cpu_model": "i7-1255U", "kernel": "7.0.0"}
             id="end-state-and-cold",
         ),
         pytest.param(
-            {"digest": "d1", "view_id": "v1"},
-            {"digest": "d2", "view_id": "v2"},
+            {"expect": 1, "view_id": "v1"},
+            {"expect": 2, "view_id": "v2"},
             f"incomparable (expected digest differs): {_NEW}",
             ("v1", "v2"),
-            id="digest-outranks-view",
+            id="expect-outranks-view",
         ),
         pytest.param(
             {"view_id": "v1"},
@@ -426,6 +483,16 @@ _HOST = {"hostname": "bench", "cpu_model": "i7-1255U", "kernel": "7.0.0"}
             f"incomparable (host differs): {_NEW}",
             ("none", "none"),
             id="host-differs",
+        ),
+        pytest.param(
+            {"schedule": "s1"},
+            {"schedule": "s2"},
+            f"incomparable (call schedule differs): {_NEW}",
+            ("none", "none"),
+            id="schedule-differs",
+        ),
+        pytest.param(
+            {}, {"schedule": "s2"}, "pass", ("none", "none"), id="schedule-one-side"
         ),
     ],
 )
@@ -452,12 +519,32 @@ def test_an_arm_compares_only_when_its_sides_match(
     row = _table(text)["W1/a"]
     assert row["verdict"] == verdict
     assert (row["view_id_before"], row["view_id_after"]) == views
-    assert (row["digest_before"], row["digest_after"]) == (
-        before_extra.get("digest", ""),
-        after_extra.get("digest", ""),
-    )
+    expected = (bt.expected_digest(before_extra), bt.expected_digest(after_extra))
+    assert (row["expect_before"], row["expect_after"]) == expected
     written = _table((out / "performance.tsv").read_text(encoding="utf-8"))
-    assert written["W1/a"]["digest"] == after_extra.get("digest", "")
+    assert written["W1/a"]["expect"] == expected[1]
+
+
+@pytest.mark.parametrize(
+    ("meta", "digest"),
+    [
+        pytest.param({"digest": 30, "expect": 3}, "3", id="expect-over-run-sum"),
+        pytest.param({"digest": 30, "expect": None}, "", id="extra-row-has-none"),
+        pytest.param({"digest": "d1"}, "d1", id="harness-predates-expect"),
+        pytest.param({}, "", id="neither"),
+    ],
+)
+def test_the_reported_digest_is_the_expected_one(meta: dict, digest: str) -> None:
+    assert bt.expected_digest(meta) == digest
+
+
+def test_an_older_baselines_digest_carries_forward_as_expect(tmp_path: Path) -> None:
+    baseline = tmp_path / "performance.tsv"
+    baseline.write_text(
+        "id\tdigest\tdropped_reason\nW0/old\t7\tmerged\n", encoding="utf-8"
+    )
+    written = _table(bt.render(bt.dropped_rows(baseline)))
+    assert (written["W0/old"]["expect"], "digest" in written["W0/old"]) == ("7", False)
 
 
 @pytest.mark.parametrize(
@@ -793,12 +880,68 @@ def test_a_harness_older_than_cpus_never_asks_for_a_rerun(
             id="host-same-in-another-key-order",
         ),
         pytest.param({}, {"host": _HOST}, [], id="host-absent-takes-the-jobs"),
+        pytest.param(
+            {"host": {**_HOST, "cpu_model": ""}},
+            {"host": _HOST},
+            [],
+            id="unreadable-host-is-unreported",
+        ),
     ],
 )
 def test_only_a_field_both_sides_report_can_differ(
     before: dict, after: dict, reasons: list[str]
 ) -> None:
     assert br.incomparable(before, after) == reasons
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "reasons"),
+    [
+        pytest.param([(None, None)], [(None, None)], [], id="no-observed-row"),
+        pytest.param([([], None)], [([], None)], [], id="neither-takes-the-jobs"),
+        pytest.param([(_QUIET, _HOST)], [(_QUIET, _HOST)], [], id="both-written"),
+        pytest.param(
+            [(_QUIET, _HOST)],
+            [(_QUIET, _HOST), (_QUIET, None)],
+            ["an observed row with cpus but no host on after"],
+            id="cpus-without-host",
+        ),
+        pytest.param(
+            [(_QUIET, {**_HOST, "kernel": ""})],
+            [(_QUIET, _HOST)],
+            ["host unreadable (kernel) on before"],
+            id="empty-part",
+        ),
+        pytest.param(
+            [(_QUIET, {**_HOST, "kernel": ""}), (_QUIET, {**_HOST, "cpu_model": ""})],
+            [(_QUIET, {**_HOST, "hostname": ""})],
+            [
+                "host unreadable (hostname) on after",
+                "host unreadable (cpu_model, kernel) on before",
+            ],
+            id="each-side-names-its-parts",
+        ),
+        pytest.param(
+            [(_QUIET, {**_HOST, "hostname": ""})],
+            [(_QUIET, None)],
+            [
+                "host unreadable (hostname) on before",
+                "an observed row with cpus but no host on after",
+            ],
+            id="both-faults",
+        ),
+    ],
+)
+def test_an_unreadable_or_missing_host_makes_the_row_inconclusive(
+    before: list, after: list, reasons: list[str]
+) -> None:
+    assert br.host_rules({"before": before, "after": after}) == reasons
+
+
+def test_a_host_with_an_empty_part_is_a_valid_record() -> None:
+    line = {"id": "a", "record": "observed", "fingerprint": 1}
+    line["host"] = {**_HOST, "cpu_model": ""}
+    assert br.fingerprints("BENCH_ROW " + json.dumps(line)) == {"a": "1"}
 
 
 def test_an_observed_view_id_must_match_the_static_one(tmp_path: Path) -> None:
