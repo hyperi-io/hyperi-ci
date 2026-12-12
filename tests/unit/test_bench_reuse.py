@@ -50,6 +50,11 @@ _CONFIG = (
 )
 
 
+# A command source reports no observed record, so no read carries ticks.
+_NO_TICKS = " (tick rules not applied on before and after: no observed row)"
+_NO_AFTER_TICKS = " (tick rules not applied on after: no observed row)"
+
+
 def _commit(
     repo: Path,
     values: dict[str, float],
@@ -106,7 +111,7 @@ def test_every_required_arm_compares(repo: Path, tmp_path: Path) -> None:
     rc, text = br.reuse(out, repeats=2)
     assert rc == 0
     rows = _table(text)
-    assert rows["W1/a"]["status"] == "ok"
+    assert rows["W1/a"]["status"] == f"ok{_NO_TICKS}"
     assert (
         rows["W1/a"]["before"],
         rows["W1/a"]["after"],
@@ -185,7 +190,10 @@ def test_an_approved_drop_must_name_a_required_arm_and_a_reason(
             ["W1/a", "W2/b"],
             {"W1/a": 90.0, "W2/b": 20.0},
             0,
-            {"W1/a": "ok (first baseline)", "W2/b": "ok (first baseline)"},
+            {
+                "W1/a": f"ok (first baseline){_NO_AFTER_TICKS}",
+                "W2/b": f"ok (first baseline){_NO_AFTER_TICKS}",
+            },
             id="agrees",
         ),
         pytest.param(
@@ -193,7 +201,7 @@ def test_an_approved_drop_must_name_a_required_arm_and_a_reason(
             {"W1/a": 90.0, "W3/stray": 1.0},
             1,
             {
-                "W1/a": "ok (first baseline)",
+                "W1/a": f"ok (first baseline){_NO_AFTER_TICKS}",
                 "W2/gone": "in the static inventory, never observed",
                 "W3/stray": "observed, not in the static inventory",
             },
@@ -310,7 +318,7 @@ def test_abba_deltas_rejects_unpaired_reads(
 @pytest.mark.parametrize(
     ("before_print", "after_print", "allow", "rc", "status"),
     [
-        pytest.param("7", "7", False, 0, "ok", id="same"),
+        pytest.param("7", "7", False, 0, f"ok{_NO_TICKS}", id="same"),
         pytest.param(
             "7", "8", False, 1, "fingerprint differs (before 7, after 8)", id="differ"
         ),
@@ -328,7 +336,7 @@ def test_abba_deltas_rejects_unpaired_reads(
             None,
             True,
             0,
-            "ok (no fingerprint on before and after)",
+            f"ok (no fingerprint on before and after){_NO_TICKS}",
             id="missing-allowed",
         ),
     ],
@@ -470,6 +478,181 @@ def test_a_non_resettable_arm_over_one_percent_goes_to_the_owner(
     assert _table(text)["W1/a"]["verdict"] == verdict
 
 
+def _cpu(ticks: int, busy: int | None = 0, sibling: int | None = 1) -> dict:
+    return {
+        "cpu": 0,
+        "sibling_cpu": sibling,
+        "interval_ticks": ticks,
+        "sibling_busy_ticks": busy,
+    }
+
+
+_QUIET = [_cpu(412)]
+_SKIPPED = "sibling check skipped: no SMT sibling"
+_PROVISIONAL = (
+    " (provisional: a sink arm read under 200 ticks with its sibling busy,"
+    " rerun the arm once, then owner's disposition)"
+)
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "replay", "sink_only", "expected"),
+    [
+        pytest.param(
+            [None],
+            [None],
+            None,
+            False,
+            (None, "", ["tick rules not applied on before and after: no observed row"]),
+            id="no-observed-row",
+        ),
+        pytest.param(
+            [_QUIET, None],
+            [_QUIET, _QUIET],
+            None,
+            False,
+            (None, "", ["tick rules not applied on before: no observed row"]),
+            id="one-read-without-an-observed-row",
+        ),
+        pytest.param(
+            [_QUIET],
+            [_QUIET, []],
+            None,
+            False,
+            ("inconclusive (an observed row without cpus on after, rerun)", "", []),
+            id="observed-row-without-cpus",
+        ),
+        pytest.param(
+            [_QUIET],
+            [_QUIET],
+            {"before": [[]], "after": [_QUIET]},
+            False,
+            (
+                "inconclusive (a sink arm observed row without cpus on before, rerun)",
+                "",
+                [],
+            ),
+            id="replay-observed-row-without-cpus",
+        ),
+        pytest.param([_QUIET], [_QUIET], None, False, (None, "", []), id="quiet"),
+        pytest.param(
+            [_QUIET],
+            [[_cpu(199)]],
+            None,
+            False,
+            (
+                "inconclusive (a read under 200 ticks on after,"
+                " raise N to span 400, rerun)",
+                "",
+                [],
+            ),
+            id="short-read",
+        ),
+        pytest.param(
+            [[_cpu(200)]], [_QUIET], None, False, (None, "", []), id="200-is-enough"
+        ),
+        pytest.param(
+            [[_cpu(150)]],
+            [[_cpu(150)]],
+            None,
+            True,
+            (None, "", []),
+            id="sink-only-short",
+        ),
+        pytest.param(
+            [[_cpu(412, busy=5)]],
+            [_QUIET],
+            None,
+            False,
+            ("inconclusive (sibling busy on before, rerun)", "", []),
+            id="busy-past-1pct",
+        ),
+        pytest.param(
+            [[_cpu(412, busy=4)]],
+            [_QUIET],
+            None,
+            False,
+            (None, "", []),
+            id="busy-in-1pct",
+        ),
+        pytest.param(
+            [[_cpu(200, busy=2)]],
+            [[_cpu(200, busy=3)]],
+            None,
+            False,
+            ("inconclusive (sibling busy on after, rerun)", "", []),
+            id="2-tick-floor",
+        ),
+        pytest.param(
+            [[_cpu(150, busy=3)]],
+            [_QUIET],
+            None,
+            True,
+            ("inconclusive (sibling busy on before, rerun)", "", []),
+            id="sink-only-busy",
+        ),
+        pytest.param(
+            [[_cpu(412, busy=None, sibling=None)]],
+            [_QUIET],
+            None,
+            False,
+            (None, "", [_SKIPPED]),
+            id="no-smt-sibling",
+        ),
+        pytest.param(
+            [_QUIET],
+            [_QUIET],
+            {"before": [[_cpu(150, busy=1)]], "after": [[_cpu(150)]]},
+            False,
+            (None, _PROVISIONAL, []),
+            id="replay-short-and-lightly-busy",
+        ),
+        pytest.param(
+            [_QUIET],
+            [_QUIET],
+            {"before": [[_cpu(150)]], "after": [[_cpu(150)]]},
+            False,
+            (None, "", []),
+            id="replay-short-and-quiet",
+        ),
+        pytest.param(
+            [_QUIET],
+            [_QUIET],
+            {"before": [[_cpu(412, busy=1)]], "after": [_QUIET]},
+            False,
+            (None, "", []),
+            id="replay-long-and-lightly-busy",
+        ),
+        pytest.param(
+            [_QUIET],
+            [_QUIET],
+            {"before": [_QUIET], "after": [[_cpu(150, busy=3)]]},
+            False,
+            ("inconclusive (sink arm sibling busy on after, rerun)", "", []),
+            id="replay-busy",
+        ),
+        pytest.param(
+            [_QUIET],
+            [_QUIET],
+            {"before": [[_cpu(150, busy=None, sibling=None)]], "after": [_QUIET]},
+            False,
+            (None, "", [_SKIPPED]),
+            id="replay-no-smt-sibling",
+        ),
+    ],
+)
+def test_each_reads_ticks_set_the_verdict(
+    before: list,
+    after: list,
+    replay: dict | None,
+    sink_only: bool,
+    expected: tuple,
+) -> None:
+    own = br.check_ticks({"before": before, "after": after})
+    sink = None if replay is None else br.check_ticks(replay)
+    assert br.tick_rules(own, sink, sink_only=sink_only) == expected
+
+
 @pytest.mark.parametrize(
     ("before", "after", "reasons"),
     [
@@ -558,6 +741,54 @@ def test_fingerprints_read_observed_and_result_rows_only() -> None:
         pytest.param(
             json.dumps({**_ROW, "id": "e", "value": 1, "sink_arm": 7}),
             id="result-sink-arm-not-text",
+        ),
+        pytest.param(
+            '{"id": "f", "record": "observed", "fingerprint": 1, "cpus": []}',
+            id="observed-no-cpu",
+        ),
+        pytest.param(
+            json.dumps(
+                {
+                    "id": "g",
+                    "record": "observed",
+                    "fingerprint": 1,
+                    "cpus": [{"cpu": 0}],
+                }
+            ),
+            id="observed-cpu-without-ticks",
+        ),
+        pytest.param(
+            json.dumps(
+                {
+                    "id": "h",
+                    "record": "observed",
+                    "fingerprint": 1,
+                    "cpus": [{**_cpu(412), "interval_ticks": -1}],
+                }
+            ),
+            id="observed-negative-ticks",
+        ),
+        pytest.param(
+            json.dumps(
+                {
+                    "id": "i",
+                    "record": "observed",
+                    "fingerprint": 1,
+                    "cpus": [_cpu(412, busy=0, sibling=None)],
+                }
+            ),
+            id="observed-busy-without-a-sibling",
+        ),
+        pytest.param(
+            json.dumps(
+                {
+                    "id": "j",
+                    "record": "observed",
+                    "fingerprint": 1,
+                    "cpus": [_cpu(412, busy=None)],
+                }
+            ),
+            id="observed-sibling-without-busy",
         ),
     ],
 )
@@ -1022,7 +1253,9 @@ inventory = {"id": "W1/a", "kind": "w", "tool": "gungraun", "build_class": "benc
              "bench_key": "instr::app::f::a"}
 (home / "app-inventory.jsonl").write_text(json.dumps(inventory) + "\\n")
 observed = {"record": "observed", "id": "W1/a",
-            "fingerprint": os.environ.get("BENCH_FIXTURES", "none")}
+            "fingerprint": os.environ.get("BENCH_FIXTURES", "none"),
+            "cpus": [{"cpu": 0, "sibling_cpu": 1, "interval_ticks": 412,
+                      "sibling_busy_ticks": 0}]}
 with open(os.environ["BENCH_ROWS_FILE"], "a", encoding="utf-8") as rows:
     rows.write("BENCH_ROW " + json.dumps(observed) + "\\n")
 metrics = {"instructions:u": {"values": {"new": {"value": 400}}}}
@@ -1054,6 +1287,8 @@ def test_a_gungraun_side_joins_by_bench_key_and_reads_the_rows_file(
     assert (run.inventory, run.observed) == ({"W1/a"}, {"W1/a"})
     expected = str(side / "fixtures") if fixtures else "none"
     assert run.fingerprints == {"W1/a": expected}
+    assert run.ticks == {"W1/a": [_cpu(412)]}
+    assert "cpus" not in run.meta["W1/a"]
 
 
 @pytest.mark.parametrize(

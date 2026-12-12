@@ -71,6 +71,16 @@ An arm whose output an in-process sink drops names the workload's sink-only arm 
 
 A net row's `net_floor` takes each arm's larger floor (noise or build), converts both to instructions, sums them and divides by the net count: a 200-instruction arm and a 100-instruction sink at 0.5% each give 1.5 on a net of 100, a 1.5% floor. The win rule and `gate` read that floor on these rows. `noise_floor` and `build_floor` stay the whole arm's. Each arm's committed floor feeds its side of the sum. A CPU-time row is judged whole. A sink arm that is a control, is missing from a run, or reads at or above the arm fails the row.
 
+## Read ticks
+
+Each read's `observed` row carries `cpus`, one entry a pinned CPU: `cpu`, `interval_ticks` (its ticks across the counted interval), `sibling_cpu` and `sibling_busy_ticks`. Both sibling fields are null with no SMT sibling, which skips the sibling check, and the status says so. Any of these makes the row inconclusive:
+
+- a read under 200 ticks, so raise N until reads span 400 (a sink-only arm is exempt)
+- a sibling busy past 1% of the read's ticks or 2 ticks, whichever is larger
+- an observed row without `cpus`
+
+A sink-only read under 200 ticks with its sibling busy within that limit makes the net verdict provisional. Rerun that arm once, and it goes to the owner if still provisional. A read with no observed row, such as a `command` source, gets "tick rules not applied" in its status.
+
 ## Verdicts and the baseline
 
 Each arm's `verdict` follows the standard on the judged deltas: `pass` when the max is under +2%, `rework` when the min is at or over +5%, `owner's call` when the min is from +2% up to +5%, `inconclusive` otherwise. A required arm whose observed `resettable` is false has no net row, so a whole-arm median at or over +1% adds the owner's disposition to its verdict. A `win` needs every delta below zero by more than the larger of the noise floor and the build floor. `--build-floor` builds `--before` twice more in two other paths, and `--reuse` reports their spread as each arm's `build_floor`. Without it a win reads `pass, win unproven`. A control arm (`control: true`, or the block's `control_arm`) that moves past its noise floor makes every verdict inconclusive. `gate` reads `ungated` when the noise floor or the build floor is over 1%, naming which: the arm stays in the table and needs the owner's call at each GA.

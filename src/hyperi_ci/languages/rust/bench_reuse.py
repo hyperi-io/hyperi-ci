@@ -73,6 +73,12 @@ REGRESSION_REWORK = 5.0
 NON_RESETTABLE_DISPOSITION = 1.0
 # An arm with a noise or build floor over this, in percent, is ungated (section 5).
 GATE_FLOOR = 1.0
+# A read spanning fewer ticks than this is inconclusive, and N is raised to span
+# twice it. A pinned CPU's SMT sibling may be busy for the larger of a share of
+# the read's ticks and a tick count (benchmarks.md, Measurement).
+MIN_TICKS = 200
+SIBLING_SHARE = 0.01
+SIBLING_TICKS = 2
 SPLIT = "inconclusive (halves split, rerun)"
 # The inventory's view id, kept apart from the one teardown observed.
 STATIC_VIEW = "static_view_id"
@@ -138,6 +144,7 @@ class SideRun:
         meta: Every record's fields per row id, and the source that made it.
         inventory: The ids the static inventory lists.
         observed: The ids teardown or a metric reported.
+        ticks: The pinned CPUs' ticks teardown observed per row id.
 
     """
 
@@ -146,6 +153,7 @@ class SideRun:
     meta: dict[str, dict[str, Any]] = field(default_factory=dict)
     inventory: set[str] = field(default_factory=set)
     observed: set[str] = field(default_factory=set)
+    ticks: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)
@@ -369,7 +377,7 @@ def _collect(run: SideRun, source: str, lines: Sequence[str]) -> None:
         skip = (
             ("record", "value", "view_id")
             if kind == "inventory"
-            else ("record", "value")
+            else ("record", "value", "cpus")
         )
         meta.update({k: v for k, v in data.items() if k not in skip})
         if kind == "inventory":
@@ -378,6 +386,9 @@ def _collect(run: SideRun, source: str, lines: Sequence[str]) -> None:
             run.inventory.add(row_id)
             continue
         run.observed.add(row_id)
+        if kind == "observed":
+            # An empty list marks an observed row that recorded no pinned CPU.
+            run.ticks[row_id] = data.get("cpus", [])
         if kind == "result":
             run.values[row_id] = float(data["value"])
         if data.get("fingerprint") is not None:
@@ -638,6 +649,9 @@ def _pct(value: float | None) -> str:
     return "" if value is None else f"{value:.3f}"
 
 
+type Cpus = Sequence[Mapping[str, Any]]
+
+
 @dataclass(slots=True)
 class _Runs:
     values: dict[str, dict[str, list[float]]]
@@ -645,6 +659,129 @@ class _Runs:
     meta: dict[str, dict[str, dict[str, Any]]]
     inventory: dict[str, set[str]]
     observed: dict[str, set[str]]
+    # Each read's pinned CPUs, None with no observed row, empty with no cpus on it.
+    ticks: dict[str, dict[str, list[Cpus | None]]]
+
+
+@dataclass(frozen=True, slots=True)
+class TickCheck:
+    """What one arm's reads show on their pinned CPUs, as the sides they show it on.
+
+    Attributes:
+        unread: A read has no observed row, so the rules don't apply to it.
+        unsampled: A read's observed row recorded no pinned CPU.
+        short: A read spans under ``MIN_TICKS``.
+        busy: A sibling was busy past ``sibling_limit``.
+        light: A short read's sibling was busy, within its limit.
+        no_sibling: A pinned CPU has no SMT sibling, so its check was skipped.
+
+    """
+
+    unread: tuple[str, ...] = ()
+    unsampled: tuple[str, ...] = ()
+    short: tuple[str, ...] = ()
+    busy: tuple[str, ...] = ()
+    light: tuple[str, ...] = ()
+    no_sibling: bool = False
+
+
+def sibling_limit(interval_ticks: int) -> float:
+    """Return the busy ticks a sibling may have: 1% of the read's, at least 2."""
+    return max(SIBLING_SHARE * interval_ticks, SIBLING_TICKS)
+
+
+def check_ticks(reads: Mapping[str, Sequence[Cpus | None]]) -> TickCheck:
+    """Return what each side's reads show on their pinned CPUs.
+
+    Args:
+        reads: Each read's pinned CPUs per side, None for a read with no
+            observed row and empty for an observed row that recorded none.
+
+    """
+    found: dict[str, list[str]] = {
+        "unread": [],
+        "unsampled": [],
+        "short": [],
+        "busy": [],
+        "light": [],
+    }
+    no_sibling = False
+    for side, side_reads in reads.items():
+        flags: set[str] = set()
+        for cpus in side_reads:
+            if cpus is None:
+                flags.add("unread")
+                continue
+            if not cpus:
+                flags.add("unsampled")
+                continue
+            short = any(c["interval_ticks"] < MIN_TICKS for c in cpus)
+            if short:
+                flags.add("short")
+            for cpu in cpus:
+                if cpu["sibling_cpu"] is None:
+                    no_sibling = True
+                    continue
+                busy = cpu["sibling_busy_ticks"]
+                if busy > sibling_limit(cpu["interval_ticks"]):
+                    flags.add("busy")
+                elif busy and short:
+                    flags.add("light")
+        for flag in flags:
+            found[flag].append(side)
+    return TickCheck(
+        **{flag: tuple(sides) for flag, sides in found.items()}, no_sibling=no_sibling
+    )
+
+
+def _sides(sides: Sequence[str]) -> str:
+    return " and ".join(sides)
+
+
+def tick_rules(
+    own: TickCheck, replay: TickCheck | None, *, sink_only: bool
+) -> tuple[str | None, str, list[str]]:
+    """Return an arm's inconclusive reason, its provisional note and status notes.
+
+    Args:
+        own: The arm's own reads.
+        replay: Its sink-only arm's reads, where a net row is judged.
+        sink_only: The arm is another arm's sink-only arm, so a short read
+            doesn't make it inconclusive.
+
+    """
+    reasons = []
+    if own.unsampled:
+        reasons.append(f"an observed row without cpus on {_sides(own.unsampled)}")
+    if own.short and not sink_only:
+        reasons.append(
+            f"a read under {MIN_TICKS} ticks on {_sides(own.short)},"
+            f" raise N to span {2 * MIN_TICKS}"
+        )
+    if own.busy:
+        reasons.append(f"sibling busy on {_sides(own.busy)}")
+    provisional = ""
+    no_sibling = own.no_sibling
+    if replay is not None:
+        no_sibling = no_sibling or replay.no_sibling
+        if replay.unsampled:
+            reasons.append(
+                f"a sink arm observed row without cpus on {_sides(replay.unsampled)}"
+            )
+        if replay.busy:
+            reasons.append(f"sink arm sibling busy on {_sides(replay.busy)}")
+        if replay.light and not replay.busy:
+            provisional = (
+                f" (provisional: a sink arm read under {MIN_TICKS} ticks with its"
+                " sibling busy, rerun the arm once, then owner's disposition)"
+            )
+    notes = []
+    if own.unread:
+        notes.append(f"tick rules not applied on {_sides(own.unread)}: no observed row")
+    if no_sibling:
+        notes.append("sibling check skipped: no SMT sibling")
+    reason = f"inconclusive ({'; '.join(reasons)}, rerun)" if reasons else None
+    return reason, provisional, notes
 
 
 def _run_all(out: Path, sides: Sequence[str], repeats: int) -> _Runs:
@@ -656,12 +793,14 @@ def _run_all(out: Path, sides: Sequence[str], repeats: int) -> _Runs:
         meta={side: {} for side in sides},
         inventory={side: set() for side in sides},
         observed={side: set() for side in sides},
+        ticks={side: defaultdict(list) for side in sides},
     )
     for _ in range(repeats):
         for side in (*ABBA, *floors):
             run = run_side(out / side, blocks[side])
             for row_id, value in run.values.items():
                 runs.values[side][row_id].append(value)
+                runs.ticks[side][row_id].append(run.ticks.get(row_id))
             for row_id, fingerprint in run.fingerprints.items():
                 runs.prints[side][row_id].add(fingerprint)
             for row_id, meta in run.meta.items():
@@ -813,9 +952,41 @@ def _compare(
                     f" (non-resettable, median {median:+.3f}% at or over"
                     f" +{NON_RESETTABLE_DISPOSITION:g}%, owner's disposition)"
                 )
+    if not failed:
+        net = sink_reads is not None
+        _apply_ticks(line, arm.id, meta, runs, compared_sides, net=net)
     return _Compared(
         line, failed, _baseline_arm(arm, gross, meta, own, build, first=first)
     )
+
+
+def _apply_ticks(
+    line: dict[str, str],
+    arm_id: str,
+    meta: Mapping[str, Any],
+    runs: _Runs,
+    sides: Sequence[str],
+    *,
+    net: bool,
+) -> None:
+    """Make the row inconclusive or provisional on its reads' ticks, and note why."""
+    sink_ids = {
+        str(m["sink_arm"]) for m in runs.meta["after"].values() if m.get("sink_arm")
+    }
+
+    def check(row_id: str) -> TickCheck:
+        return check_ticks({side: runs.ticks[side].get(row_id, []) for side in sides})
+
+    replay = check(str(meta["sink_arm"])) if net else None
+    reason, provisional, notes = tick_rules(
+        check(arm_id), replay, sink_only=arm_id in sink_ids
+    )
+    if notes:
+        line["status"] += f" ({'; '.join(notes)})"
+    if reason is not None:
+        line["verdict"] = reason
+    elif provisional and line.get("verdict"):
+        line["verdict"] += provisional
 
 
 def _baseline_arm(
