@@ -105,7 +105,29 @@ INVENTORY_SCHEMA: dict[str, Any] = {
     },
 }
 
-# What teardown saw, one line an arm. No metric.
+_TICKS = {"type": "integer", "minimum": 0}
+
+# One entry a pinned CPU: its ticks across the counted interval and its SMT
+# sibling's busy ticks, both sibling fields null with no SMT.
+CPUS_SCHEMA: dict[str, Any] = {
+    "type": "array",
+    "minItems": 1,
+    "items": {
+        "type": "object",
+        "required": ["cpu", "sibling_cpu", "interval_ticks", "sibling_busy_ticks"],
+        "properties": {
+            "cpu": _TICKS,
+            "sibling_cpu": {"type": ["integer", "null"], "minimum": 0},
+            "interval_ticks": _TICKS,
+            "sibling_busy_ticks": {"type": ["integer", "null"], "minimum": 0},
+        },
+        "if": {"properties": {"sibling_cpu": {"type": "null"}}},
+        "then": {"properties": {"sibling_busy_ticks": {"type": "null"}}},
+        "else": {"properties": {"sibling_busy_ticks": {"type": "integer"}}},
+    },
+}
+
+# What teardown saw, one line an arm a read. No metric.
 OBSERVED_SCHEMA: dict[str, Any] = {
     "type": "object",
     "required": ["id", "fingerprint"],
@@ -115,6 +137,7 @@ OBSERVED_SCHEMA: dict[str, Any] = {
         "count": {"type": "integer", "minimum": 0},
         "digest": {"type": ["string", "integer"]},
         "allocator": {"type": "string"},
+        "cpus": CPUS_SCHEMA,
     },
 }
 
