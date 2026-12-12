@@ -11,6 +11,7 @@ import csv
 import io
 import json
 import re
+import socket
 import sys
 from pathlib import Path
 
@@ -2521,6 +2522,197 @@ def test_an_escaped_key_matches_only_itself(key: str) -> None:
     pattern = br.escape_key(key)
     assert br.filter_matches(pattern, key)
     assert not br.filter_matches(pattern, key + "x")
+
+
+# The harness proof bench's setup_only arms, driven by proof.json beside it.
+_PROOF_BIN = """
+import json, os, pathlib, sys
+here = pathlib.Path(sys.argv[0]).parent
+home = pathlib.Path(sys.argv[sys.argv.index("--home") + 1])
+fake = json.loads((here / "proof.json").read_text())
+(here / "filter.log").write_text(os.environ.get("GUNGRAUN_FILTER", ""))
+if fake.get("exit"):
+    sys.exit(fake["exit"])
+arms = {a: c for a, c in fake["counts"].items()}
+inventory = [{"id": f"P3/{a}", "kind": "w", "tool": "gungraun", "build_class": "bench",
+              "n": fake.get("n", 1),
+              "b": 1, "unit": "op", "workload": "P3",
+              "bench_key": f"proof::proof::setup_only::{a}"} for a in arms]
+(home / "proof-inventory.jsonl").write_text(
+    "".join(json.dumps(r) + "\\n" for r in inventory))
+for arm, count in arms.items():
+    observed = {"record": "observed", "id": f"P3/{arm}", "fingerprint": "f1",
+                "cpus": [{"cpu": 0, "sibling_cpu": 1, "interval_ticks": 412,
+                          "sibling_busy_ticks": 1}],
+                "host": {"hostname": fake.get("hostname", ""), "cpu_model": "x",
+                         "kernel": "7.0.0"}}
+    with open(os.environ["BENCH_ROWS_FILE"], "a") as rows:
+        rows.write("BENCH_ROW " + json.dumps(observed) + "\\n")
+    metric = fake.get("metric", {"values": {"new": {"value": count}}})
+    metrics = {"instructions:u": metric} if metric is not None else {}
+    print(json.dumps({"module_path": "proof::proof::setup_only", "id": arm,
+                      "profiles": [{"tool": "Perf", "data": {"parts": [
+                          {"metrics": metrics}]}}]}))
+"""
+
+
+def _proof_side(side: Path, **fake: object) -> None:
+    proof = side / bb.PROOF
+    proof.mkdir(parents=True, exist_ok=True)
+    binary = proof / bb.PROOF
+    binary.write_text(f"#!{sys.executable}\n{_PROOF_BIN}", encoding="utf-8")
+    binary.chmod(0o755)
+    (proof / "proof.json").write_text(json.dumps(fake), encoding="utf-8")
+
+
+_NO_READING = "no setup proof reading: "
+
+
+def _floors(host: str, bare: int, burnt: int) -> dict:
+    return {"counter_floor": {host: bare}, "burnt_floor": {host: burnt}}
+
+
+@pytest.mark.parametrize(
+    ("fake", "floor", "why"),
+    [
+        pytest.param(
+            {"counts": {"bare": 500, "burnt": 500}, "hostname": "bench"},
+            _floors("bench", 500, 500),
+            "",
+            id="burnt-equals-bare",
+        ),
+        pytest.param(
+            {"counts": {"bare": 500, "burnt": 900}, "hostname": "bench"},
+            _floors("bench", 500, 900),
+            "",
+            id="burnt-differs-still-reads",
+        ),
+        pytest.param(
+            {"counts": {"bare": 500, "burnt": 500}},
+            _floors(socket.gethostname(), 500, 500),
+            "",
+            id="no-hostname-takes-this-machine",
+        ),
+        pytest.param(
+            {"counts": {"bare": 500, "burnt": 500}, "n": 2},
+            {},
+            _NO_READING + "setup_only bare has n 2, needs 1",
+            id="n-not-one",
+        ),
+        pytest.param(
+            {"counts": {"bare": 500}},
+            {},
+            _NO_READING + "0 setup_only burnt rows",
+            id="burnt-missing",
+        ),
+        pytest.param(
+            {"counts": {"bare": 500, "burnt": 500}, "metric": None},
+            {},
+            _NO_READING + "setup_only bare counted 0.0",
+            id="no-instruction-metric",
+        ),
+        pytest.param(
+            {
+                "counts": {"bare": 500, "burnt": 500},
+                "metric": {"values": {"new": {"value": "x"}}},
+            },
+            {},
+            _NO_READING + "unsupported operand type(s) for +=: 'float' and 'str'",
+            id="invalid-instruction-metric",
+        ),
+        pytest.param(
+            {"counts": {}, "exit": 1},
+            {},
+            _NO_READING + "after/proof: gungraun exited 1",
+            id="proof-fails",
+        ),
+    ],
+)
+def test_the_setup_proof_reads_the_counter_floor(
+    tmp_path: Path, fake: dict, floor: dict, why: str
+) -> None:
+    side = tmp_path / "after"
+    _proof_side(side, **fake)
+    assert br.read_proof(side) == (floor, why)
+    filtered = (side / bb.PROOF / "filter.log").read_text(encoding="utf-8")
+    assert filtered == br.PROOF_FILTER
+
+
+@pytest.mark.parametrize(
+    ("fake", "verdict", "floor"),
+    [
+        pytest.param(
+            {"counts": {"bare": 500, "burnt": 500}},
+            None,
+            _floors("bench", 500, 500),
+            id="proof-holds",
+        ),
+        pytest.param(
+            {"counts": {"bare": 500, "burnt": 900}},
+            None,
+            _floors("bench", 500, 900),
+            id="mismatch-leaves-verdicts",
+        ),
+        pytest.param(
+            {"counts": {"bare": 500, "burnt": 500}, "n": 2},
+            "inconclusive (unconfirmed: no setup proof reading:"
+            " setup_only bare has n 2, needs 1)",
+            {},
+            id="no-reading-voids-every-verdict",
+        ),
+        pytest.param(
+            {"proof_error": "the proof didn't build: cargo failed"},
+            "inconclusive (unconfirmed: no setup proof reading:"
+            " the proof didn't build: cargo failed)",
+            {},
+            id="build-failure-voids-every-verdict",
+        ),
+        pytest.param(None, None, {}, id="off-the-harness"),
+    ],
+)
+def test_reuse_reads_the_setup_proof_once_on_after(
+    repo: Path,
+    tmp_path: Path,
+    fake: dict | None,
+    verdict: str | None,
+    floor: dict,
+) -> None:
+    before = _commit(repo, {"W1/a": 100.0}, ["W1/a"])
+    after = _commit(repo, {"W1/a": 110.0}, ["W1/a"])
+    out = tmp_path / "bundle"
+    assert _build(repo, before, after, out) == 0
+    if fake is not None:
+        built = {"proof": "0.5.0", "proof_error": fake.get("proof_error", "")}
+        if not built["proof_error"]:
+            _proof_side(out / "after", **fake, hostname="bench")
+        manifest_path = out / "after" / bb.MANIFEST
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        manifest_path.write_text(json.dumps({**manifest, **built}), encoding="utf-8")
+        bb.write_sums(out / "after")
+    rc, text = br.reuse(out, repeats=1)
+    assert rc == 0
+    got = _table(text)["W1/a"]["verdict"]
+    assert got
+    assert (got == verdict) if verdict else not got.startswith("inconclusive")
+    (reads,) = (out / br.READS_DIR).glob("*.json")
+    log = json.loads(reads.read_text(encoding="utf-8"))
+    assert {k: log[k] for k in ("counter_floor", "burnt_floor") if k in log} == floor
+
+
+@pytest.mark.parametrize(
+    ("proof", "mismatch"),
+    [
+        pytest.param(_floors("bench", 500, 500), "", id="equal"),
+        pytest.param(
+            _floors("bench", 500, 900),
+            "setup proof: burnt 900, bare 500 on bench",
+            id="burnt-differs",
+        ),
+        pytest.param({}, "", id="no-reading"),
+    ],
+)
+def test_the_proof_comparison(proof: dict, mismatch: str) -> None:
+    assert br.proof_mismatch(proof) == mismatch
 
 
 def _committed(side: Path, rows: list[dict], reads: dict[str, str]) -> None:

@@ -22,9 +22,11 @@ import csv
 import fnmatch
 import io
 import json
+import math
 import os
 import re
 import secrets
+import socket
 import statistics
 from collections import defaultdict
 from collections.abc import Iterator, Mapping, Sequence
@@ -35,14 +37,16 @@ from typing import Any
 
 import yaml
 
-from hyperi_ci.common import error, info, run_cmd, success
+from hyperi_ci.common import error, info, run_cmd, success, warn
 from hyperi_ci.config import CIConfig
 from hyperi_ci.languages.rust import bench_load, bench_tsv, gungraun
 from hyperi_ci.languages.rust.bench_bundle import (
     BASELINE_TSV,
     FLOOR_SIDES,
+    HARNESS,
     LOCK,
     MANIFEST,
+    PROOF,
     RECHECK_SIDES,
     SIDES,
     check_sums,
@@ -89,6 +93,9 @@ SIBLING_TICKS = 2
 # the baseline until the summed ticks span COLD_TICKS, and stops at MAX_PROCESSES.
 COLD_TICKS = 2 * MIN_TICKS
 MAX_PROCESSES = 200
+# The harness proof's arms whose counts read the instruction counter's floor.
+PROOF_FILTER = "*::setup_only::*"
+PROOF_ARMS = ("bare", "burnt")
 SPLIT = "inconclusive (halves split, rerun)"
 # A median delta past the larger floor but under twice the build floor is settled
 # by one more comparison, both revisions rebuilt in one fresh path (section 5).
@@ -573,23 +580,29 @@ def _gungraun_into(
     source: str,
     env: Mapping[str, str],
     pattern: str = "",
+    binary: Path | None = None,
 ) -> list[str]:
     """Run one gungraun source once into ``run``, filtered by ``pattern`` if given.
 
-    Returns the ids it counted.
+    ``binary`` runs another bench than the side's ``bin/<source>``, homed
+    beside it. Returns the ids it counted.
 
     Raises:
         ReuseError: The run failed, or reported no benchmark with no filter set.
 
     """
-    home = side_dir / "gungraun-home" / source
+    if binary is None:
+        binary = side_dir / "bin" / source
+        home = side_dir / "gungraun-home" / source
+    else:
+        home = binary.parent / "gungraun-home"
     home.mkdir(parents=True, exist_ok=True)
     rows = home / ROWS
     rows.unlink(missing_ok=True)
     for stale in home.glob(f"*{INVENTORY_SUFFIX}"):
         stale.unlink()
     cmd = [
-        str(side_dir / "bin" / source),
+        str(binary),
         *GUNGRAUN_ARGS,
         "--home",
         str(home),
@@ -693,6 +706,71 @@ def _calibrated(row_id: str, parts: Sequence[SideRun], plan: ColdPlan) -> int | 
         plan.unconfirmed.add(row_id)
     plan.processes[row_id] = len(parts)
     return len(parts)
+
+
+def proof_mismatch(proof: Mapping[str, Mapping[str, int]]) -> str:
+    """Return how burnt and bare differ on a host, empty when they match or are absent."""
+    for host, bare in proof.get("counter_floor", {}).items():
+        burnt = proof.get("burnt_floor", {}).get(host)
+        if burnt != bare:
+            return f"setup proof: burnt {burnt}, bare {bare} on {host}"
+    return ""
+
+
+def read_proof(side_dir: Path) -> tuple[dict[str, dict[str, int]], str]:
+    """Run the harness proof's setup_only arms once and return its reads-file fields.
+
+    Returns ``counter_floor`` and ``burnt_floor``, each ``{host: count}``, and
+    why there's no reading, empty when there is one. The host is the bare arm's
+    observed ``hostname``, else this machine's.
+    """
+    proof_dir = side_dir / PROOF
+    runner = side_dir / "runner" / gungraun.RUNNER
+    if not runner.is_file():
+        runner = proof_dir / gungraun.RUNNER
+    env = {
+        "PATH": f"{runner.parent}{os.pathsep}{os.environ.get('PATH', '')}",
+        gungraun.RUNNER_ENV: str(runner),
+    }
+    run = SideRun()
+    try:
+        _gungraun_into(run, side_dir, PROOF, env, PROOF_FILTER, proof_dir / PROOF)
+    except (
+        ReuseError,
+        BenchConfigError,
+        OSError,
+        ValueError,
+        KeyError,
+        TypeError,
+    ) as exc:
+        return {}, f"no setup proof reading: {exc}"
+    counts: dict[str, int] = {}
+    host = ""
+    for arm in PROOF_ARMS:
+        suffix = f"::setup_only::{arm}"
+        found = [
+            i
+            for i in run.values
+            if str(run.meta[i].get("bench_key") or i).endswith(suffix)
+        ]
+        if len(found) != 1:
+            return {}, f"no setup proof reading: {len(found)} setup_only {arm} rows"
+        n = run.meta[found[0]].get("n")
+        if n != 1:
+            return {}, f"no setup proof reading: setup_only {arm} has n {n}, needs 1"
+        # gungraun_counts reads a missing instructions metric as 0.
+        value = run.values[found[0]]
+        if not math.isfinite(value) or value <= 0:
+            return {}, f"no setup proof reading: setup_only {arm} counted {value}"
+        counts[arm] = round(value)
+        if arm == "bare":
+            host = str((run.hosts.get(found[0]) or {}).get("hostname") or "")
+    host = host or socket.gethostname()
+    fields = {
+        "counter_floor": {host: counts["bare"]},
+        "burnt_floor": {host: counts["burnt"]},
+    }
+    return fields, ""
 
 
 def run_side(
@@ -2131,18 +2209,36 @@ def reuse(
         line["runner_before"] = manifests["before"]["runner"]
         line["runner_after"] = manifests["after"]["runner"]
         line["overlay"] = overlay
+    proof: dict[str, dict[str, int]] = {}
+    proof_why = ""
+    if manifests["after"].get("proof_error"):
+        proof_why = f"no setup proof reading: {manifests['after']['proof_error']}"
+    elif manifests["after"].get("proof"):
+        proof, proof_why = read_proof(out / "after")
+        mismatch = proof_mismatch(proof)
+        if mismatch:
+            warn(f"  bench table: {mismatch}")
+    else:
+        repo = manifests["after"].get("repo") or "this repo"
+        warn(f"  bench table: {repo} is not on {HARNESS}: no setup proof")
+    # Before the near-floor pass, which skips an inconclusive row.
+    for line in lines:
+        if not line.get("verdict"):
+            continue
+        if proof_why:
+            line["verdict"] = f"inconclusive (unconfirmed: {proof_why})"
+        elif line["id"] in plan.unconfirmed:
+            line["verdict"] = (
+                f"inconclusive (unconfirmed: {MAX_PROCESSES} cold processes"
+                f" span under {COLD_TICKS} ticks)"
+            )
     near = {}
     for index, line in enumerate(lines):
         larger = near_floor(line)
         if larger is not None:
             near[index] = larger
-    for line in lines:
-        if line["id"] in plan.unconfirmed and line.get("verdict"):
-            line["verdict"] = (
-                f"inconclusive (unconfirmed: {MAX_PROCESSES} cold processes"
-                f" span under {COLD_TICKS} ticks)"
-            )
     log = read_log(out, run, runs, sink_ids, gungraun)
+    log.update(proof)
     if plan.processes:
         log["processes"] = dict(sorted(plan.processes.items()))
         log["unconfirmed"] = sorted(plan.unconfirmed)

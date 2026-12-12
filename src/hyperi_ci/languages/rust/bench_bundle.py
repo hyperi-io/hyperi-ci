@@ -60,6 +60,9 @@ MANIFEST = "manifest.json"
 SUMS = "MD5SUMS"
 # The committed baseline, one row an arm a revision (bench standard section 7).
 BASELINE_TSV = "docs/performance.tsv"
+# The harness whose `proof` bench reads the instruction counter's floor.
+HARNESS = "grippo-bench-harness"
+PROOF = "proof"
 # A package's version in `cargo tree` output, the mark on a repeated subtree,
 # and a path or git source, which differs between checkouts of one commit.
 _VERSION = re.compile(r" v\d+\.\d+\.\d+\S*")
@@ -315,6 +318,52 @@ def build_gungraun(tree: Path, source: Source, profile: str, dest: Path) -> None
     shutil.copy2(_executable(result.stdout or "", source.target), dest / source.name)
 
 
+def harness_version(lock_text: str) -> str:
+    """Return the grippo-bench-harness version a Cargo.lock resolves, empty when none.
+
+    Raises:
+        BundleError: The lockfile resolves more than one.
+
+    """
+    versions = {v for name, v, _ in lock_packages(lock_text) if name == HARNESS}
+    if len(versions) > 1:
+        raise BundleError(
+            f"the lockfile resolves several {HARNESS}: {sorted(versions)}"
+        )
+    return versions.pop() if versions else ""
+
+
+def build_proof(tree: Path, profile: str, dest: Path) -> tuple[str, str]:
+    """Build the harness's ``proof`` bench into ``dest/proof`` if the lockfile has it.
+
+    The proof gets its own runner when the side built none for its sources. A
+    failed proof never fails the bundle.
+
+    Returns:
+        The harness version, empty when the tree isn't on the harness, and why
+        the proof didn't build, empty when it did.
+
+    """
+    lock = tree / LOCK
+    if not lock.is_file():
+        return "", ""
+    version = ""
+    try:
+        version = harness_version(lock.read_text(encoding="utf-8"))
+        if not version:
+            return "", ""
+        proof = Source(kind="gungraun", name=PROOF, package=HARNESS, target=PROOF)
+        build_gungraun(tree, proof, profile, dest / PROOF)
+        if not (
+            dest / "runner" / gungraun.RUNNER
+        ).is_file() and gungraun.install_runner(tree, copy_to=dest / PROOF):
+            raise BundleError(f"no gungraun-runner for {HARNESS}'s proof bench")
+    except (BundleError, OSError) as exc:
+        shutil.rmtree(dest / PROOF, ignore_errors=True)
+        return version or HARNESS, f"the proof didn't build: {exc}"
+    return version, ""
+
+
 def build_command(tree: Path, source: Source, dest: Path) -> None:
     """Run a command source's build with BENCH_OUT pointing at ``dest``."""
     dest.mkdir(parents=True, exist_ok=True)
@@ -539,12 +588,18 @@ def build_side(repo: Path, side: Side, out: Path) -> None:
                 )
         else:
             build_command(tree, source, dest / "cmd" / source.name)
+    proof, proof_error = (
+        build_proof(tree, block.profile, dest) if side.name == "after" else ("", "")
+    )
     fixtures = ""
     if block.fixtures and (tree / block.fixtures).is_dir():
         shutil.copytree(tree / block.fixtures, dest / "fixtures")
         fixtures = fingerprint(dest / "fixtures")
     manifest = {
         "side": side.name,
+        "repo": repo.name,
+        "proof": proof,
+        "proof_error": proof_error,
         "rev": side.rev,
         "commit": commit,
         "runner": runner,
