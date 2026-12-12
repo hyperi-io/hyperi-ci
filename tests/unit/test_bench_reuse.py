@@ -440,6 +440,37 @@ def test_an_arm_compares_only_when_its_sides_match(
 
 
 @pytest.mark.parametrize(
+    ("after_value", "resettable", "verdict"),
+    [
+        pytest.param(
+            303.3,
+            False,
+            "pass (non-resettable, median +1.100% at or over +1%, owner's disposition)",
+            id="non-resettable-over-1",
+        ),
+        pytest.param(302.7, False, "pass", id="non-resettable-under-1"),
+        pytest.param(303.3, True, "pass", id="resettable-over-1"),
+        pytest.param(303.3, None, "pass", id="flag-not-reported"),
+    ],
+)
+def test_a_non_resettable_arm_over_one_percent_goes_to_the_owner(
+    repo: Path,
+    tmp_path: Path,
+    after_value: float,
+    resettable: bool | None,
+    verdict: str,
+) -> None:
+    extra = {} if resettable is None else {"resettable": resettable}
+    before = _commit(repo, {"W1/a": 300.0}, ["W1/a"], extra={"W1/a": extra})
+    after = _commit(repo, {"W1/a": after_value}, ["W1/a"], extra={"W1/a": extra})
+    out = tmp_path / "bundle"
+    assert bb.build_only(repo, before, after, out) == 0
+    rc, text = br.reuse(out, repeats=1)
+    assert rc == 0
+    assert _table(text)["W1/a"]["verdict"] == verdict
+
+
+@pytest.mark.parametrize(
     ("before", "after", "reasons"),
     [
         pytest.param({}, {"state_digest": "s1"}, [], id="absent-present"),
@@ -862,7 +893,11 @@ def test_a_drifting_control_arm_makes_every_verdict_inconclusive(
         pytest.param([1.0, 1.9], 0.1, 0.1, "pass", id="under-2"),
         pytest.param([2.0, 4.0], 0.1, 0.1, "owner's call", id="2-to-5"),
         pytest.param([5.1, 9.0], 0.1, 0.1, "rework", id="over-5"),
+        pytest.param([5.0, 9.0], 0.1, 0.1, "rework", id="min-at-5"),
+        pytest.param([2.0, 6.0], 0.1, 0.1, "owner's call", id="min-2-max-over-5"),
+        pytest.param([4.99, 5.0], 0.1, 0.1, "owner's call", id="max-at-5"),
         pytest.param([1.0, 6.0], 0.1, 0.1, "inconclusive", id="crosses-thresholds"),
+        pytest.param([1.99, 2.0], 0.1, 0.1, "inconclusive", id="max-at-2"),
         pytest.param([-3.0, -2.0], 0.5, 1.0, "win", id="clears-both-floors"),
         pytest.param([-3.0, -0.8], 0.5, 1.0, "pass", id="inside-build-floor"),
         pytest.param([-3.0, 0.5], 0.1, 0.1, "pass", id="crosses-zero"),
@@ -875,22 +910,36 @@ def test_verdict(pairs: list[float], noise: float, build: float, expected: str) 
 @pytest.mark.parametrize(
     ("required", "tamper"),
     [
-        pytest.param(None, False, id="no-baseline-tsv"),
-        pytest.param([], False, id="nothing-required"),
-        pytest.param(["W1/a"], True, id="tampered-bundle"),
+        pytest.param(None, "", id="no-baseline-tsv"),
+        pytest.param([], "", id="nothing-required"),
+        pytest.param(["W1/a"], "sums", id="tampered-bundle"),
+        pytest.param(["W1/a"], "lock", id="no-effective-lockfile"),
     ],
 )
 def test_a_bundle_that_cannot_compare_fails(
-    repo: Path, tmp_path: Path, required: list[str] | None, tamper: bool
+    repo: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    required: list[str] | None,
+    tamper: str,
 ) -> None:
+    errors: list[str] = []
+    monkeypatch.setattr(br, "error", errors.append)
     rev = _commit(repo, {"W1/a": 100.0}, required)
     out = tmp_path / "bundle"
     assert bb.build_only(repo, rev, rev, out) == 0
-    if tamper:
+    if tamper == "sums":
         (out / "after" / "cmd" / "rows" / "rows.py").write_text(
             "print()", encoding="utf-8"
         )
+    if tamper == "lock":
+        manifest = out / "after" / bb.MANIFEST
+        data = json.loads(manifest.read_text(encoding="utf-8"))
+        manifest.write_text(json.dumps({**data, "lockfile": "generated"}), "utf-8")
+        bb.write_sums(out / "after")
     assert br.reuse(out, repeats=1) == (1, "")
+    if tamper == "lock":
+        assert any("no effective Cargo.lock in after" in e for e in errors)
 
 
 def test_gungraun_counts_sum_instruction_events_over_n() -> None:
