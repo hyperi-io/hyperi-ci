@@ -1766,6 +1766,14 @@ def bench_table_cmd(
             help="Ran on a build mule, not the quiet mule: every row stays provisional",
         ),
     ] = False,
+    equivalent: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--equivalent",
+            help="ID=PATH: the owner-approved test that a required arm's old and new"
+            " outputs decode to the same records (repeatable)",
+        ),
+    ] = None,
 ) -> None:
     """Build two revisions' benches the same way, into one bundle.
 
@@ -1778,6 +1786,8 @@ def bench_table_cmd(
     gated on the larger of its noise floor and the baseline's. A missing arm,
     or an arm whose two sides report different input fingerprints, fails.
     `--drop ID=REASON` reports an owner-approved drop as dropped, not missing.
+    `--equivalent ID=PATH` compares an arm's whole rows across a new expected
+    digest, labelled `output changed: equivalent`.
     `--first-baseline` requires the AFTER side's static inventory instead, and
     runs six blocks so each floor reads 12 runs.
     `--build-floor` adds two rebuilds of --before for each arm's build floor.
@@ -1790,20 +1800,24 @@ def bench_table_cmd(
     if reuse is not None:
         from hyperi_ci.languages.rust.bench_reuse import reuse as compare
 
-        drops: dict[str, str] = {}
-        for item in drop or []:
-            arm, sep, why = item.partition("=")
-            if not sep or not arm.strip() or not why.strip():
-                typer.echo(f"--drop needs ID=REASON, got {item!r}", err=True)
-                raise typer.Exit(2)
-            drops[arm.strip()] = why.strip()
+        def pairs(items: list[str] | None, flag: str) -> dict[str, str]:
+            parsed: dict[str, str] = {}
+            for item in items or []:
+                arm, sep, value = item.partition("=")
+                if not sep or not arm.strip() or not value.strip():
+                    typer.echo(f"{flag} needs ID=VALUE, got {item!r}", err=True)
+                    raise typer.Exit(2)
+                parsed[arm.strip()] = value.strip()
+            return parsed
+
         rc, text = compare(
             reuse,
             allow_no_fingerprint=allow_no_fingerprint,
             host_class=host_class,
-            drops=drops,
+            drops=pairs(drop, "--drop"),
             first_baseline=first_baseline,
             fallback_host=fallback_host,
+            equivalents=pairs(equivalent, "--equivalent"),
         )
         if text:
             (reuse / "table.tsv").write_text(text, encoding="utf-8", newline="\n")
