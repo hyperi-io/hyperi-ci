@@ -42,7 +42,7 @@ from hyperi_ci.languages.rust._manifest import (
     split_feature_sets,
 )
 from hyperi_ci.languages.rust.targets import cargo_metadata
-from hyperi_ci.quality import cargo_flags, osv_scanner
+from hyperi_ci.quality import cargo_flags, cargo_lock, osv_scanner
 from hyperi_ci.quality.ignores import IgnoreEntry, for_tool, load_ignores
 from hyperi_ci.tools import matches_pin
 from hyperi_ci.versions import tool_version
@@ -220,6 +220,10 @@ def run(config: CIConfig, extra_env: dict[str, str] | None = None) -> int:
     info("Running Rust quality checks...")
     ignores = load_ignores(config._raw)
     had_failure = False
+
+    # First: every cargo command after it rewrites a stale lock in place.
+    if cargo_lock.run(config) != 0:
+        had_failure = True
 
     mode = resolve_tool_mode("fmt", config, language="rust")
     had_failure |= not run_gate_tool("cargo fmt", ["cargo", "fmt", "--check"], mode)
