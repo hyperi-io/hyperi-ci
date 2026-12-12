@@ -67,11 +67,11 @@ Two sides that report different fingerprints fail the arm only when the fixtures
 
 Each bench target writes its static inventory to `<target>-inventory.jsonl` in its gungraun home. The verb removes old ones before a run and reads every one after it. An observed `view_id` that differs from the inventory's fails the run.
 
-The verb compares each arm's `expect`, `state_digest`, `end_state_digest`, `cold`, `resettable`, `host` and `schedule` across the sides. `expect` is the fixture's expected digest, null when it has none. An observed row's `digest` is the run's sum, which moves with its `n`, so it isn't compared. A field only one side reports is no difference, because that baseline predates it. A difference between two reported values makes the arm a new baseline: its verdict reads `incomparable (...): new baseline, owner's disposition` and the run doesn't fail.
+The verb compares each arm's `expect`, `state_digest`, `end_state_digest`, `cold`, `resettable`, `host` and `schedule` across the sides. `expect` is the fixture's expected digest, null when it has none. An observed row's `digest` is the run's sum, which moves with its `n`, so it isn't compared. On a `command` source, a field only one side reports is no difference, because that baseline predates it. A Gungraun arm missing `expect`, `state_digest`, `end_state_digest`, `cold`, `resettable` or a view id on either side reads `inconclusive (<field> unknown on <side>)`. A difference between two reported values makes the arm a new baseline: its verdict reads `incomparable (...): new baseline, owner's disposition` and the run doesn't fail.
 
 `host` is an object of `hostname`, `cpu_model` and `kernel`, all strings. A side with no `host` ran in the same job as the other, so it shares that host. An empty part is one the harness couldn't read, and makes the row inconclusive with no rerun, naming the part: `host unreadable (cpu_model) on before`. An observed row with `cpus` but no `host` is malformed and does the same.
 
-`expect_before` and `expect_after` show both sides' expected digests, and the baseline keeps the AFTER side's in its `expect` column. An older baseline's `digest` column held the run's sum, so it's dropped and `expect` reads empty. `view_id_before` and `view_id_after` show both view ids, with `none` for an arm with no view. When the view ids differ, a net row keeps its verdict with the owner's disposition added, and a whole row reads `not judged`.
+`expect_before` and `expect_after` show both sides' expected digests, and the baseline keeps the AFTER side's in its `expect` column. An older baseline's `digest` column held the run's sum, so it's dropped and `expect` reads empty. `view_id_before` and `view_id_after` show both view ids. A row with no byte view, such as a `command` source, reads `none`, and a Gungraun arm that reports no view id reads empty. When the view ids differ, a net row keeps its verdict with the owner's disposition added, and a whole row reads `not judged`.
 
 ## Sink arms
 
@@ -97,7 +97,19 @@ Each arm's `verdict` follows the standard on the judged deltas: `pass` when the 
 
 An arm's own floor is the spread of its AFTER reads, `100 x (max - min) / median`. `noise_floor` is the larger of that and the floor the BEFORE revision's TSV commits, which `before_noise_floor` shows. The gate, the split check, the control check and the win rule all read `noise_floor`. An own floor over 1% against a committed one at or under 1% reads `inconclusive (noise floor ... owner's call)`, which needs the owner's disposition at the PR. `DIR/performance.tsv` keeps the AFTER side's own floor.
 
-A revision that commits no Cargo.lock gets one from `cargo generate-lockfile` before either side builds, so the BEFORE rebuilds for the floor resolve the same versions. When the two lockfiles resolve different gungraun versions, the older side builds with an overlay that moves only the gungraun crates, and `table.tsv` names it. If moving gungraun moves any other entry, the pair is incomparable and the build fails. Each side saves its effective `Cargo.lock`, written after generation and the overlay, which every `--locked` build and the runner install use. `Cargo.original.lock` keeps the committed or generated lockfile for audit, and the manifest's `lockfile` says which. `--reuse` rejects a bundle whose cargo side has no effective `Cargo.lock` as incomplete. A clean `--reuse` writes `DIR/performance.tsv`, the AFTER side in the 31 committed columns, ready to review and commit as the next baseline. Pass `--host-class` to fill its CPU class.
+A revision that commits no Cargo.lock gets one from `cargo generate-lockfile` before either side builds, so the BEFORE rebuilds for the floor resolve the same versions. When the two lockfiles resolve different gungraun versions, the older side builds with an overlay that moves only the gungraun crates, and `table.tsv` names it. If moving gungraun moves any other entry, the pair is incomparable and the build fails. Each side saves its effective `Cargo.lock`, written after generation and the overlay, which every `--locked` build and the runner install use. `Cargo.original.lock` keeps the committed or generated lockfile for audit, and the manifest's `lockfile` says which. `--reuse` rejects a bundle whose cargo side has no effective `Cargo.lock` as incomplete. A clean `--reuse` writes `DIR/performance.tsv`, the AFTER side in the 43 committed columns, ready to review and commit as the next baseline. Pass `--host-class` to fill its CPU class.
+
+## Run provenance
+
+Every row of one `--reuse` carries its `run_id` (UTC start, then 6 hex), `job_id` (the `HYPERI_JOB_ID` hyperi-ai's job ledger exports, else empty) and `started_at`. `warm_count` is the median of the reads' warm counts, empty on a cold row or when any read lacks one. Each win's status adds `warm-count check not run, #1144` until that check lands.
+
+`standing` reads `provisional` while `until` lists a condition, else `settled`:
+
+- `#1751` on a CPU-time row, or an arm whose `interference_sensitive` isn't false
+- `#1613` on every row of a `--fallback-host` run, for a run on a build mule
+- `owner` on a net row whose short sink read left it provisional
+
+`DIR/performance-reads/<run_id>.json` keeps the run's provenance and every read in run order: side, revision, arm, metric, row kind, value, warm count, `cpus` and host. Net reads sit beside their sink. It's written even when the comparison fails, and commits beside the TSV.
 
 ## Rechecks near the build floor
 

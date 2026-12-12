@@ -19,6 +19,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 COLUMNS = (
+    "run_id",
+    "job_id",
+    "started_at",
     "workload",
     "id",
     "arm",
@@ -38,6 +41,7 @@ COLUMNS = (
     "build_floor",
     "fingerprint",
     "expect",
+    "equivalent_test",
     "revision",
     "host_class",
     "runner_version",
@@ -49,26 +53,51 @@ COLUMNS = (
     "feature_digest",
     "allocator",
     "load_1m",
+    "resettable",
+    "cold",
+    "warm_count",
+    "view_id",
+    "state_digest",
+    "end_state_digest",
+    "standing",
+    "until",
     "dropped_reason",
 )
 WHOLE = "whole"
 NET = "net"
 SINK = "sink"
 ROW_KINDS = (WHOLE, NET, SINK)
+SETTLED = "settled"
+PROVISIONAL = "provisional"
+# Closing conditions a provisional row lists in ``until`` (benchmarks.md, Measurement).
+LOAD_SAMPLES = "#1751"
+HOST_CHOICE = "#1613"
+OWNER = "owner"
+# The inventory's view id, kept apart from the one teardown observed.
+STATIC_VIEW = "static_view_id"
+NO_VIEW = "none"
 
 
 @dataclass(frozen=True, slots=True)
-class Host:
-    """Where the rows were read.
+class Run:
+    """One ``--reuse`` invocation, which every row it writes shares.
 
     Attributes:
+        run_id: Unique to the invocation.
+        job_id: The remote job that ran it, empty when unknown.
+        started_at: When it started, UTC.
         host_class: The CPU class and arch, never a host name.
         load_1m: The 1-minute load when the run started.
+        fallback_host: It ran on a build mule, not the quiet mule.
 
     """
 
+    run_id: str = ""
+    job_id: str = ""
+    started_at: str = ""
     host_class: str = ""
     load_1m: float = 0.0
+    fallback_host: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -84,6 +113,9 @@ class Arm:
         build_floor: Its build floor in percent, empty when unknown.
         row_kind: ``whole``, ``net`` (less its sink arm) or ``sink`` (a sink arm).
         net_sink: The sink arm a net row's reads are less, empty on any other row.
+        warm_counts: Each read's warm count, None where its row has none.
+        until: Closing conditions the comparison added, such as ``owner``.
+        gungraun: Read by a Gungraun bench target, which reports a view id.
 
     """
 
@@ -95,6 +127,9 @@ class Arm:
     build_floor: str = ""
     row_kind: str = WHOLE
     net_sink: str = ""
+    warm_counts: Sequence[object] = ()
+    until: Sequence[str] = ()
+    gungraun: bool = False
 
 
 def _rustc_field(verbose: str, key: str) -> str:
@@ -123,7 +158,51 @@ def _mapping(value: object) -> Mapping[str, object]:
     return value if isinstance(value, Mapping) else {}
 
 
-def row(arm: Arm, manifest: Mapping[str, object], host: Host) -> dict[str, str]:
+def view_id(meta: Mapping[str, object], *, gungraun: bool) -> str:
+    """Return the arm's view id, observed before static.
+
+    A Gungraun arm that reports none is unknown (empty). Any other row has no
+    byte view, so it reads ``none``.
+    """
+    for key in ("view_id", STATIC_VIEW):
+        value = _text(meta.get(key))
+        if value:
+            return value
+    return "" if gungraun else NO_VIEW
+
+
+def warm_count(arm: Arm) -> str:
+    """Return the median of the reads' warm counts, empty on a cold row or a gap."""
+    counts = [
+        float(c)
+        for c in arm.warm_counts
+        if isinstance(c, int | float) and not isinstance(c, bool)
+    ]
+    if arm.meta.get("cold") is True or not counts:
+        return ""
+    if len(counts) != len(arm.warm_counts):
+        return ""
+    middle = statistics.median(counts)
+    return str(int(middle)) if middle.is_integer() else f"{middle:.1f}"
+
+
+def until(arm: Arm, metric: str, run: Run) -> list[str]:
+    """Return the conditions that keep the row provisional, empty when settled.
+
+    CPU-time rows and interference-sensitive arms wait on the job record's load
+    samples, and a missing ``interference_sensitive`` is unknown, so it waits too.
+    """
+    conditions = []
+    sensitive = arm.meta.get("interference_sensitive")
+    if "instructions" not in metric or sensitive is not False:
+        conditions.append(LOAD_SAMPLES)
+    if run.fallback_host:
+        conditions.append(HOST_CHOICE)
+    conditions += [c for c in arm.until if c not in conditions]
+    return conditions
+
+
+def row(arm: Arm, manifest: Mapping[str, object], run: Run) -> dict[str, str]:
     """Return one TSV row for an AFTER arm.
 
     Raises:
@@ -138,7 +217,11 @@ def row(arm: Arm, manifest: Mapping[str, object], host: Host) -> dict[str, str]:
     gungraun_row = source in digests
     metric = _text(meta.get("metric")) or ("instructions" if gungraun_row else "")
     check_kind(arm.id, arm.row_kind, metric, arm.net_sink)
+    conditions = until(arm, metric, run)
     return {
+        "run_id": run.run_id,
+        "job_id": run.job_id,
+        "started_at": run.started_at,
         "workload": _text(meta.get("workload")),
         "id": arm.id,
         "arm": _text(meta.get("arm")) or arm.id.rsplit("::", 1)[-1],
@@ -158,8 +241,9 @@ def row(arm: Arm, manifest: Mapping[str, object], host: Host) -> dict[str, str]:
         "build_floor": arm.build_floor,
         "fingerprint": _text(meta.get("fingerprint")),
         "expect": expected_digest(meta),
+        "equivalent_test": "",
         "revision": _text(manifest.get("commit"))[:12],
-        "host_class": host.host_class,
+        "host_class": run.host_class,
         "runner_version": _text(manifest.get("runner")) if gungraun_row else "",
         "gungraun_version": _text(manifest.get("gungraun")) if gungraun_row else "",
         "rustc": _rustc_field(verbose, "release"),
@@ -168,7 +252,15 @@ def row(arm: Arm, manifest: Mapping[str, object], host: Host) -> dict[str, str]:
         "profile": _text(provenance.get("profile")),
         "feature_digest": _text(digests.get(source)),
         "allocator": _text(meta.get("allocator")),
-        "load_1m": f"{host.load_1m:.2f}",
+        "load_1m": f"{run.load_1m:.2f}",
+        "resettable": _text(meta.get("resettable")),
+        "cold": _text(meta.get("cold")),
+        "warm_count": warm_count(arm),
+        "view_id": view_id(meta, gungraun=arm.gungraun),
+        "state_digest": _text(meta.get("state_digest")),
+        "end_state_digest": _text(meta.get("end_state_digest")),
+        "standing": PROVISIONAL if conditions else SETTLED,
+        "until": ",".join(conditions),
         "dropped_reason": "",
     }
 

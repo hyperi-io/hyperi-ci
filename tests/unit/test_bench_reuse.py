@@ -10,6 +10,7 @@
 import csv
 import io
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -596,14 +597,129 @@ def test_a_rows_kind_fits_its_metric_and_sink(
     arm = bt.Arm("W1/a", [1.0], {"metric": metric}, row_kind=kind, net_sink=sink)
     if error is None:
         assert bt.read_rows(baseline)[0]["row_kind"] == kind
-        assert bt.row(arm, {}, bt.Host())["net_sink"] == sink
+        assert bt.row(arm, {}, bt.Run())["net_sink"] == sink
         floors = br.committed_floors(tmp_path)
         assert floors == ({} if kind == "net" else {"W1/a": 0.4})
         return
     with pytest.raises(ValueError, match=error):
         bt.read_rows(baseline)
     with pytest.raises(ValueError, match=error):
-        bt.row(arm, {}, bt.Host())
+        bt.row(arm, {}, bt.Run())
+
+
+@pytest.mark.parametrize(
+    ("meta", "fallback", "added", "until"),
+    [
+        pytest.param(
+            {"interference_sensitive": False}, False, (), "", id="settled-instructions"
+        ),
+        pytest.param(
+            {"interference_sensitive": True}, False, (), "#1751", id="sensitive"
+        ),
+        pytest.param({}, False, (), "#1751", id="sensitivity-unknown"),
+        pytest.param(
+            {"interference_sensitive": False, "metric": "task-clock"},
+            False,
+            (),
+            "#1751",
+            id="cpu-time",
+        ),
+        pytest.param(
+            {"interference_sensitive": False}, True, (), "#1613", id="fallback-host"
+        ),
+        pytest.param(
+            {"interference_sensitive": False},
+            False,
+            ("owner",),
+            "owner",
+            id="short-replay-read",
+        ),
+        pytest.param({}, True, ("owner",), "#1751,#1613,owner", id="all-three"),
+    ],
+)
+def test_a_row_stays_provisional_until_each_condition_closes(
+    meta: dict, fallback: bool, added: tuple[str, ...], until: str
+) -> None:
+    arm = bt.Arm("W1/a", [1.0], {"metric": "instructions", **meta}, until=added)
+    got = bt.row(arm, {}, bt.Run(fallback_host=fallback))
+    assert (got["standing"], got["until"]) == (
+        "provisional" if until else "settled",
+        until,
+    )
+
+
+@pytest.mark.parametrize(
+    ("counts", "cold", "expected"),
+    [
+        pytest.param((10, 12, 11), None, "11", id="median"),
+        pytest.param((10, 11), None, "10.5", id="even-count"),
+        pytest.param((10, None, 12), None, "", id="a-read-without-one"),
+        pytest.param((), None, "", id="none-reported"),
+        pytest.param((10, 12, 11), True, "", id="cold-row"),
+        pytest.param((True, 12, 11), None, "", id="a-bool-is-not-a-count"),
+    ],
+)
+def test_the_warm_count_is_the_reads_median(
+    counts: tuple, cold: bool | None, expected: str
+) -> None:
+    meta = {} if cold is None else {"cold": cold}
+    assert bt.warm_count(bt.Arm("W1/a", [1.0], meta, warm_counts=counts)) == expected
+
+
+@pytest.mark.parametrize(
+    ("meta", "gungraun", "expected"),
+    [
+        pytest.param({"view_id": "v1"}, True, "v1", id="observed"),
+        pytest.param({bt.STATIC_VIEW: "v2"}, True, "v2", id="static"),
+        pytest.param({"view_id": "none"}, True, "none", id="no-byte-view"),
+        pytest.param({}, True, "", id="harness-reported-none-unknown"),
+        pytest.param({}, False, "none", id="extra-row-has-no-view"),
+    ],
+)
+def test_a_view_id_is_none_or_unknown(
+    meta: dict, gungraun: bool, expected: str
+) -> None:
+    assert bt.view_id(meta, gungraun=gungraun) == expected
+
+
+_KNOWN = {
+    "expect": 1,
+    "state_digest": "s",
+    "end_state_digest": "e",
+    "cold": False,
+    "resettable": True,
+    "view_id": "none",
+}
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "reasons"),
+    [
+        pytest.param(_KNOWN, _KNOWN, [], id="all-known"),
+        pytest.param(
+            {k: v for k, v in _KNOWN.items() if k != "state_digest"},
+            {k: v for k, v in _KNOWN.items() if k != "state_digest"},
+            ["start state digest unknown on before and after"],
+            id="both-missing-is-never-equal",
+        ),
+        pytest.param(
+            _KNOWN,
+            {**_KNOWN, "view_id": None},
+            ["view id unknown on after"],
+            id="view-id",
+        ),
+        pytest.param(
+            {**_KNOWN, "cold": None, "expect": None},
+            _KNOWN,
+            ["expected digest unknown on before", "cold flag unknown on before"],
+            id="older-harness",
+        ),
+    ],
+)
+def test_an_unreported_field_is_unknown_on_its_side(
+    before: dict, after: dict, reasons: list[str]
+) -> None:
+    assert br.unknown(before, after) == reasons
 
 
 @pytest.mark.parametrize(
@@ -1404,8 +1520,9 @@ def test_a_net_row_is_gated_on_its_net_floor(
 
 
 def test_build_floor_overlay_free_bundle_writes_the_baseline(
-    repo: Path, tmp_path: Path
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setenv(br.JOB_ENV, "73e764ab")
     before = _commit(
         repo,
         {"W1/a": 100.0, "W1/ctl": 50.0},
@@ -1431,10 +1548,36 @@ def test_build_floor_overlay_free_bundle_writes_the_baseline(
         "-10.000",
     )
     assert (row["verdict"], row["gate"]) == ("win", "gated")
+    assert row["status"].endswith(f"({br.WARM_UNCHECKED})")
+    assert br.WARM_UNCHECKED not in _table(text)["W1/ctl"]["status"]
     written = _table((out / "performance.tsv").read_text(encoding="utf-8"))
     assert list(next(iter(written.values()))) == list(bt.COLUMNS)
     assert set(written) == {"W1/a", "W1/ctl", "W2/new", "W0/old"}
     baseline = written["W1/a"]
+    assert baseline["job_id"] == "73e764ab"
+    assert re.fullmatch(r"\d{8}T\d{6}Z-[0-9a-f]{6}", baseline["run_id"])
+    assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", baseline["started_at"])
+    assert {written[i]["run_id"] for i in ("W1/a", "W1/ctl", "W2/new")} == {
+        baseline["run_id"]
+    }
+    # A command row has no byte view and declares no interference sensitivity.
+    assert (baseline["view_id"], baseline["standing"], baseline["until"]) == (
+        "none",
+        "provisional",
+        "#1751",
+    )
+    log = json.loads(
+        (out / br.READS_DIR / f"{baseline['run_id']}.json").read_text(encoding="utf-8")
+    )
+    assert (log["job_id"], log["fallback_host"]) == ("73e764ab", False)
+    reads = [r for r in log["reads"] if r["id"] == "W1/a"]
+    # Two ABBA blocks, then each floor rebuild once a block, in run order.
+    assert [r["side"] for r in reads] == [
+        *("before", "after", "after", "before", *bb.FLOOR_SIDES) * 2
+    ]
+    assert [r["seq"] for r in reads] == sorted(r["seq"] for r in reads)
+    assert {r["revision"] for r in reads if r["side"] == "after"} == {after[:12]}
+    assert {r["value"] for r in reads if r["side"] == "after"} == {90.0}
     assert (baseline["median"], baseline["workload"], baseline["allocator"]) == (
         "90.0",
         "W1",

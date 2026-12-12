@@ -22,10 +22,12 @@ import csv
 import io
 import json
 import os
+import secrets
 import statistics
 from collections import defaultdict
 from collections.abc import Iterator, Mapping, Sequence
-from dataclasses import dataclass, field, replace
+from dataclasses import asdict, dataclass, field, replace
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -87,8 +89,9 @@ SPLIT = "inconclusive (halves split, rerun)"
 NEAR_FLOOR = "near build floor: recheck"
 RECHECK_NEUTRAL = "neutral (recheck inside the larger floor)"
 RECHECK_REVERSED = "inconclusive (recheck reversed, remeasure the build floor)"
-# The inventory's view id, kept apart from the one teardown observed.
-STATIC_VIEW = "static_view_id"
+STATIC_VIEW = bench_tsv.STATIC_VIEW
+# Until the warm-count rule (benchmarks.md, Measurement) is applied, a win says so.
+WARM_UNCHECKED = "warm-count check not run, #1144"
 # Observed fields that must match across the sides for the arm to compare.
 COMPARABLE = (
     # ``digest`` is the run's sum, which moves with N, so only ``expect`` compares.
@@ -100,7 +103,16 @@ COMPARABLE = (
     ("host", "host"),
     ("schedule", "call schedule"),
 )
-NO_VIEW = "none"
+# Observed fields a Gungraun arm must report on both sides, else the row is unknown.
+KNOWN = (
+    ("expect", "expected digest"),
+    ("state_digest", "start state digest"),
+    ("end_state_digest", "end state digest"),
+    ("cold", "cold flag"),
+    ("resettable", "resettable flag"),
+)
+JOB_ENV = "HYPERI_JOB_ID"
+READS_DIR = "performance-reads"
 DIFFERS = "fingerprint differs"
 INCOMPARABLE = "incomparable"
 NEW_BASELINE = "new baseline, owner's disposition"
@@ -542,13 +554,26 @@ def _field(meta: Mapping[str, Any], key: str) -> str:
     return "" if value is None else str(value)
 
 
-def view_id(meta: Mapping[str, Any]) -> str:
-    """Return the arm's view id, observed before static, ``none`` when it has none."""
-    for key in ("view_id", STATIC_VIEW):
-        value = _field(meta, key)
-        if value:
-            return value
-    return NO_VIEW
+def unknown(before: Mapping[str, Any], after: Mapping[str, Any]) -> list[str]:
+    """Return each field a Gungraun arm leaves unreported, with the sides missing it.
+
+    An unreported value is never equal to anything, so the row can't be judged.
+    """
+    sides = {"before": before, "after": after}
+    reasons = []
+    for key, name in (*KNOWN, ("view_id", "view id")):
+        missing = [
+            side
+            for side, meta in sides.items()
+            if not (
+                bench_tsv.view_id(meta, gungraun=True)
+                if key == "view_id"
+                else _field(meta, key)
+            )
+        ]
+        if missing:
+            reasons.append(f"{name} unknown on {_sides(missing)}")
+    return reasons
 
 
 def incomparable(before: Mapping[str, Any], after: Mapping[str, Any]) -> list[str]:
@@ -697,6 +722,10 @@ class _Runs:
     ticks: dict[str, dict[str, list[Cpus | None]]]
     # Each read's host, beside its ticks, None when it has none.
     hosts: dict[str, dict[str, list[Mapping[str, str] | None]]]
+    # Each read's warm count, beside its ticks, None when it has none.
+    warm: dict[str, dict[str, list[object]]]
+    # Each read's place in the run order, counted across every side.
+    seq: dict[str, dict[str, list[int]]]
 
 
 def host_rules(
@@ -864,8 +893,12 @@ def _run_all(
     sides: Sequence[str],
     repeats: int,
     order: Sequence[str] | None = None,
+    start: int = 0,
 ) -> _Runs:
-    """Run each side ``repeats`` times in ``order``, ABBA then the floors by default."""
+    """Run each side ``repeats`` times in ``order``, ABBA then the floors by default.
+
+    Each read's place in the run order counts on from ``start``.
+    """
     blocks = {side: _block(out / side) for side in sides}
     if order is None:
         order = (*ABBA, *(side for side in sides if side not in SIDES))
@@ -877,14 +910,22 @@ def _run_all(
         observed={side: set() for side in sides},
         ticks={side: defaultdict(list) for side in sides},
         hosts={side: defaultdict(list) for side in sides},
+        warm={side: defaultdict(list) for side in sides},
+        seq={side: defaultdict(list) for side in sides},
     )
+    count = start
     for _ in range(repeats):
         for side in order:
             run = run_side(out / side, blocks[side])
+            count += 1
             for row_id, value in run.values.items():
                 runs.values[side][row_id].append(value)
                 runs.ticks[side][row_id].append(run.ticks.get(row_id))
                 runs.hosts[side][row_id].append(run.hosts.get(row_id))
+                runs.warm[side][row_id].append(
+                    run.meta.get(row_id, {}).get("warm_count")
+                )
+                runs.seq[side][row_id].append(count)
             for row_id, fingerprint in run.fingerprints.items():
                 runs.prints[side][row_id].add(fingerprint)
             for row_id, meta in run.meta.items():
@@ -947,6 +988,7 @@ def _compare(
     allow_no_fingerprint: bool,
     first: bool,
     steady: set[str] | None = None,
+    gungraun: frozenset[str] = frozenset(),
 ) -> _Compared:
     """Compare one arm, or on a first baseline read the AFTER side alone.
 
@@ -954,7 +996,9 @@ def _compare(
     arm gets a net row too, judged on its reads less the sink arm's. Each is
     gated on the larger of its own noise floor and the one in ``committed``, the
     BEFORE side's baseline TSV. A fingerprint that differs fails the arm only
-    when its source is in ``steady``, and otherwise makes it a new baseline.
+    when its source is in ``steady``, and otherwise makes it a new baseline. An
+    arm from a source in ``gungraun`` must report every ``KNOWN`` field and its
+    view id on both sides, or its rows are inconclusive.
     """
     sides = (*SIDES, *floors)
     gross = {side: runs.values[side].get(arm.id, []) for side in sides}
@@ -990,6 +1034,8 @@ def _compare(
         and str(meta.get("source")) not in (steady or set())
     )
     failed = failed and not rescheduled
+    harness = str(meta.get("source")) in gungraun
+    warm = tuple(runs.warm["after"].get(arm.id, []))
     shared = {
         "id": arm.id,
         "status": f"{status} (first baseline)" if first and not failed else status,
@@ -1001,17 +1047,23 @@ def _compare(
         "build_floor": _pct(build),
         "fingerprint": fingerprint,
         "expect_after": bench_tsv.expected_digest(meta),
-        "view_id_after": view_id(meta),
+        "view_id_after": bench_tsv.view_id(meta, gungraun=harness),
     }
     if not first:
         before_meta = runs.meta["before"].get(arm.id, {})
         shared |= {
             "expect_before": bench_tsv.expected_digest(before_meta),
-            "view_id_before": view_id(before_meta),
+            "view_id_before": bench_tsv.view_id(before_meta, gungraun=harness),
         }
     whole = shared | {"row_kind": bench_tsv.WHOLE, "gate": gate(noise, build)}
     judged = [(whole, gross, noise, build, False)]
-    baseline = [_baseline_arm(arm, gross, meta, own, build, first=first)]
+    baseline = [
+        replace(
+            _baseline_arm(arm, gross, meta, own, build, first=first),
+            warm_counts=warm,
+            gungraun=harness,
+        )
+    ]
     if sink_reads is not None:
         sink_floor = committed.get(str(meta.get("sink_arm")))
         net = _net_floor(
@@ -1035,6 +1087,8 @@ def _compare(
                 noise_floor=_pct(spread_pct(got["after"])),
                 row_kind=bench_tsv.NET,
                 net_sink=sink_columns["sink_arm"],
+                warm_counts=warm,
+                gungraun=harness,
             )
         )
     lines = []
@@ -1050,14 +1104,18 @@ def _compare(
                 (own, before_floor),
                 rescheduled=rescheduled,
                 net=is_net,
+                harness=harness,
             )
             if not paired:
                 failed, baseline = True, []
                 continue
             if _new_baseline(line):
                 continue
-        if not failed:
-            _apply_ticks(line, arm.id, meta, runs, compared_sides, net=is_net)
+        if failed:
+            continue
+        provisional = _apply_ticks(line, arm.id, meta, runs, compared_sides, net=is_net)
+        if provisional and is_net and len(baseline) > 1:
+            baseline[1] = replace(baseline[1], until=(bench_tsv.OWNER,))
     return _Compared(lines, failed, baseline)
 
 
@@ -1074,11 +1132,13 @@ def _judge(
     *,
     rescheduled: bool,
     net: bool,
+    harness: bool = False,
 ) -> bool:
     """Write one row's verdict, False when its reads don't pair.
 
     ``judged`` is the reads with the noise and build floors they're gated on,
     and ``own_floors`` the arm's after-read spread and committed noise floor.
+    A ``harness`` arm missing a ``KNOWN`` field or its view id is inconclusive.
     """
     reads, noise, build = judged
     own, before_floor = own_floors
@@ -1098,6 +1158,10 @@ def _judge(
     except ValueError as exc:
         line["status"] = str(exc)
         return False
+    gaps = unknown(before_meta, meta) if harness else []
+    if gaps:
+        line["verdict"] = f"inconclusive ({'; '.join(gaps)})"
+        return True
     rise = floor_rise(own, before_floor)
     if rise is not None:
         line["verdict"] = rise
@@ -1122,12 +1186,13 @@ def _apply_ticks(
     sides: Sequence[str],
     *,
     net: bool,
-) -> None:
+) -> bool:
     """Make the row inconclusive or provisional on its reads' ticks, and note why.
 
     A side whose harness predates ``cpus`` is left out of the tick checks, and a
     CPU-time row read on one gets no verdict. An unreadable or missing host
-    makes the row inconclusive whatever the ticks show.
+    makes the row inconclusive whatever the ticks show. Returns whether the
+    row's verdict was left provisional.
     """
     hosts = host_rules(
         {
@@ -1158,14 +1223,19 @@ def _apply_ticks(
         notes.insert(0, f"no tick data: harness predates cpus on {_sides(old)}")
     if notes:
         line["status"] += f" ({'; '.join(notes)})"
+    left = False
     if reason is not None:
         line["verdict"] = reason
     elif provisional and line.get("verdict"):
         line["verdict"] += provisional
+        left = True
     if old and not _counts_instructions(meta):
         line["verdict"] = "not judged (no tick data: harness predates cpus)"
+        left = False
     if hosts:
         line["verdict"] = f"inconclusive ({'; '.join(hosts)})"
+        left = False
+    return left
 
 
 def _baseline_arm(
@@ -1380,6 +1450,67 @@ def _recheck(line: dict[str, str], runs: _Runs, larger: float, verdict: str) -> 
         line["verdict"] = recheck_verdict(first, deltas.median, larger, verdict)
 
 
+def _is_win(verdict: str) -> bool:
+    return verdict.startswith("win") or "(win" in verdict
+
+
+def read_log(
+    out: Path,
+    run: bench_tsv.Run,
+    runs: _Runs,
+    sink_ids: set[str],
+    gungraun: frozenset[str],
+) -> dict[str, Any]:
+    """Return the run's provenance and every read it took, in run order.
+
+    Each read is keyed by revision, arm, metric and row kind. A net read is its
+    arm's read less its sink arm's from the same run.
+    """
+    reads: list[dict[str, Any]] = []
+    for side, values in runs.values.items():
+        revision = str(_manifest(out / side).get("commit", ""))[:12]
+        for row_id, got in values.items():
+            meta = runs.meta[side].get(row_id, {})
+            harness = str(meta.get("source")) in gungraun
+            metric = str(meta.get("metric") or ("instructions" if harness else ""))
+            kind = bench_tsv.SINK if row_id in sink_ids else bench_tsv.WHOLE
+            sink = str(meta.get("sink_arm") or "")
+            taken = values.get(sink, []) if "instructions" in metric else []
+            for index, value in enumerate(got):
+                read = {
+                    "seq": runs.seq[side][row_id][index],
+                    "side": side,
+                    "revision": revision,
+                    "id": row_id,
+                    "metric": metric,
+                    "row_kind": kind,
+                    "value": value,
+                    "warm_count": runs.warm[side][row_id][index],
+                    "cpus": runs.ticks[side][row_id][index],
+                    "host": runs.hosts[side][row_id][index],
+                }
+                reads.append(read)
+                if sink and len(taken) == len(got):
+                    reads.append(
+                        read
+                        | {
+                            "row_kind": bench_tsv.NET,
+                            "net_sink": sink,
+                            "value": value - taken[index],
+                        }
+                    )
+    reads.sort(key=lambda r: (r["seq"], r["id"], r["row_kind"]))
+    return {**asdict(run), "reads": reads}
+
+
+def _save_reads(out: Path, run: bench_tsv.Run, log: Mapping[str, Any]) -> None:
+    reads_dir = out / READS_DIR
+    reads_dir.mkdir(exist_ok=True)
+    (reads_dir / f"{run.run_id}.json").write_text(
+        json.dumps(log, indent=1) + "\n", encoding="utf-8", newline="\n"
+    )
+
+
 def _drop(arms: list[Arm], drops: Mapping[str, str]) -> list[Arm]:
     unknown = sorted(set(drops) - {a.id for a in arms})
     if unknown:
@@ -1400,6 +1531,7 @@ def reuse(
     host_class: str = "",
     drops: Mapping[str, str] | None = None,
     first_baseline: bool = False,
+    fallback_host: bool = False,
 ) -> tuple[int, str]:
     """Run the bundle in ``out`` and return the exit code and the comparison TSV.
 
@@ -1422,8 +1554,21 @@ def reuse(
     row near its build floor (``near_floor``) is labelled, or settled by one
     more ABBA pass when the bundle holds the recheck rebuilds. A comparison with
     no failure writes ``out/performance.tsv``: the AFTER side as baseline rows
-    for the owner to commit.
+    for the owner to commit. Every run that reads writes its ordered reads to
+    ``out/performance-reads/<run_id>.json``, failed or not, for the owner to
+    commit beside the TSV when a row or a disposition cites it.
+    ``fallback_host`` marks a run on a build mule, which keeps every row
+    provisional.
     """
+    started = datetime.now(UTC)
+    run = bench_tsv.Run(
+        run_id=f"{started:%Y%m%dT%H%M%SZ}-{secrets.token_hex(3)}",
+        job_id=os.environ.get(JOB_ENV, ""),
+        started_at=started.strftime("%Y-%m-%dT%H:%M:%SZ"),
+        host_class=host_class,
+        load_1m=os.getloadavg()[0],
+        fallback_host=fallback_host,
+    )
     drops = dict(drops or {})
     if repeats is None:
         repeats = FIRST_BASELINE_REPEATS if first_baseline else REPEATS
@@ -1442,7 +1587,6 @@ def reuse(
             f" {', '.join(unlocked)}, so the build can't be reproduced"
         )
         return 1, ""
-    load_1m = os.getloadavg()[0]
     lines: list[dict[str, str]] = []
     arms: list[Arm] = []
     committed: dict[str, float] = {}
@@ -1463,6 +1607,7 @@ def reuse(
         return 1, ""
     manifests = {side: _manifest(out / side) for side in SIDES}
     steady = steady_sources(manifests)
+    gungraun = frozenset(manifests["after"].get("feature_digests") or {})
     failed = len(lines)
     baseline: list[bench_tsv.Arm] = []
     sink_ids = {
@@ -1489,6 +1634,7 @@ def reuse(
             allow_no_fingerprint=allow_no_fingerprint,
             first=first_baseline,
             steady=steady,
+            gungraun=gungraun,
         )
         lines += compared.lines
         failed += compared.failed
@@ -1517,6 +1663,8 @@ def reuse(
                 values=runs.values["after"][i],
                 meta=runs.meta["after"].get(i, {}),
                 noise_floor=_pct(spread_pct(runs.values["after"][i])),
+                warm_counts=tuple(runs.warm["after"].get(i, [])),
+                gungraun=str(runs.meta["after"].get(i, {}).get("source")) in gungraun,
             )
             for i in extra
         ]
@@ -1537,11 +1685,14 @@ def reuse(
         larger = near_floor(line)
         if larger is not None:
             near[index] = larger
+    log = read_log(out, run, runs, sink_ids, gungraun)
+    _save_reads(out, run, log)
     recheck_runs = None
     if near and rechecks == RECHECK_SIDES:
         order = tuple(RECHECK + side for side in ABBA)
+        last = max((r["seq"] for r in log["reads"]), default=0)
         try:
-            recheck_runs = _run_all(out, rechecks, repeats, order)
+            recheck_runs = _run_all(out, rechecks, repeats, order, start=last)
         except (BenchConfigError, OSError, ValueError, KeyError) as exc:
             error(f"  bench table: recheck: {exc}")
             return 1, ""
@@ -1551,6 +1702,12 @@ def reuse(
             line["verdict"] = f"{NEAR_FLOOR} ({line['verdict']})"
         else:
             _recheck(line, recheck_runs, larger, line["verdict"])
+    for line in lines:
+        if _is_win(line.get("verdict", "")):
+            line["status"] += f" ({WARM_UNCHECKED})"
+    if recheck_runs is not None:
+        log["reads"] += read_log(out, run, recheck_runs, sink_ids, gungraun)["reads"]
+        _save_reads(out, run, log)
     buffer = io.StringIO()
     writer = csv.DictWriter(
         buffer, fieldnames=COLUMNS, delimiter="\t", lineterminator="\n", restval=""
@@ -1560,14 +1717,13 @@ def reuse(
     if failed:
         error(f"  bench table: {failed} required arm(s) missing or failed")
         return 1, buffer.getvalue()
-    host = bench_tsv.Host(host_class=host_class, load_1m=load_1m)
     rows = [
         bench_tsv.row(
             replace(a, row_kind=bench_tsv.SINK)
             if a.id in sink_ids and a.row_kind == bench_tsv.WHOLE
             else a,
             manifests["after"],
-            host,
+            run,
         )
         for a in baseline
     ]

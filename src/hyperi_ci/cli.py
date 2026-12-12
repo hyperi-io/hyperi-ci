@@ -1759,6 +1759,13 @@ def bench_table_cmd(
             help="No baseline yet: require the AFTER side's static inventory",
         ),
     ] = False,
+    fallback_host: Annotated[
+        bool,
+        typer.Option(
+            "--fallback-host",
+            help="Ran on a build mule, not the quiet mule: every row stays provisional",
+        ),
+    ] = False,
 ) -> None:
     """Build two revisions' benches the same way, into one bundle.
 
@@ -1776,8 +1783,9 @@ def bench_table_cmd(
     `--build-floor` adds two rebuilds of --before for each arm's build floor.
     `--recheck` adds both revisions rebuilt in one fresh path, which settles a
     row whose delta is under twice its build floor. A clean comparison writes DIR/performance.tsv, the AFTER side as baseline
-    rows. Older gungraun on one side builds with an overlay that moves only the
-    gungraun crates.
+    rows, and every run writes its reads to DIR/performance-reads/. Older
+    gungraun on one side builds with an overlay that moves only the gungraun
+    crates. `--fallback-host` marks a run on a build mule.
     """
     if reuse is not None:
         from hyperi_ci.languages.rust.bench_reuse import reuse as compare
@@ -1795,6 +1803,7 @@ def bench_table_cmd(
             host_class=host_class,
             drops=drops,
             first_baseline=first_baseline,
+            fallback_host=fallback_host,
         )
         if text:
             (reuse / "table.tsv").write_text(text, encoding="utf-8", newline="\n")
