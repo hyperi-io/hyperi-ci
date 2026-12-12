@@ -54,7 +54,8 @@ REPEATS = 3
 FIRST_BASELINE_REPEATS = 6
 ABBA = ("before", "after", "after", "before")
 GUNGRAUN_ARGS = ("--bench", "--default-tool=perf", "--output-format=json")
-INVENTORY = "instr-inventory.jsonl"
+# Each bench target writes its static inventory as `<target>-inventory.jsonl`.
+INVENTORY_SUFFIX = "-inventory.jsonl"
 # gungraun's perf tool keeps a benchmark's stdout, so the harness appends its
 # BENCH_ROW lines to this file in the home instead.
 ROWS = "bench-rows.jsonl"
@@ -68,6 +69,19 @@ REGRESSION_REWORK = 5.0
 # An arm with a noise or build floor over this, in percent, is ungated (section 5).
 GATE_FLOOR = 1.0
 SPLIT = "inconclusive (halves split, rerun)"
+# The inventory's view id, kept apart from the one teardown observed.
+STATIC_VIEW = "static_view_id"
+# Observed fields that must match across the sides for the arm to compare.
+COMPARABLE = (
+    ("digest", "expected digest"),
+    ("state_digest", "start state digest"),
+    ("end_state_digest", "end state digest"),
+    ("cold", "cold flag"),
+    ("resettable", "resettable flag"),
+)
+NO_VIEW = "none"
+INCOMPARABLE = "incomparable"
+NEW_BASELINE = "new baseline, owner's disposition"
 COLUMNS = (
     "id",
     "status",
@@ -93,6 +107,10 @@ COLUMNS = (
     "build_floor",
     "net_floor",
     "fingerprint",
+    "digest_before",
+    "digest_after",
+    "view_id_before",
+    "view_id_after",
     "before_revision",
     "after_revision",
     "runner_before",
@@ -343,8 +361,15 @@ def _collect(run: SideRun, source: str, lines: Sequence[str]) -> None:
     for kind, data in records(lines):
         row_id = str(data["id"])
         meta = run.meta.setdefault(row_id, {"source": source})
-        meta.update({k: v for k, v in data.items() if k not in ("record", "value")})
+        skip = (
+            ("record", "value", "view_id")
+            if kind == "inventory"
+            else ("record", "value")
+        )
+        meta.update({k: v for k, v in data.items() if k not in skip})
         if kind == "inventory":
+            if "view_id" in data:
+                meta[STATIC_VIEW] = data["view_id"]
             run.inventory.add(row_id)
             continue
         run.observed.add(row_id)
@@ -388,6 +413,8 @@ def run_side(side_dir: Path, block: BenchBlock) -> SideRun:
         home.mkdir(parents=True, exist_ok=True)
         rows = home / ROWS
         rows.unlink(missing_ok=True)
+        for stale in home.glob(f"*{INVENTORY_SUFFIX}"):
+            stale.unlink()
         cmd = [
             str(side_dir / "bin" / source.name),
             *GUNGRAUN_ARGS,
@@ -403,8 +430,7 @@ def run_side(side_dir: Path, block: BenchBlock) -> SideRun:
             raise ReuseError(
                 f"{side_dir.name}/{source.name}: gungraun exited {result.returncode}"
             )
-        inventory = home / INVENTORY
-        if inventory.is_file():
+        for inventory in sorted(home.glob(f"*{INVENTORY_SUFFIX}")):
             _collect(run, source.name, inventory_lines(inventory))
         if rows.is_file():
             _collect(run, source.name, rows.read_text(encoding="utf-8").splitlines())
@@ -421,6 +447,13 @@ def run_side(side_dir: Path, block: BenchBlock) -> SideRun:
             run.values[row_id] = value
             run.observed.add(row_id)
             run.meta.setdefault(row_id, {"source": source.name})
+    for row_id, meta in sorted(run.meta.items()):
+        static, seen = meta.get(STATIC_VIEW), meta.get("view_id")
+        if static is not None and seen is not None and str(static) != str(seen):
+            raise ReuseError(
+                f"{side_dir.name}: {row_id} observed view id {seen}, "
+                f"its static inventory says {static}"
+            )
     return run
 
 
@@ -450,6 +483,35 @@ def fingerprint_check(
         )
         return status, True, ""
     return "ok", False, next(iter(found.values()))
+
+
+def _field(meta: Mapping[str, Any], key: str) -> str:
+    value = meta.get(key)
+    if isinstance(value, bool):
+        return str(value).lower()
+    return "" if value is None else str(value)
+
+
+def view_id(meta: Mapping[str, Any]) -> str:
+    """Return the arm's view id, observed before static, ``none`` when it has none."""
+    for key in ("view_id", STATIC_VIEW):
+        value = _field(meta, key)
+        if value:
+            return value
+    return NO_VIEW
+
+
+def incomparable(before: Mapping[str, Any], after: Mapping[str, Any]) -> list[str]:
+    """Return each field that differs across the sides and makes a new baseline.
+
+    Only a field both sides report can differ: a side without it predates it.
+    """
+    reasons = []
+    for key, name in COMPARABLE:
+        old, new = _field(before, key), _field(after, key)
+        if old and new and old != new:
+            reasons.append(f"{name} differs")
+    return reasons
 
 
 def spread_pct(values: Sequence[float]) -> float | None:
@@ -708,9 +770,21 @@ def _compare(
         "build_floor": _pct(build),
         "net_floor": _pct(net),
         "fingerprint": fingerprint,
+        "digest_after": _field(meta, "digest"),
+        "view_id_after": view_id(meta),
         **sink_columns,
     }
     if not first:
+        before_meta = runs.meta["before"].get(arm.id, {})
+        line |= {
+            "digest_before": _field(before_meta, "digest"),
+            "view_id_before": view_id(before_meta),
+        }
+        reasons = incomparable(before_meta, meta)
+        if reasons:
+            line["before"] = _median(got["before"])
+            line["verdict"] = f"{INCOMPARABLE} ({', '.join(reasons)}): {NEW_BASELINE}"
+            return _Compared(line, failed, _baseline_arm(arm, gross, meta, own, build))
         try:
             line |= _delta_columns(
                 got,
@@ -724,7 +798,24 @@ def _compare(
         rise = floor_rise(own, before_floor)
         if rise is not None:
             line["verdict"] = rise
-    baseline = bench_tsv.Arm(
+        if line["view_id_before"] != line["view_id_after"]:
+            judged = line["verdict"] if sink_reads is not None else "not judged"
+            line["verdict"] = f"{judged} (view ids differ, owner's disposition)"
+    return _Compared(
+        line, failed, _baseline_arm(arm, gross, meta, own, build, first=first)
+    )
+
+
+def _baseline_arm(
+    arm: Arm,
+    gross: Mapping[str, Sequence[float]],
+    meta: Mapping[str, Any],
+    own: float | None,
+    build: float | None,
+    *,
+    first: bool = False,
+) -> bench_tsv.Arm:
+    return bench_tsv.Arm(
         id=arm.id,
         values=gross["after"],
         meta=meta,
@@ -732,7 +823,6 @@ def _compare(
         noise_floor=_pct(own),
         build_floor=_pct(build),
     )
-    return _Compared(line, failed, baseline)
 
 
 def _median(values: Sequence[float]) -> str:
@@ -901,7 +991,9 @@ def reuse(
     the required set from the AFTER side's static inventory when the BEFORE
     revision has no baseline, and fails each arm the two disagree on. When the
     bundle holds the floor rebuilds, each arm's build floor is their spread. An
-    arm naming a ``sink_arm`` is judged on its reads less that arm's. A
+    arm naming a ``sink_arm`` is judged on its reads less that arm's. An arm
+    whose ``COMPARABLE`` fields differ across the sides is a new baseline with
+    no verdict, and one whose view ids differ needs the owner's disposition. A
     comparison with no failure writes ``out/performance.tsv``: the AFTER side as
     baseline rows for the owner to commit.
     """
@@ -963,7 +1055,8 @@ def reuse(
         and abs(float(line["delta_pct"])) > float(line.get("noise_floor") or 0)
     ]
     for line in lines:
-        if drifted and line.get("verdict"):
+        verdict_text = line.get("verdict", "")
+        if drifted and verdict_text and not verdict_text.startswith(INCOMPARABLE):
             line["verdict"] = f"inconclusive (control {drifted[0]} drifted)"
     if not first_baseline:
         known = {a.id for a in arms} | set(drops)

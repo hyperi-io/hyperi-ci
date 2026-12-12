@@ -57,6 +57,14 @@ A gungraun row's id is its summary's `module_path::id` (the module path alone wh
 
 Each ABBA block gives two pairs, the first A with the first B and the second B with the second A. `delta_pct` is the median of the six pair deltas, and `pairs` keeps them raw. When the first and second pairs' medians differ by more than the noise floor, the verdict is `inconclusive (halves split, rerun)`. Drift and interference on one read a block both split the halves, and six reads a side can't tell them apart.
 
+## Comparable arms
+
+Each bench target writes its static inventory to `<target>-inventory.jsonl` in its gungraun home. The verb removes old ones before a run and reads every one after it. An observed `view_id` that differs from the inventory's fails the run.
+
+The verb compares each arm's `digest` (the expected digest), `state_digest`, `end_state_digest`, `cold` and `resettable` across the sides. A field only one side reports is no difference, because that baseline predates it. A difference between two reported values makes the arm a new baseline: its verdict reads `incomparable (...): new baseline, owner's disposition` and the run doesn't fail.
+
+`digest_before`, `digest_after`, `view_id_before` and `view_id_after` show both sides, with `none` for an arm with no view. When the view ids differ, a net row keeps its verdict with the owner's disposition added, and a whole arm reads `not judged`.
+
 ## Sink arms
 
 An arm whose output an in-process sink drops names the workload's sink-only arm in `sink_arm` (an inventory or result field). `sink_before` and `sink_after` show that arm's medians beside it. On an instruction row each read, on both sides, has the sink arm's read from the same run taken off, because a fixed sink cost shrinks the percentage. `before`, `after` and the deltas are then on the net reads, and `gross_before`, `gross_after` and `gross_delta_pct` keep the raw ones.

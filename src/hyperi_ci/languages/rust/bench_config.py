@@ -86,7 +86,7 @@ ROW_SCHEMA: dict[str, Any] = {
     },
 }
 
-# The harness's static arm list, one line an arm in instr-inventory.jsonl. No metric.
+# The harness's static arm list, one line an arm in <target>-inventory.jsonl.
 INVENTORY_SCHEMA: dict[str, Any] = {
     "type": "object",
     "required": ["id", "kind", "tool", "build_class", "n", "b", "unit", "workload"],
