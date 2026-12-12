@@ -15,7 +15,7 @@ Give the binding its own `[workspace]` table in its Cargo.toml, so a plain `carg
 What runs:
 
 - Test builds a debug wheel per binding and runs `pytest <binding>/tests` against it, in a throwaway environment holding pytest, pytest-xdist, the wheel and the binding's `test` dependency group (below). It runs on xdist workers sized like a Python project's, unless the binding's pytest config sets `-n` or `-p no:xdist`, or `test.python.parallel` is `false`. The Windows and macOS test legs run it too.
-- Each build leg adds release wheels to `dist/wheels/`. A Linux leg builds a manylinux_2_28 and a musllinux_1_2 wheel for its own arch with `maturin build --zig`. Windows and macOS legs build natively. Wheels build without the [CPU floor](rust.md#cpu-floor), because no manylinux tag can say x86-64-v3.
+- Each build leg adds release wheels to `dist/wheels/`. A Linux leg builds a manylinux_2_28 and a musllinux_1_2 wheel for its own arch with `maturin build --zig`. Windows and macOS legs build natively. Wheels build without the [CPU floor](rust.md#cpu-floor), because no manylinux tag can say x86-64-v3. A binding with its own `Cargo.lock` builds `--locked`. After a release stamp, cargo writes the new local crate versions into that lock first. Any other change it would make fails the build and leaves the committed lock in place.
 - The release uploads `dist/wheels/*.whl` to PyPI with `PYPI_TOKEN`, only with `publish: true`, and only when every wheel carries the release version.
 
 Wheels never reach GitHub Releases or R2, because the binary publisher reads only the top level of `dist/`. maturin is pinned in `src/hyperi_ci/config/versions.yaml` and runs through `uvx`, so it never joins your project's dependencies.

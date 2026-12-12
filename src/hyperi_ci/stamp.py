@@ -24,13 +24,16 @@ import shlex
 import tomllib
 from pathlib import Path, PurePosixPath
 
-from hyperi_ci.common import error, info, run_cmd, warn
+from hyperi_ci.common import error, export_env, info, run_cmd, warn
 from hyperi_ci.config import CIConfig, load_config
 from hyperi_ci.detect import detect_language
 
 # Env form of `stamp-version --no-stamp-cmd`, ignored rather than rejected by a
 # CLI too old to know the flag.
 SKIP_STAMP_CMD_ENV = "HYPERCI_STAMP_SKIP_CMD"
+
+# Set for the rest of the job once the manifests carry the release version.
+STAMPED_ENV = "HYPERCI_STAMPED_VERSION"
 
 
 class StampError(Exception):
@@ -285,5 +288,7 @@ def stamp_version(
 
     if not run_stamp_cmd:
         info("Not running release.stamp_cmd: --no-stamp-cmd")
-        return 0
-    return _run_stamp_command(root)
+    elif _run_stamp_command(root) != 0:
+        return 1
+    export_env({STAMPED_ENV: version})
+    return 0

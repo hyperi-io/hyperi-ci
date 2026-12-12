@@ -25,6 +25,7 @@ from hyperi_ci.container import stage as container_stage
 from hyperi_ci.languages import quality_common
 from hyperi_ci.languages.tiering import TIER_EXPORT_ENV
 from hyperi_ci.memory_scope import SCOPE_ENV
+from hyperi_ci.stamp import STAMPED_ENV
 
 
 @functools.cache
@@ -304,6 +305,12 @@ def no_inherited_quality_mode(monkeypatch: pytest.MonkeyPatch) -> None:
 def no_exported_test_tier(monkeypatch: pytest.MonkeyPatch) -> None:
     """Undo the tier ``stage_test`` exports, which the config cascade reads back."""
     monkeypatch.delenv(TIER_EXPORT_ENV, raising=False)
+
+
+@pytest.fixture(autouse=True)
+def no_stamped_version(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Undo the signal ``stamp_version`` exports, which turns the binding lock refresh on."""
+    monkeypatch.delenv(STAMPED_ENV, raising=False)
 
 
 @pytest.fixture(autouse=True)
