@@ -3,6 +3,16 @@
 Rendered by CI and committed back at the end of a release -- do not edit by
 hand. Release notes also appear on the GitHub Releases page, one per tag.
 
+## [2.17.43](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.42...v2.17.43) (2026-12-12)
+
+### Bug Fixes
+
+* **bench:** check host, expected digest and schedule on reuse ([e975e7f](https://github.com/hyperi-io/hyperi-ci/commit/e975e7f3b64df3158451c67cf072c9ffae60ee1e))
+* **bench:** compare the host each side ran on ([6cc182f](https://github.com/hyperi-io/hyperi-ci/commit/6cc182f8ec47c76e873cd2f39ad134590ccf9db5))
+* **bench:** handle a side whose harness writes no cpus ([1f9f20e](https://github.com/hyperi-io/hyperi-ci/commit/1f9f20e9448b8ae717b50aec675c021dfae6fbe6))
+* **bench:** label a moved selection as a new baseline ([a35f883](https://github.com/hyperi-io/hyperi-ci/commit/a35f883ac9d45957e17879a811b2d534b8946b85))
+* **quality:** lint Linux-only bench arms with clippy ([410e284](https://github.com/hyperi-io/hyperi-ci/commit/410e28441ab31bfd7049234a462c87c460a7bf06))
+
 ## [2.17.42](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.41...v2.17.42) (2026-12-12)
 
 ### Bug Fixes
