@@ -280,7 +280,7 @@ def _is_phantom(repo: str, run: dict, env: dict[str, str] | None) -> bool:
     created = run.get("createdAt")
     if run["status"] != "queued" or not created:
         return False
-    started = datetime.datetime.fromisoformat(created)
+    started = datetime.datetime.fromisoformat(created).astimezone(datetime.UTC)
     if datetime.datetime.now(datetime.UTC) - started < PHANTOM_AFTER:
         return False
     result = _run(
