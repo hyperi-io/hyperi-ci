@@ -61,7 +61,7 @@ Each ABBA block gives two pairs, the first A with the first B and the second B w
 
 Each arm's `observed` or `result` BENCH_ROW carries a `fingerprint` of the input it read, any JSON scalar compared as text. An arm fails when one side's repeats disagree, or when a side reports none. `--allow-no-fingerprint` passes the last case with a status note, for a repo that doesn't emit one yet.
 
-Two sides that report different fingerprints fail the arm only when the fixtures hash and the source's selection tree match across the sides. Otherwise the code that picks the input changed, and the verdict reads `incomparable (schedule changed): new baseline, owner's disposition`. Each side's manifest records `selection_trees`, the git tree id per gungraun source of the directory holding its bench target: the crate's directory for a workspace member, `benches/<target>` (or its single file) for the root package. A `command` source's is null, so a mismatch there is always a new baseline.
+Two sides that report different fingerprints fail the arm only when the fixtures hash and the source's selection tree match across the sides. Otherwise the code that picks the input changed, and the verdict reads `schedule changed: new baseline`. With another difference beside it, the verdict lists both under `incomparable (...)`. Each side's manifest records `selection_trees`, the git tree id per gungraun source of the directory holding its bench target: the crate's directory for a workspace member, `benches/<target>` (or its single file) for the root package. A `command` source's is null, so a mismatch there is always a new baseline.
 
 ## Comparable arms
 
@@ -71,7 +71,7 @@ The verb compares each arm's `expect`, `state_digest`, `end_state_digest`, `cold
 
 `host` is an object of `hostname`, `cpu_model` and `kernel`, all strings. A side with no `host` ran in the same job as the other, so it shares that host. An empty part is one the harness couldn't read, and makes the row inconclusive with no rerun, naming the part: `host unreadable (cpu_model) on before`. An observed row with `cpus` but no `host` is malformed and does the same.
 
-`expect_before` and `expect_after` show both sides' expected digests, and the baseline keeps the AFTER side's in its `expect` column. An older baseline's `digest` column reads as `expect`. `view_id_before` and `view_id_after` show both view ids, with `none` for an arm with no view. When the view ids differ, a net row keeps its verdict with the owner's disposition added, and a whole arm reads `not judged`.
+`expect_before` and `expect_after` show both sides' expected digests, and the baseline keeps the AFTER side's in its `expect` column. An older baseline's `digest` column held the run's sum, so it's dropped and `expect` reads empty. `view_id_before` and `view_id_after` show both view ids, with `none` for an arm with no view. When the view ids differ, a net row keeps its verdict with the owner's disposition added, and a whole arm reads `not judged`.
 
 ## Sink arms
 

@@ -102,8 +102,11 @@ def _text(value: object) -> str:
 
 
 def expected_digest(meta: Mapping[str, object]) -> str:
-    """Return the arm's expected digest, or a harness older than ``expect``'s digest."""
-    return _text(meta["expect"] if "expect" in meta else meta.get("digest"))
+    """Return the arm's expected digest, empty from a harness older than ``expect``.
+
+    An older harness's ``digest`` is the run's sum, which moves with N.
+    """
+    return _text(meta.get("expect"))
 
 
 def _mapping(value: object) -> Mapping[str, object]:
@@ -154,16 +157,17 @@ def row(arm: Arm, manifest: Mapping[str, object], host: Host) -> dict[str, str]:
 def read_rows(baseline: Path) -> list[dict[str, str]]:
     """Return the baseline TSV's rows, none when the file is absent.
 
-    An older baseline's ``digest`` column held the expected digest, so it reads
-    as ``expect``.
+    An older baseline's ``digest`` column held the run's sum, not an expected
+    digest, so it's dropped and ``expect`` reads empty.
     """
     if not baseline.is_file():
         return []
     with baseline.open(encoding="utf-8", newline="") as handle:
         rows = list(csv.DictReader(handle, delimiter="\t"))
     for r in rows:
-        if "expect" not in r and "digest" in r:
-            r["expect"] = r.pop("digest")
+        if "expect" not in r:
+            r.pop("digest", None)
+            r["expect"] = ""
     return rows
 
 

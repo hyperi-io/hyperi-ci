@@ -97,6 +97,7 @@ NO_VIEW = "none"
 DIFFERS = "fingerprint differs"
 INCOMPARABLE = "incomparable"
 NEW_BASELINE = "new baseline, owner's disposition"
+RESCHEDULED = "schedule changed: new baseline"
 COLUMNS = (
     "id",
     "status",
@@ -1004,11 +1005,15 @@ def _compare(
             "expect_before": bench_tsv.expected_digest(before_meta),
             "view_id_before": view_id(before_meta),
         }
-        reasons = ["schedule changed"] if rescheduled else []
-        reasons += incomparable(before_meta, meta)
+        others = incomparable(before_meta, meta)
+        reasons = ["schedule changed", *others] if rescheduled else others
         if reasons:
             line["before"] = _median(got["before"])
-            line["verdict"] = f"{INCOMPARABLE} ({', '.join(reasons)}): {NEW_BASELINE}"
+            line["verdict"] = (
+                RESCHEDULED
+                if not others
+                else f"{INCOMPARABLE} ({', '.join(reasons)}): {NEW_BASELINE}"
+            )
             return _Compared(line, failed, _baseline_arm(arm, gross, meta, own, build))
         try:
             line |= _delta_columns(
@@ -1360,7 +1365,8 @@ def reuse(
     ]
     for line in lines:
         verdict_text = line.get("verdict", "")
-        if drifted and verdict_text and not verdict_text.startswith(INCOMPARABLE):
+        new_baseline = verdict_text.startswith((INCOMPARABLE, RESCHEDULED))
+        if drifted and verdict_text and not new_baseline:
             line["verdict"] = f"inconclusive (control {drifted[0]} drifted)"
     if not first_baseline:
         known = {a.id for a in arms} | set(drops)
