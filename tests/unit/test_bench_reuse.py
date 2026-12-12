@@ -18,6 +18,7 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
+from hyperi_ci import common
 from hyperi_ci.cli import app
 from hyperi_ci.languages.rust import bench_bundle as bb
 from hyperi_ci.languages.rust import bench_load as bl
@@ -2444,8 +2445,9 @@ call = len((side / "calls.log").read_text().splitlines())
 keys = {"W1/a": "instr::app::f::a", "W1/c": "instr::app::f::c"}
 wanted = pattern.replace("\\\\", "")
 run = [i for i, k in keys.items() if not pattern or k == wanted]
+ns = {"W1/a": 4, "W1/c": fake.get("cold_n", 1)}
 inventory = [{"id": i, "kind": "w", "tool": "gungraun", "build_class": "bench",
-              "n": 4, "b": 1, "unit": "record", "workload": "W1", "bench_key": k}
+              "n": ns[i], "b": 1, "unit": "record", "workload": "W1", "bench_key": k}
              for i, k in keys.items()]
 (home / "app-inventory.jsonl").write_text(
     "".join(json.dumps(r) + "\\n" for r in inventory))
@@ -2460,7 +2462,7 @@ for row_id in run:
     with open(os.environ["BENCH_ROWS_FILE"], "a") as rows:
         rows.write("BENCH_ROW " + json.dumps(observed) + "\\n")
     module, _, bench_id = keys[row_id].rpartition("::")
-    metrics = {"instructions:u": {"values": {"new": {"value": 400 + 4 * call}}}}
+    metrics = {"instructions:u": {"values": {"new": {"value": ns[row_id] * (100 + call)}}}}
     print(json.dumps({"module_path": module, "id": bench_id, "profiles": [
         {"tool": "Perf", "data": {"parts": [{"metrics": metrics}]}}]}))
 """
@@ -2511,6 +2513,59 @@ def test_a_cold_arm_calibrates_p_on_its_own_processes(
     assert run.values["W1/a"] == 101
     assert run.ticks["W1/c"] == [_cpu(ticks * processes, busy=processes)]
     assert run.fingerprints["W1/c"] == "f1"
+
+
+@pytest.mark.parametrize(
+    ("meta", "shown"),
+    [
+        pytest.param({"n": 1}, None, id="one"),
+        pytest.param({"n": 2}, "2", id="two"),
+        pytest.param({"n": 4}, "4", id="four"),
+        pytest.param({"n": 0}, "0", id="zero"),
+        pytest.param({"n": True}, "true", id="bool-true"),
+        pytest.param({"n": 1.0}, "1.0", id="float-one"),
+        pytest.param({"n": "1"}, '"1"', id="string-one"),
+        pytest.param({"n": None}, "null", id="null"),
+        pytest.param({}, "null", id="missing"),
+    ],
+)
+def test_only_the_integer_1_is_a_cold_n(meta: dict, shown: str | None) -> None:
+    if shown is None:
+        br.check_cold_n("W1/c", meta)
+        return
+    with pytest.raises(br.ReuseError) as caught:
+        br.check_cold_n("W1/c", meta)
+    assert str(caught.value) == f"W1/c is cold with n {shown}: a cold arm runs n 1"
+
+
+def test_a_cold_arm_with_n_4_fails_before_any_read(tmp_path: Path) -> None:
+    side = _cold_side(tmp_path, ticks=400, cold_n=4)
+    with pytest.raises(br.ReuseError) as caught:
+        br.run_side(side, br._block(side), br.ColdPlan())
+    assert str(caught.value) == "W1/c is cold with n 4: a cold arm runs n 1"
+    assert _calls(side) == [""]
+
+
+@pytest.mark.parametrize(
+    ("arms", "cold", "proof_why", "expected"),
+    [
+        pytest.param(["a", "b"], set(), "", {}, id="neither"),
+        pytest.param(["a", "b"], {"b"}, "", {"b": br.COLD_SHORT}, id="cold-only"),
+        pytest.param(
+            ["a", "b"],
+            {"b"},
+            "no proof",
+            {"a": "no proof", "b": "no proof"},
+            id="proof",
+        ),
+        pytest.param([], {"c"}, "", {"c": br.COLD_SHORT}, id="cold-arm-not-listed"),
+        pytest.param([], set(), "no proof", {}, id="no-arms"),
+    ],
+)
+def test_an_arm_is_unconfirmed_without_a_proof_or_when_cold_stops(
+    arms: list[str], cold: set[str], proof_why: str, expected: dict[str, str]
+) -> None:
+    assert br.unconfirmed_arms(arms, cold, proof_why) == expected
 
 
 def test_a_cold_arm_reuses_the_recorded_p(tmp_path: Path) -> None:
@@ -2758,6 +2813,8 @@ def _harness_lock(*versions: str) -> str:
 def test_reuse_reads_the_setup_proof_once_on_after(
     repo: Path,
     tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
     fake: dict | None,
     verdict: str | None,
     floor: dict,
@@ -2784,6 +2841,8 @@ def test_reuse_reads_the_setup_proof_once_on_after(
         bb.write_sums(out / "after")
         if drop:
             (out / "after" / bb.PROOF / bb.PROOF).unlink()
+    monkeypatch.setattr(common, "is_github_actions", lambda: True)
+    capsys.readouterr()
     rc, text = br.reuse(out, repeats=1)
     assert rc == 0
     got = _table(text)["W1/a"]["verdict"]
@@ -2792,6 +2851,15 @@ def test_reuse_reads_the_setup_proof_once_on_after(
     (reads,) = (out / br.READS_DIR).glob("*.json")
     log = json.loads(reads.read_text(encoding="utf-8"))
     assert {k: log[k] for k in ("counter_floor", "burnt_floor") if k in log} == floor
+    assert (out / "performance.tsv").exists() == (verdict is None)
+    notes = [
+        line
+        for line in capsys.readouterr().out.splitlines()
+        if line.startswith("::warning title=hyperi-ci bench unconfirmed::")
+    ]
+    why = verdict.removeprefix("inconclusive (unconfirmed: ")[:-1] if verdict else ""
+    want = f"::warning title=hyperi-ci bench unconfirmed::W1/a is unconfirmed: {why}"
+    assert notes == ([want] if verdict else [])
 
 
 @pytest.mark.parametrize(
