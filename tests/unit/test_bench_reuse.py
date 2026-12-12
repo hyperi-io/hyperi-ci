@@ -19,6 +19,7 @@ from typer.testing import CliRunner
 
 from hyperi_ci.cli import app
 from hyperi_ci.languages.rust import bench_bundle as bb
+from hyperi_ci.languages.rust import bench_load as bl
 from hyperi_ci.languages.rust import bench_reuse as br
 from hyperi_ci.languages.rust import bench_tsv as bt
 from hyperi_ci.languages.rust.bench_config import BenchConfigError
@@ -113,6 +114,27 @@ def repo(tmp_path: Path) -> Path:
     return init_repo(tmp_path / "repo")
 
 
+def _build(repo: Path, before: str, after: str, out: Path, **kwargs: bool) -> int:
+    """Build the bundle, then save a quiet load reading as --wait-load does."""
+    rc = bb.build_only(repo, before, after, out, **kwargs)
+    if rc == 0:
+        (out / bl.LOAD_FILE).write_text('{"load_1m": 0.05}', encoding="utf-8")
+    return rc
+
+
+def test_reuse_records_the_saved_reading_and_fails_without_one(
+    repo: Path, tmp_path: Path
+) -> None:
+    rev = _commit(repo, {"W1/a": 100.0}, ["W1/a"])
+    out = tmp_path / "bundle"
+    assert _build(repo, rev, rev, out) == 0
+    assert br.reuse(out, repeats=1)[0] == 0
+    (reads,) = (out / br.READS_DIR).glob("*.json")
+    assert json.loads(reads.read_text(encoding="utf-8"))["load_1m"] == 0.05
+    (out / bl.LOAD_FILE).unlink()
+    assert br.reuse(out, repeats=1) == (1, "")
+
+
 def test_every_required_arm_compares(repo: Path, tmp_path: Path) -> None:
     before = _commit(repo, {"W1/a": 100.0, "W2/b": 200.0}, ["W1/a", "W2/b"])
     after = _commit(
@@ -122,7 +144,7 @@ def test_every_required_arm_compares(repo: Path, tmp_path: Path) -> None:
         extra={"W3/new": {"sink_arm": "W3/sink"}},
     )
     out = tmp_path / "bundle"
-    assert bb.build_only(repo, before, after, out) == 0
+    assert _build(repo, before, after, out) == 0
     rc, text = br.reuse(out, repeats=2)
     assert rc == 0
     rows = _table(text)
@@ -164,7 +186,7 @@ def test_a_dropped_arm_fails_unless_the_owner_approved_it(
     before = _commit(repo, {"W1/a": 100.0, "W2/b": 200.0}, ["W1/a", "W2/b"])
     after = _commit(repo, {"W1/a": 100.0}, ["W1/a"])
     out = tmp_path / "bundle"
-    assert bb.build_only(repo, before, after, out) == 0
+    assert _build(repo, before, after, out) == 0
     got_rc, text = br.reuse(out, repeats=1, drops=drops)
     assert got_rc == rc
     assert _table(text)["W2/b"]["status"] == status
@@ -206,14 +228,14 @@ def test_an_approval_must_name_a_required_arm_and_its_value(
     extra = {"W1/a": {"sink_arm": "W1/sink"}}
     rev = _commit(repo, {"W1/a": 300.0, "W1/sink": 200.0}, arms, extra=extra)
     out = tmp_path / "bundle"
-    assert bb.build_only(repo, rev, rev, out) == 0
+    assert _build(repo, rev, rev, out) == 0
     assert br.reuse(out, repeats=1, **approval) == (1, "")
 
 
 def test_a_first_baseline_takes_no_decode_test(repo: Path, tmp_path: Path) -> None:
     rev = _commit(repo, {"W1/a": 100.0}, ["W1/a"])
     out = tmp_path / "bundle"
-    assert bb.build_only(repo, rev, rev, out) == 0
+    assert _build(repo, rev, rev, out) == 0
     (out / "before" / bb.BASELINE_TSV).unlink()
     got = br.reuse(out, first_baseline=True, equivalents={"W1/a": "t.rs"})
     assert got == (1, "")
@@ -257,7 +279,7 @@ def test_a_first_baseline_requires_the_static_inventory(
     before = _commit(repo, {"W1/a": 100.0}, None)
     after = _commit(repo, values, None, inventory=inventory)
     out = tmp_path / "bundle"
-    assert bb.build_only(repo, before, after, out) == 0
+    assert _build(repo, before, after, out) == 0
     got_rc, text = br.reuse(out, repeats=1, first_baseline=True)
     assert got_rc == rc
     rows = _table(text)
@@ -276,7 +298,7 @@ def test_a_first_baseline_refuses_a_revision_with_a_baseline(
 ) -> None:
     rev = _commit(repo, {"W1/a": 100.0}, ["W1/a"], inventory=["W1/a"])
     out = tmp_path / "bundle"
-    assert bb.build_only(repo, rev, rev, out) == 0
+    assert _build(repo, rev, rev, out) == 0
     assert br.reuse(out, repeats=1, first_baseline=True) == (1, "")
 
 
@@ -420,7 +442,7 @@ def test_both_sides_must_read_the_same_input(
     before = _commit(repo, {"W1/a": 100.0}, ["W1/a"], {"W1/a": before_print})
     after = _commit(repo, {"W1/a": 101.0}, ["W1/a"], {"W1/a": after_print})
     out = tmp_path / "bundle"
-    assert bb.build_only(repo, before, after, out) == 0
+    assert _build(repo, before, after, out) == 0
     for side, tree in zip(br.SIDES, trees or (), strict=False):
         manifest = out / side / bb.MANIFEST
         data = json.loads(manifest.read_text(encoding="utf-8"))
@@ -561,7 +583,7 @@ def test_an_arm_compares_only_when_its_sides_match(
         repo, values, arms, extra={"W1/a": after_extra, "W1/sink": after_sink}
     )
     out = tmp_path / "bundle"
-    assert bb.build_only(repo, before, after, out) == 0
+    assert _build(repo, before, after, out) == 0
     rc, text = br.reuse(out, repeats=1)
     assert rc == 0
     whole = _table(text)["W1/a"]
@@ -636,7 +658,7 @@ def test_an_approved_decode_test_compares_only_the_whole_row(
         repo, values, arms, extra={"W1/a": after_extra, "W1/sink": after_sink}
     )
     out = tmp_path / "bundle"
-    assert bb.build_only(repo, before, after, out) == 0
+    assert _build(repo, before, after, out) == 0
     rc, text = br.reuse(out, repeats=1, equivalents={"W1/a": "tests/decode.rs"})
     assert rc == 0
     whole, net = _table(text)["W1/a"], _table(text, "net").get("W1/a")
@@ -938,7 +960,7 @@ def test_a_non_resettable_arm_over_one_percent_goes_to_the_owner(
     before = _commit(repo, {"W1/a": 300.0}, ["W1/a"], extra={"W1/a": extra})
     after = _commit(repo, {"W1/a": after_value}, ["W1/a"], extra={"W1/a": extra})
     out = tmp_path / "bundle"
-    assert bb.build_only(repo, before, after, out) == 0
+    assert _build(repo, before, after, out) == 0
     rc, text = br.reuse(out, repeats=1)
     assert rc == 0
     assert _table(text)["W1/a"]["verdict"] == verdict
@@ -1211,7 +1233,7 @@ def test_a_harness_older_than_cpus_never_asks_for_a_rerun(
     (repo / "after.txt").write_text("after", encoding="utf-8")
     new = _commit(repo, arms, list(arms), extra=extra, observed=after)
     out = tmp_path / "bundle"
-    assert bb.build_only(repo, old, new, out) == 0
+    assert _build(repo, old, new, out) == 0
     got_rc, text = br.reuse(out, repeats=1)
     assert got_rc == rc
     table = _table(text)
@@ -1477,7 +1499,7 @@ def test_a_sink_arm_gives_whole_net_and_sink_rows(
     before = _commit(repo, {"W1/a": 300.0, "W1/sink": 200.0}, arms, extra=extra)
     after = _commit(repo, {"W1/a": 250.0, "W1/sink": 210.0}, arms, extra=extra)
     out = tmp_path / "bundle"
-    assert bb.build_only(repo, before, after, out) == 0
+    assert _build(repo, before, after, out) == 0
     rc, text = br.reuse(out, repeats=1)
     assert rc == 0
     whole, sink = _table(text)["W1/a"], _table(text)["W1/sink"]
@@ -1554,7 +1576,7 @@ def test_a_sink_arm_that_cannot_be_taken_off_fails(
         extra={**_SINK, **after_extra},
     )
     out = tmp_path / "bundle"
-    assert bb.build_only(repo, before, after, out) == 0
+    assert _build(repo, before, after, out) == 0
     rc, text = br.reuse(out, repeats=1)
     assert rc == 1
     assert _table(text)["W1/a"]["status"] == status
@@ -1603,7 +1625,7 @@ def test_an_arm_is_gated_on_the_larger_of_its_floor_and_the_baselines(
     before = _commit(repo, {"W1/a": 100.0}, ["W1/a"], floors={"W1/a": committed})
     after = _commit(repo, {"W1/a": 101.0}, ["W1/a"])
     out = tmp_path / "bundle"
-    assert bb.build_only(repo, before, after, out) == 0
+    assert _build(repo, before, after, out) == 0
     got_rc, text = br.reuse(out, repeats=1)
     assert got_rc == rc
     if rc:
@@ -1663,7 +1685,7 @@ def test_the_block_count_defaults_to_the_standards_reads(
     before = _commit(repo, {"W1/a": 100.0}, required)
     after = _commit(repo, {"W1/a": 100.0}, required, inventory=["W1/a"])
     out = tmp_path / "bundle"
-    assert bb.build_only(repo, before, after, out) == 0
+    assert _build(repo, before, after, out) == 0
     assert br.reuse(out, first_baseline=first)[0] == 0
     log = out / "after" / "cmd" / "rows" / "runs.log"
     assert len(log.read_text(encoding="utf-8")) == runs
@@ -1735,7 +1757,7 @@ def test_build_floor_overlay_free_bundle_writes_the_baseline(
         },
     )
     out = tmp_path / "bundle"
-    assert bb.build_only(repo, before, after, out, build_floor=True) == 0
+    assert _build(repo, before, after, out, build_floor=True) == 0
     assert all((out / side / bb.MANIFEST).is_file() for side in bb.FLOOR_SIDES)
     rc, text = br.reuse(out, repeats=2, host_class="x86_64 hybrid")
     assert rc == 0
@@ -1822,9 +1844,7 @@ def test_a_delta_near_the_build_floor_is_rechecked(
     after = _commit(repo, {"W1/a": 103.0}, ["W1/a"])
     out = tmp_path / "bundle"
     recheck = recheck_after is not None
-    assert (
-        bb.build_only(repo, before, after, out, build_floor=True, recheck=recheck) == 0
-    )
+    assert _build(repo, before, after, out, build_floor=True, recheck=recheck) == 0
     assert all((out / side).is_dir() == recheck for side in bb.RECHECK_SIDES)
     # A 2% build floor puts +3% past the larger floor and under twice the build floor.
     _set_value(out, "floor-2", "W1/a", 102.0)
@@ -1875,7 +1895,7 @@ def test_a_reversed_recheck_raises_the_build_floor_never_lowers_it(
     before = _commit(repo, {"W1/a": 100.0}, ["W1/a"])
     after = _commit(repo, {"W1/a": 103.0}, ["W1/a"])
     out = tmp_path / "bundle"
-    assert bb.build_only(repo, before, after, out, build_floor=True, recheck=True) == 0
+    assert _build(repo, before, after, out, build_floor=True, recheck=True) == 0
     _set_value(out, "floor-2", "W1/a", 102.0)
     _set_value(out, "recheck-before", "W1/a", recheck_before)
     _set_value(out, "recheck-after", "W1/a", 97.0)
@@ -1971,7 +1991,7 @@ def test_a_net_row_is_rechecked_less_its_sink(repo: Path, tmp_path: Path) -> Non
     before = _commit(repo, {"W1/a": 300.0, "W1/sink": 200.0}, arms, extra=extra)
     after = _commit(repo, {"W1/a": 303.0, "W1/sink": 200.0}, arms, extra=extra)
     out = tmp_path / "bundle"
-    assert bb.build_only(repo, before, after, out, build_floor=True, recheck=True) == 0
+    assert _build(repo, before, after, out, build_floor=True, recheck=True) == 0
     # A 0.667% build floor on W1/a (303 after) gives the net of 103 a 1.961% floor.
     _set_value(out, "floor-2", "W1/a", 302.0)
     rc, text = br.reuse(out, repeats=1)
@@ -1993,7 +2013,7 @@ def test_a_recheck_needs_the_build_floor(repo: Path, tmp_path: Path) -> None:
     before = _commit(repo, {"W1/a": 100.0}, ["W1/a"])
     after = _commit(repo, {"W1/a": 103.0}, ["W1/a"])
     out = tmp_path / "bundle"
-    assert bb.build_only(repo, before, after, out, recheck=True) == 1
+    assert _build(repo, before, after, out, recheck=True) == 1
     assert not out.exists()
 
 
@@ -2003,8 +2023,8 @@ def test_without_floor_rebuilds_a_win_stays_unproven(
     before = _commit(repo, {"W1/a": 100.0}, ["W1/a"])
     after = _commit(repo, {"W1/a": 90.0}, ["W1/a"])
     out = tmp_path / "bundle"
-    assert bb.build_only(repo, before, after, out, build_floor=True) == 0
-    assert bb.build_only(repo, before, after, out) == 0
+    assert _build(repo, before, after, out, build_floor=True) == 0
+    assert _build(repo, before, after, out) == 0
     assert not any((out / side).exists() for side in bb.FLOOR_SIDES)
     rc, text = br.reuse(out, repeats=1)
     assert rc == 0
@@ -2026,7 +2046,7 @@ def test_a_drifting_control_arm_makes_every_verdict_inconclusive(
         repo, {"W1/a": 100.0, "W1/ctl": 60.0}, ["W1/a", "W1/ctl"], extra=control
     )
     out = tmp_path / "bundle"
-    assert bb.build_only(repo, before, after, out) == 0
+    assert _build(repo, before, after, out) == 0
     rc, text = br.reuse(out, repeats=1)
     assert rc == 0
     assert _table(text)["W1/a"]["verdict"] == "inconclusive (control W1/ctl drifted)"
@@ -2072,7 +2092,7 @@ def test_a_bundle_that_cannot_compare_fails(
     monkeypatch.setattr(br, "error", errors.append)
     rev = _commit(repo, {"W1/a": 100.0}, required)
     out = tmp_path / "bundle"
-    assert bb.build_only(repo, rev, rev, out) == 0
+    assert _build(repo, rev, rev, out) == 0
     if tamper == "sums":
         (out / "after" / "cmd" / "rows" / "rows.py").write_text(
             "print()", encoding="utf-8"

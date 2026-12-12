@@ -35,7 +35,7 @@ import yaml
 
 from hyperi_ci.common import error, info, run_cmd, success
 from hyperi_ci.config import CIConfig
-from hyperi_ci.languages.rust import bench_tsv, gungraun
+from hyperi_ci.languages.rust import bench_load, bench_tsv, gungraun
 from hyperi_ci.languages.rust.bench_bundle import (
     BASELINE_TSV,
     FLOOR_SIDES,
@@ -1735,12 +1735,17 @@ def reuse(
     provisional.
     """
     started = datetime.now(UTC)
+    try:
+        load_1m = bench_load.saved_load(out)
+    except bench_load.LoadError as exc:
+        error(f"  bench table: {exc}")
+        return 1, ""
     run = bench_tsv.Run(
         run_id=f"{started:%Y%m%dT%H%M%SZ}-{secrets.token_hex(3)}",
         job_id=os.environ.get(JOB_ENV, ""),
         started_at=started.strftime("%Y-%m-%dT%H:%M:%SZ"),
         host_class=host_class,
-        load_1m=os.getloadavg()[0],
+        load_1m=load_1m,
         fallback_host=fallback_host,
     )
     drops = dict(drops or {})
