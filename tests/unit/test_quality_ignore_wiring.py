@@ -63,11 +63,34 @@ class TestPipAuditCommand:
         assert "PYSEC-B" in cmd
 
 
-class TestTyCommand:
-    """ty runs inside the project's environment, at the version the SSoT pins."""
+_LOCK_PACKAGE = '[[package]]\nname = "{}"\nversion = "{}"\n'
 
-    def test_ty_off_path_runs_through_uv_at_the_pinned_version(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+
+class TestTyCommand:
+    """ty runs in the project's environment, at its locked ty or the SSoT pin."""
+
+    @pytest.mark.parametrize(
+        ("lock", "expected"),
+        [
+            (None, None),
+            ("", None),
+            (_LOCK_PACKAGE.format("ruff", "0.15.0"), None),
+            (_LOCK_PACKAGE.format("ty", "0.0.96"), "0.0.96"),
+            (
+                _LOCK_PACKAGE.format("ty", "0.0.96")
+                + _LOCK_PACKAGE.format("ty", "0.0.99"),
+                "0.0.99",
+            ),
+            ("not toml [[[", None),
+        ],
+        ids=["no-lock", "empty-lock", "lock-without-ty", "locked-ty", "highest", "bad"],
+    )
+    def test_ty_off_path_runs_through_uv_at_the_project_or_pinned_version(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        lock: str | None,
+        expected: str | None,
     ) -> None:
         calls = tmp_path / "calls.jsonl"
         bin_dir = tmp_path / "bin"
@@ -85,14 +108,17 @@ class TestTyCommand:
             (bin_dir / name).chmod(0o755)
         project = tmp_path / "project"
         project.mkdir()
+        if lock is not None:
+            (project / "uv.lock").write_text(lock, encoding="utf-8")
         monkeypatch.chdir(project)
         monkeypatch.setenv("PATH", str(bin_dir))
 
         quality.run(CIConfig(_raw={}))
 
+        version = expected or tool_version("ty")
         argvs = [json.loads(line) for line in calls.read_text().splitlines()]
         assert [argv for argv in argvs if "ty" in argv] == [
-            ["uv", "run", "--with", f"ty=={tool_version('ty')}", "--", "ty", "check"]
+            ["uv", "run", "--with", f"ty=={version}", "--", "ty", "check"]
         ]
 
 
