@@ -127,6 +127,15 @@ CPUS_SCHEMA: dict[str, Any] = {
     },
 }
 
+_HOST_FIELDS = ("hostname", "cpu_model", "kernel")
+
+# The host the read ran on. Sides from different hosts are incomparable.
+HOST_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "required": list(_HOST_FIELDS),
+    "properties": {key: _TEXT for key in _HOST_FIELDS},
+}
+
 # What teardown saw, one line an arm a read. No metric.
 OBSERVED_SCHEMA: dict[str, Any] = {
     "type": "object",
@@ -138,6 +147,7 @@ OBSERVED_SCHEMA: dict[str, Any] = {
         "digest": {"type": ["string", "integer"]},
         "allocator": {"type": "string"},
         "cpus": CPUS_SCHEMA,
+        "host": HOST_SCHEMA,
     },
 }
 

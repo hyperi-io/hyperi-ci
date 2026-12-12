@@ -61,7 +61,7 @@ Each ABBA block gives two pairs, the first A with the first B and the second B w
 
 Each bench target writes its static inventory to `<target>-inventory.jsonl` in its gungraun home. The verb removes old ones before a run and reads every one after it. An observed `view_id` that differs from the inventory's fails the run.
 
-The verb compares each arm's `digest` (the expected digest), `state_digest`, `end_state_digest`, `cold` and `resettable` across the sides. A field only one side reports is no difference, because that baseline predates it. A difference between two reported values makes the arm a new baseline: its verdict reads `incomparable (...): new baseline, owner's disposition` and the run doesn't fail.
+The verb compares each arm's `digest` (the expected digest), `state_digest`, `end_state_digest`, `cold`, `resettable` and `host` across the sides. `host` is an object of `hostname`, `cpu_model` and `kernel`, all strings. A field only one side reports is no difference, because that baseline predates it. A side with no `host` ran in the same job as the other, so it shares that host. A difference between two reported values makes the arm a new baseline: its verdict reads `incomparable (...): new baseline, owner's disposition` and the run doesn't fail.
 
 `digest_before`, `digest_after`, `view_id_before` and `view_id_after` show both sides, with `none` for an arm with no view. When the view ids differ, a net row keeps its verdict with the owner's disposition added, and a whole arm reads `not judged`.
 
