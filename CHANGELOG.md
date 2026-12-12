@@ -3,6 +3,12 @@
 Rendered by CI and committed back at the end of a release -- do not edit by
 hand. Release notes also appear on the GitHub Releases page, one per tag.
 
+## [2.17.37](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.36...v2.17.37) (2026-12-12)
+
+### Bug Fixes
+
+* **build:** build Python bindings with --locked ([1c89f14](https://github.com/hyperi-io/hyperi-ci/commit/1c89f14c2e29dc01d7d33d3b1aafdfe1c6a183cf))
+
 ## [2.17.36](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.35...v2.17.36) (2026-12-12)
 
 ### Bug Fixes
