@@ -3,6 +3,15 @@
 Rendered by CI and committed back at the end of a release -- do not edit by
 hand. Release notes also appear on the GitHub Releases page, one per tag.
 
+## [2.17.39](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.38...v2.17.39) (2026-12-12)
+
+### Bug Fixes
+
+* **bench:** fail a gungraun source with no benchmark ([ca4290f](https://github.com/hyperi-io/hyperi-ci/commit/ca4290fa84f53dd8ba1221b3a5565f5a1db90aac))
+* **bench:** gate each arm on the committed noise floor ([e4ec49a](https://github.com/hyperi-io/hyperi-ci/commit/e4ec49ac098615df7c2292f6bc56a70b9f90f573))
+* **bench:** read each target's inventory and compare digests ([af7830f](https://github.com/hyperi-io/hyperi-ci/commit/af7830f78f16a6ba52dfd7ef4a6e0df1403dac9a))
+* **bindings:** refresh a binding lock after release stamping ([77136f3](https://github.com/hyperi-io/hyperi-ci/commit/77136f39d4fd1dbfc5215982224e0763920d229a))
+
 ## [2.17.38](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.37...v2.17.38) (2026-12-12)
 
 ### Bug Fixes
