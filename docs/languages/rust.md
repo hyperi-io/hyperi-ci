@@ -199,6 +199,8 @@ build:
 - [`rust-local-dev.md`](rust-local-dev.md) - per-project target dirs, sccache, mold, parallelism on your own machine
 - [`rust-python-bindings.md`](rust-python-bindings.md) - maturin wheels, which stay off the CPU floor
 - [`rust-bench.md`](rust-bench.md) - instruction counts, the `bench:` block and the before/after bench table
+- [`rust-bench-reads.md`](rust-bench-reads.md) - what each bench read must meet before its arm is judged
+- [`rust-bench-verdicts.md`](rust-bench-verdicts.md) - how a bench row gets its verdict, and the baseline
 - [`pgo-bolt.md`](../runtime/pgo-bolt.md) - how to write a good PGO workload script
 - [`templates/pgo-workload/`](../../templates/pgo-workload/) - reusable workload skeletons
 - [`onboarding.md`](../migration/onboarding.md) - general onboarding to hyperi-ci
