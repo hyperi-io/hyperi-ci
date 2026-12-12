@@ -3,6 +3,13 @@
 Rendered by CI and committed back at the end of a release -- do not edit by
 hand. Release notes also appear on the GitHub Releases page, one per tag.
 
+## [2.17.46](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.45...v2.17.46) (2026-12-12)
+
+### Bug Fixes
+
+* **bench:** leave a run unconfirmed when the proof is missing ([4b9ea28](https://github.com/hyperi-io/hyperi-ci/commit/4b9ea287b66cae70d0db572ca8b9e924de374b63))
+* **test:** make the memory watch's refault minimum a setting ([6281ca6](https://github.com/hyperi-io/hyperi-ci/commit/6281ca6bcb7912375332a0579e6aa74fab9be999))
+
 ## [2.17.45](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.44...v2.17.45) (2026-12-12)
 
 ### Bug Fixes
