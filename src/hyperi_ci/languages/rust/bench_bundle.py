@@ -25,8 +25,10 @@ import os
 import shutil
 import tarfile
 import tomllib
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import yaml
 
@@ -391,6 +393,73 @@ def _feature_digest(tree: Path, source: Source) -> str:
     return hashlib.sha256((graph.stdout or "").encode()).hexdigest()
 
 
+def selection_dir(
+    packages: Sequence[Mapping[str, Any]], root: Path, source: Source
+) -> Path | None:
+    """Return the path, relative to ``root``, holding a source's bench target.
+
+    A member crate's whole directory. For a package at the root it is the
+    target alone, ``benches/<target>`` or its single file, because the root
+    package's other bench targets share ``benches``. None when cargo's metadata
+    lists no such target inside ``root``.
+    """
+    for package in packages:
+        if package["name"] != source.package:
+            continue
+        crate = Path(package["manifest_path"]).parent.resolve()
+        for target in package["targets"]:
+            if target["name"] != source.target or "bench" not in target["kind"]:
+                continue
+            src = Path(target["src_path"])
+            where = crate if crate != root else src
+            if where == src and src.name == "main.rs":
+                where = src.parent
+            try:
+                return where.resolve().relative_to(root)
+            except ValueError:
+                return None
+    return None
+
+
+def selection_trees(
+    repo: Path, commit: str, tree: Path, sources: Sequence[Source]
+) -> dict[str, str | None]:
+    """Return each source's git tree id of its bench target's directory.
+
+    The reader compares the two sides' ids to tell whether the code that selects
+    the fixture records changed. A command source, or one cargo or git can't
+    resolve, gets None.
+    """
+    trees: dict[str, str | None] = {s.name: None for s in sources}
+    if not any(s.kind == "gungraun" for s in sources):
+        return trees
+    metadata = run_cmd(
+        ["cargo", "metadata", "--no-deps", "--format-version", "1"],
+        check=False,
+        capture=True,
+        cwd=tree,
+    )
+    if metadata.returncode != 0:
+        return trees
+    packages = json.loads(metadata.stdout)["packages"]
+    for source in sources:
+        if source.kind != "gungraun":
+            continue
+        where = selection_dir(packages, tree.resolve(), source)
+        if where is None:
+            continue
+        path = "" if where == Path() else where.as_posix()
+        tree_id = run_cmd(
+            ["git", "rev-parse", "--verify", f"{commit}:{path}"],
+            check=False,
+            capture=True,
+            cwd=repo,
+        )
+        if tree_id.returncode == 0:
+            trees[source.name] = tree_id.stdout.strip()
+    return trees
+
+
 def build_side(repo: Path, side: Side, out: Path) -> None:
     """Build every bench source of one revision into ``out/<side>``."""
     tree = repo / side.src_dir
@@ -455,6 +524,7 @@ def build_side(repo: Path, side: Side, out: Path) -> None:
         "overlay": overlay,
         "feature_digests": feature_digests,
         "fixtures": fixtures,
+        "selection_trees": selection_trees(repo, commit, tree, block.sources),
         "sources": [s.name for s in block.sources],
         "provenance": _provenance(tree, block.profile),
     }

@@ -15,6 +15,7 @@ from pathlib import Path
 import pytest
 
 from hyperi_ci.languages.rust import bench_bundle as bb
+from hyperi_ci.languages.rust.bench_config import Source
 from tests.git_helpers import git, init_repo
 
 # Writes the revision's marker into BENCH_OUT, so each side's binary differs.
@@ -57,6 +58,7 @@ def test_both_sides_build_into_one_bundle(repo: Path, tmp_path: Path) -> None:
         manifest = json.loads((root / bb.MANIFEST).read_text(encoding="utf-8"))
         assert manifest["side"] == side
         assert manifest["sources"] == ["rows"]
+        assert manifest["selection_trees"] == {"rows": None}
         assert len(manifest["fixtures"]) == 64
         assert bb.check_sums(root) == []
     assert not (repo / bb.SRC_DIR).exists()
@@ -69,6 +71,53 @@ def test_a_changed_file_fails_the_sums(repo: Path, tmp_path: Path) -> None:
     (out / "after" / "cmd" / "rows" / "rows").write_text("tampered", encoding="utf-8")
     assert bb.check_sums(out / "after") == ["after/cmd/rows/rows"]
     assert bb.check_sums(out / "before") == []
+
+
+def _package(name: str, crate: Path, *targets: tuple[str, str, str]) -> dict:
+    return {
+        "name": name,
+        "manifest_path": str(crate / "Cargo.toml"),
+        "targets": [
+            {"name": t, "kind": [kind], "src_path": str(crate / src)}
+            for t, kind, src in targets
+        ],
+    }
+
+
+@pytest.mark.parametrize(
+    ("package", "target", "where"),
+    [
+        pytest.param("app-bench", "instr", "crates/app-bench", id="member-crate"),
+        pytest.param("app", "instr", "benches/instr", id="root-package"),
+        pytest.param("app", "rows", "benches/rows.rs", id="root-single-file"),
+        pytest.param("app", "main", None, id="not-a-bench-target"),
+        pytest.param("app", "gone", None, id="no-such-target"),
+        pytest.param("other", "instr", None, id="no-such-package"),
+        pytest.param("outside", "instr", None, id="outside-the-tree"),
+    ],
+)
+def test_selection_dir_is_the_bench_targets_directory(
+    tmp_path: Path, package: str, target: str, where: str | None
+) -> None:
+    root = tmp_path / "repo"
+    packages = [
+        _package(
+            "app",
+            root,
+            ("instr", "bench", "benches/instr/main.rs"),
+            ("rows", "bench", "benches/rows.rs"),
+            ("main", "bin", "src/main.rs"),
+        ),
+        _package(
+            "app-bench",
+            root / "crates" / "app-bench",
+            ("instr", "bench", "benches/instr.rs"),
+        ),
+        _package("outside", tmp_path / "elsewhere", ("instr", "bench", "b/i.rs")),
+    ]
+    source = Source(kind="gungraun", name=target, package=package, target=target)
+    got = bb.selection_dir(packages, root.resolve(), source)
+    assert got == (Path(where) if where else None)
 
 
 def test_fixture_fingerprint_follows_content(tmp_path: Path) -> None:

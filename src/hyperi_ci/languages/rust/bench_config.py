@@ -129,11 +129,12 @@ CPUS_SCHEMA: dict[str, Any] = {
 
 _HOST_FIELDS = ("hostname", "cpu_model", "kernel")
 
-# The host the read ran on. Sides from different hosts are incomparable.
+# The host the read ran on. Sides from different hosts are incomparable, and
+# an empty part, one the harness couldn't read, makes the row inconclusive.
 HOST_SCHEMA: dict[str, Any] = {
     "type": "object",
     "required": list(_HOST_FIELDS),
-    "properties": {key: _TEXT for key in _HOST_FIELDS},
+    "properties": {key: {"type": "string"} for key in _HOST_FIELDS},
 }
 
 # What teardown saw, one line an arm a read. No metric.
@@ -144,7 +145,10 @@ OBSERVED_SCHEMA: dict[str, Any] = {
         "id": _TEXT,
         "fingerprint": {"type": ["string", "integer"]},
         "count": {"type": "integer", "minimum": 0},
+        "n": {"type": "integer", "minimum": 1},
+        # The run's sum, and the fixture's expected digest, null when it has none.
         "digest": {"type": ["string", "integer"]},
+        "expect": {"type": ["integer", "null"], "minimum": 0},
         "allocator": {"type": "string"},
         "cpus": CPUS_SCHEMA,
         "host": HOST_SCHEMA,
