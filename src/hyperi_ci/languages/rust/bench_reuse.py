@@ -1196,7 +1196,9 @@ def _judge(
         )
         return True
     try:
-        line |= _delta_columns(reads, noise, build)
+        line |= _delta_columns(
+            reads, noise, build, "net floor" if net else "noise floor"
+        )
     except ValueError as exc:
         line["status"] = str(exc)
         return False
@@ -1211,7 +1213,7 @@ def _judge(
         shown = line["verdict"] if net else "not judged"
         line["verdict"] = f"{shown} (view ids differ, owner's disposition)"
     elif meta.get("resettable") is False:
-        median = abba_deltas(reads["before"], reads["after"], noise or 0.0).median
+        median = float(line["delta_pct"])
         if median >= NON_RESETTABLE_DISPOSITION:
             line["verdict"] += (
                 f" (non-resettable, median {median:+.3f}% at or over"
@@ -1399,18 +1401,24 @@ def _delta_columns(
     got: Mapping[str, Sequence[float]],
     noise: float | None,
     build: float | None,
+    floor: str = "noise floor",
 ) -> dict[str, str]:
     """Return the judged columns.
+
+    A missing ``noise`` floor, named ``floor``, leaves the row inconclusive,
+    because a split and a win are both judged against it.
 
     Raises:
         ValueError: The reads don't pair (see ``abba_deltas``).
 
     """
     deltas = abba_deltas(got["before"], got["after"], noise or 0.0)
+    if noise is None:
+        judged = f"inconclusive ({floor} missing)"
+    else:
+        judged = SPLIT if deltas.split else verdict(deltas.pairs, noise, build)
     columns = {
-        "verdict": (
-            SPLIT if deltas.split else verdict(deltas.pairs, noise or 0.0, build)
-        ),
+        "verdict": judged,
         "before": f"{statistics.median(got['before']):.1f}",
         "delta_pct": _pct(deltas.median),
         "delta_min": _pct(min(deltas.pairs)),

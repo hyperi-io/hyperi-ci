@@ -337,6 +337,23 @@ def test_abba_deltas(
 
 
 @pytest.mark.parametrize(
+    ("noise", "floor", "verdict"),
+    [
+        pytest.param(None, "noise floor", "inconclusive (noise floor missing)"),
+        pytest.param(None, "net floor", "inconclusive (net floor missing)"),
+        pytest.param(0.0, "noise floor", "win", id="a-measured-zero-is-judged"),
+    ],
+)
+def test_a_missing_floor_is_inconclusive_never_zero(
+    noise: float | None, floor: str, verdict: str
+) -> None:
+    got = {"before": [100.0] * 4, "after": [98.0] * 4}
+    columns = br._delta_columns(got, noise, 0.1, floor)
+    assert columns["verdict"] == verdict
+    assert columns["delta_pct"] == "-2.000"
+
+
+@pytest.mark.parametrize(
     ("before", "after", "match"),
     [
         pytest.param([1.0, 2.0, 3.0], [1.0, 2.0, 3.0], "3 before", id="odd"),
