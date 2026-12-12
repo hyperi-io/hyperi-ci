@@ -314,6 +314,9 @@ test:
     # A stall counts only while under this share of the memory limit is
     # available. 100 counts the stall alone.
     abort_below_available_percent: 20
+    # A stall counts only while at least this many MiB of swapped pages came
+    # back over the heartbeat.
+    abort_min_anon_refault_mib: 1
 
   full:
     # Whether a release must have run the full tier.

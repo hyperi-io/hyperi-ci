@@ -11,6 +11,7 @@ test:
     abort_stall_percent: 50   # 0 logs and never stops
     abort_after_samples: 4
     abort_below_available_percent: 20   # 100 counts the stall alone
+    abort_min_anon_refault_mib: 1
 ```
 
 Every 30s it logs one line:
@@ -27,7 +28,7 @@ Refaults are the pages the cgroup faulted back in over the interval, from `worki
 
 A stalled heartbeat counts toward a stop only when both hold:
 
-- at least 256 anon pages (1 MiB) came back over the interval. A kernel before 5.9 has no split counters, logs `refaults unknown` and counts on the stall alone
+- at least `abort_min_anon_refault_mib` of anon pages came back over the interval. At 100 `abort_below_available_percent` this is what separates a thrash from a link step: a rust-lld link has stalled at 100% with 13 GiB available and 9.5 MiB of anon refaults a heartbeat. A kernel before 5.9 has no split counters, logs `refaults unknown` and counts on the stall alone
 - available memory is under `abort_below_available_percent` of the memory limit, the smaller of the cgroup limit and total RAM. Direct reclaim and compaction stall tasks with plenty free. An unknown limit counts on the stall alone
 
 After `abort_after_samples` heartbeats in a row that count, the watch SIGTERMs the test command and everything under it. A heartbeat later it SIGKILLs anything left, and the stage fails naming the setting. The defaults stop a run after 2 minutes with tasks stalled half the time, which a healthy run never reaches.

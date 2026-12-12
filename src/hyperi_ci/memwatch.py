@@ -14,6 +14,7 @@ the largest processes. A stall held for ``abort_after_samples`` heartbeats while
 swapped pages fault back in stops the command, so the step ends with that log.
 """
 
+import mmap
 import os
 import signal
 from collections.abc import Callable, Sequence
@@ -35,8 +36,7 @@ from hyperi_ci.memory import (
 PROC = Path("/proc")
 _TOP = 5
 _KEY = "test.memory_watch"
-# 1 MiB of 4 KiB pages a heartbeat, noise next to the GiBs a thrashing run reads back.
-_THRASH_PAGES = 256
+_MIB = 1024**2
 
 
 @dataclass(frozen=True, slots=True)
@@ -50,12 +50,15 @@ class WatchSettings:
         abort_below_available_percent: A heartbeat counts only while available
             memory is under this share of the memory limit, 100 to count on
             the stall alone.
+        abort_min_anon_refault_mib: A heartbeat counts only while at least this
+            much swapped memory came back over it.
 
     """
 
     abort_stall_percent: int
     abort_after_samples: int
     abort_below_available_percent: int = 20
+    abort_min_anon_refault_mib: int = 1
 
     @classmethod
     def from_config(cls, config: CIConfig) -> "WatchSettings | None":
@@ -79,7 +82,8 @@ class WatchSettings:
         percent = _whole(config, "abort_stall_percent", 0, 100)
         samples = _whole(config, "abort_after_samples", 1, None)
         scarce = _whole(config, "abort_below_available_percent", 1, 100)
-        return cls(percent, samples, scarce)
+        refault = _whole(config, "abort_min_anon_refault_mib", 1, None)
+        return cls(percent, samples, scarce, refault)
 
 
 def _whole(config: CIConfig, name: str, low: int, high: int | None) -> int:
@@ -257,7 +261,8 @@ class MemoryWatch:
         stalled = limit > 0 and share is not None and share >= limit
         # A stall with memory to spare, or with only page cache coming back,
         # is reclaim or compaction, not the thrash that loses a runner.
-        thrashing = refaults is None or refaults.anon >= _THRASH_PAGES
+        minimum = self._settings.abort_min_anon_refault_mib * _MIB
+        thrashing = refaults is None or refaults.anon * mmap.PAGESIZE >= minimum
         held = stalled and thrashing and self._short_of_memory(available)
         self._run = self._run + 1 if held else 0
         if self._run < self._settings.abort_after_samples:
@@ -265,8 +270,10 @@ class MemoryWatch:
         scarce = self._settings.abort_below_available_percent
         error(
             f"memory watch: every task was stalled on memory for {limit}% or more"
-            f" of {self._run} heartbeats running, with swapped pages faulting"
-            f" back in and under {scarce}% of memory available, so the test"
+            f" of {self._run} heartbeats running, with"
+            f" {self._settings.abort_min_anon_refault_mib} MiB or more of swapped"
+            f" pages faulting back in each and under {scarce}% of memory"
+            " available, so the test"
             " command was stopped before the runner is lost. Cut the tests'"
             f" memory or concurrency, or raise {_KEY}.abort_stall_percent"
             " (0 never stops)."
