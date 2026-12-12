@@ -321,7 +321,7 @@ def test_abba_deltas_rejects_unpaired_reads(
 
 
 _DIFFER = "fingerprint differs (before 7, after 8)"
-_RESCHEDULED = "incomparable (schedule changed): new baseline, owner's disposition"
+_RESCHEDULED = "schedule changed: new baseline"
 
 
 @pytest.mark.parametrize(
@@ -530,7 +530,7 @@ def test_an_arm_compares_only_when_its_sides_match(
     [
         pytest.param({"digest": 30, "expect": 3}, "3", id="expect-over-run-sum"),
         pytest.param({"digest": 30, "expect": None}, "", id="extra-row-has-none"),
-        pytest.param({"digest": "d1"}, "d1", id="harness-predates-expect"),
+        pytest.param({"digest": "d1"}, "", id="harness-predates-expect"),
         pytest.param({}, "", id="neither"),
     ],
 )
@@ -538,13 +538,13 @@ def test_the_reported_digest_is_the_expected_one(meta: dict, digest: str) -> Non
     assert bt.expected_digest(meta) == digest
 
 
-def test_an_older_baselines_digest_carries_forward_as_expect(tmp_path: Path) -> None:
+def test_an_older_baselines_run_sum_digest_is_dropped(tmp_path: Path) -> None:
     baseline = tmp_path / "performance.tsv"
     baseline.write_text(
         "id\tdigest\tdropped_reason\nW0/old\t7\tmerged\n", encoding="utf-8"
     )
     written = _table(bt.render(bt.dropped_rows(baseline)))
-    assert (written["W0/old"]["expect"], "digest" in written["W0/old"]) == ("7", False)
+    assert (written["W0/old"]["expect"], "digest" in written["W0/old"]) == ("", False)
 
 
 @pytest.mark.parametrize(
