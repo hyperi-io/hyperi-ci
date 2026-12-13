@@ -3,6 +3,12 @@
 Rendered by CI and committed back at the end of a release -- do not edit by
 hand. Release notes also appear on the GitHub Releases page, one per tag.
 
+## [2.17.53](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.52...v2.17.53) (2026-12-13)
+
+### Bug Fixes
+
+* **bench:** accept either harness crate name ([94fb38a](https://github.com/hyperi-io/hyperi-ci/commit/94fb38a4462127e811e446f220e87c29a74fd412))
+
 ## [2.17.52](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.51...v2.17.52) (2026-12-13)
 
 ### Bug Fixes
