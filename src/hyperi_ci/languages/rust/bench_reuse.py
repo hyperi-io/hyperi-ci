@@ -43,7 +43,7 @@ from hyperi_ci.languages.rust import bench_load, bench_tsv, gungraun
 from hyperi_ci.languages.rust.bench_bundle import (
     BASELINE_TSV,
     FLOOR_SIDES,
-    HARNESS,
+    HARNESSES,
     LOCK,
     MANIFEST,
     PROOF,
@@ -52,7 +52,7 @@ from hyperi_ci.languages.rust.bench_bundle import (
     SUMS,
     BundleError,
     check_sums,
-    harness_version,
+    harness,
     missing_lock,
 )
 from hyperi_ci.languages.rust.bench_config import (
@@ -928,13 +928,15 @@ def proof_reading(
     lock = side_dir / LOCK
     try:
         on_harness = bool(manifest.get("proof")) or (
-            lock.is_file() and bool(harness_version(lock.read_text(encoding="utf-8")))
+            lock.is_file() and bool(harness(lock.read_text(encoding="utf-8"))[1])
         )
     except (BundleError, OSError, ValueError, KeyError) as exc:
         return {}, f"no setup proof reading: {exc}"
     if not on_harness:
         repo = manifest.get("repo") or "this repo"
-        warn(f"  bench table: {repo} is not on {HARNESS}: no setup proof")
+        warn(
+            f"  bench table: {repo} is not on {' or '.join(HARNESSES)}: no setup proof"
+        )
         return {}, ""
     if not (side_dir / PROOF / PROOF).is_file():
         return {}, "no setup proof reading: the bundle has no proof executable"

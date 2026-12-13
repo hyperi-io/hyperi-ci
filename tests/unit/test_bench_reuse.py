@@ -2972,10 +2972,8 @@ def test_the_setup_proof_reads_the_counter_floor(
     assert filtered == br.PROOF_FILTER
 
 
-def _harness_lock(*versions: str) -> str:
-    blocks = [
-        f'[[package]]\nname = "{bb.HARNESS}"\nversion = "{v}"\n' for v in versions
-    ]
+def _harness_lock(*versions: str, name: str = bb.HARNESS) -> str:
+    blocks = [f'[[package]]\nname = "{name}"\nversion = "{v}"\n' for v in versions]
     return "version = 4\n\n" + "\n".join(blocks)
 
 
@@ -3030,9 +3028,17 @@ def _harness_lock(*versions: str) -> str:
             id="harness-bundle-without-a-proof",
         ),
         pytest.param(
+            {"lock": _harness_lock("0.5.0", name="grippo-bench-harness")},
+            "inconclusive (unconfirmed: no setup proof reading:"
+            " the bundle has no proof executable)",
+            {},
+            id="grippo-rs-name-bundle-without-a-proof",
+        ),
+        pytest.param(
             {"lock": _harness_lock("0.4.0", "0.5.0")},
             "inconclusive (unconfirmed: no setup proof reading: the lockfile"
-            " resolves several grippo-bench-harness: ['0.4.0', '0.5.0'])",
+            " resolves several harnesses:"
+            " ['bench-harness 0.4.0', 'bench-harness 0.5.0'])",
             {},
             id="two-harness-versions",
         ),

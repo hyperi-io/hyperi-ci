@@ -60,8 +60,10 @@ MANIFEST = "manifest.json"
 SUMS = "MD5SUMS"
 # The committed baseline, one row an arm a revision (bench standard section 7).
 BASELINE_TSV = "docs/performance.tsv"
-# The harness whose `proof` bench reads the instruction counter's floor.
-HARNESS = "grippo-bench-harness"
+# The harness whose `proof` bench reads the instruction counter's floor, by its
+# package name, then the name it had in grippo-rs.
+HARNESSES = ("bench-harness", "grippo-bench-harness")
+HARNESS = HARNESSES[0]
 PROOF = "proof"
 # A package's version in `cargo tree` output, the mark on a repeated subtree,
 # and a path or git source, which differs between checkouts of one commit.
@@ -318,19 +320,22 @@ def build_gungraun(tree: Path, source: Source, profile: str, dest: Path) -> None
     shutil.copy2(_executable(result.stdout or "", source.target), dest / source.name)
 
 
-def harness_version(lock_text: str) -> str:
-    """Return the grippo-bench-harness version a Cargo.lock resolves, empty when none.
+def harness(lock_text: str) -> tuple[str, str]:
+    """Return the harness package and version a Cargo.lock resolves, empty when none.
 
     Raises:
-        BundleError: The lockfile resolves more than one.
+        BundleError: The lockfile resolves more than one, under either name.
 
     """
-    versions = {v for name, v, _ in lock_packages(lock_text) if name == HARNESS}
-    if len(versions) > 1:
-        raise BundleError(
-            f"the lockfile resolves several {HARNESS}: {sorted(versions)}"
-        )
-    return versions.pop() if versions else ""
+    found = {
+        (name, version)
+        for name, version, _ in lock_packages(lock_text)
+        if name in HARNESSES
+    }
+    if len(found) > 1:
+        listed = sorted(f"{name} {version}" for name, version in found)
+        raise BundleError(f"the lockfile resolves several harnesses: {listed}")
+    return found.pop() if found else ("", "")
 
 
 def build_proof(tree: Path, profile: str, dest: Path) -> tuple[str, str]:
@@ -347,17 +352,17 @@ def build_proof(tree: Path, profile: str, dest: Path) -> tuple[str, str]:
     lock = tree / LOCK
     if not lock.is_file():
         return "", ""
-    version = ""
+    package, version = "", ""
     try:
-        version = harness_version(lock.read_text(encoding="utf-8"))
+        package, version = harness(lock.read_text(encoding="utf-8"))
         if not version:
             return "", ""
-        proof = Source(kind="gungraun", name=PROOF, package=HARNESS, target=PROOF)
+        proof = Source(kind="gungraun", name=PROOF, package=package, target=PROOF)
         build_gungraun(tree, proof, profile, dest / PROOF)
         if not (
             dest / "runner" / gungraun.RUNNER
         ).is_file() and gungraun.install_runner(tree, copy_to=dest / PROOF):
-            raise BundleError(f"no gungraun-runner for {HARNESS}'s proof bench")
+            raise BundleError(f"no gungraun-runner for {package}'s proof bench")
     except (BundleError, OSError) as exc:
         shutil.rmtree(dest / PROOF, ignore_errors=True)
         return version or HARNESS, f"the proof didn't build: {exc}"
