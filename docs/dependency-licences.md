@@ -78,6 +78,7 @@ Our own packages (dfe-schemas and the like declare BUSL-1.1, which the table hol
 - The bundle's licence files (LICENSE, COMMERCIAL.md, AI-TRAINING-POLICY.md) are synced, keeping the year a matching copy already has.
 - `License:` and `SPDX-License-Identifier:` header lines change only in a file whose header copyright names HYPERI PTY LIMITED, and only from one of our own licences (`own`), so an Apache-2.0 file copied from an OSS repo stays as it is.
 - Root manifest fields (`Cargo.toml`, `pyproject.toml`, `package.json`) take the outbound values, comments kept.
+- So that `cargo deny check licenses` passes the repo's own crates, a product crate gets `license = "LicenseRef-BUSL-1.1-HyperI"` and `deny.toml` gets that id in `[licenses] allow`. An internal crate keeps `license-file`, which has no SPDX id, so every crate without its own `publish` gets `publish = false` and `deny.toml` gets `private = { ignore = true }`.
 - Copied-in directories under `quality.dep_licenses.vendored` are never touched. Every other line still naming a replaced licence is listed for a human.
 
 It covers FSL to BUSL and Proprietary to BUSL. The classification is the human's choice, so migrate only ever conforms a repo to it.

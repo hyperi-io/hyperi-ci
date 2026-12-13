@@ -2294,8 +2294,9 @@ def licenses_migrate_cmd(
 
     Syncs the bundle's licence files, sets License: and SPDX-License-Identifier
     header lines under a HYPERI PTY LIMITED copyright, and the root manifest
-    licence fields. Copied-in directories are left alone. Lines still naming
-    the old licence are listed for a human.
+    licence fields. A Cargo repo also gets what cargo deny needs to pass its
+    own crates. Copied-in directories are left alone. Lines still naming the
+    old licence are listed for a human.
     """
     from hyperi_ci import licence_migrate, licenses
     from hyperi_ci.classification import resolve_checkout
