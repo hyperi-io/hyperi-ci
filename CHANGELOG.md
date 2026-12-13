@@ -3,6 +3,12 @@
 Rendered by CI and committed back at the end of a release -- do not edit by
 hand. Release notes also appear on the GitHub Releases page, one per tag.
 
+## [2.17.52](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.51...v2.17.52) (2026-12-13)
+
+### Bug Fixes
+
+* **licenses:** set license rules for migrated Rust crates ([6ccf706](https://github.com/hyperi-io/hyperi-ci/commit/6ccf7060a69d3dba4afac751944700e1d96d6779)), closes [#1121](https://github.com/hyperi-io/hyperi-ci/issues/1121)
+
 ## [2.17.51](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.50...v2.17.51) (2026-12-12)
 
 ### Bug Fixes
