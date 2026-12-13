@@ -176,6 +176,31 @@ def test_plan_conforms_the_repo_and_lists_what_it_left(tmp_path):
     assert again.changes == []
 
 
+@pytest.mark.parametrize(
+    ("before", "leftovers"),
+    [
+        pytest.param("BUSL-1.1", [], id="the-target-licence-is-no-leftover"),
+        pytest.param("Proprietary", ["README.md:1"], id="an-old-licence-is"),
+    ],
+)
+def test_a_manifest_moving_to_its_spdx_ref_lists_only_old_licences(
+    tmp_path, before, leftovers
+):
+    files = _repo(
+        tmp_path,
+        {
+            "Cargo.toml": _CARGO.replace("FSL-1.1-ALv2", before),
+            "src/main.rs": f"// License:   BUSL-1.1 - HYPERI PTY LIMITED\n{OURS}",
+            "README.md": f"Licensed {before}, see LICENSE.\n",
+        },
+    )
+    migration = plan(
+        tmp_path, files, licenses.outbound("product"), OWN, fetch=lambda s: {}
+    )
+    assert migration.writes.keys() == {"Cargo.toml"}
+    assert migration.leftovers == leftovers
+
+
 def test_a_missing_bundle_file_gets_this_year(tmp_path):
     migration = plan(
         tmp_path, [], licenses.outbound("product"), OWN, fetch=lambda source: _BUNDLE

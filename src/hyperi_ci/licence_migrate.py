@@ -445,7 +445,8 @@ def plan(
         if changed:
             record(name, new.encode("utf-8"), changed)
 
-    replaced = sorted({c.before for c in migration.changes} & ours)
+    # The licence migrated to is still right wherever it shows, so it's no leftover.
+    replaced = sorted(({c.before for c in migration.changes} & ours) - {licences[0]})
     if replaced:
         alternatives = "|".join(re.escape(licence) for licence in replaced)
         mention = re.compile(rf"(?<![\w.-])(?:{alternatives})(?![\w.-])")
