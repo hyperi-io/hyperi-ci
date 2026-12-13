@@ -57,17 +57,17 @@ inputs:
     description: cargo-llvm-cov release tag to pin (upstream tags carry a `v`)
     required: false
     # hyperi-ci:pin tools.cargo-llvm-cov
-    default: v0.9.2
+    default: v0.9.4
   llvm-cov-sha256-amd64:
     description: sha256 of the x86_64-unknown-linux-musl cargo-llvm-cov tarball
     required: false
     # hyperi-ci:pin tools.cargo-llvm-cov.sha256.amd64
-    default: 8d863ab2df1fb53d4f41052b3fa4627ac003d00c46a6388ce037d17472c504ef
+    default: bbb821cd0a04d712d80a667724b86139373fdf534e51cdbf158ece6d90613267
   llvm-cov-sha256-arm64:
     description: sha256 of the aarch64-unknown-linux-musl cargo-llvm-cov tarball
     required: false
     # hyperi-ci:pin tools.cargo-llvm-cov.sha256.arm64
-    default: dab1bfd1f25f7fcd3d6fc6abf9d71b40217a7a103e1da88c1a23111960aa4a40
+    default: b167ba9b715c7d250583b39e7f5c69ede91e68eafe0d40d2b447b13bb4278505
   sha256-macos:
     description: sha256 of the universal-apple-darwin tarball
     required: false
