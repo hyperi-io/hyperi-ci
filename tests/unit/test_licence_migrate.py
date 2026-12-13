@@ -13,6 +13,7 @@ from hyperi_ci.licence_migrate import (
     MigrateError,
     apply,
     plan,
+    rewrite_deny,
     rewrite_header,
     rewrite_manifest,
 )
@@ -77,14 +78,19 @@ _FIELDS = licenses.outbound("product")["manifest"]
         (
             "Cargo.toml",
             _CARGO,
-            _CARGO.replace('license = "FSL-1.1-ALv2"  # set by hand\n', "").replace(
-                'name = "x"\n', 'name = "x"\nlicense-file = "LICENSE"\n'
-            ),
-            [("FSL-1.1-ALv2", "(removed)"), ("None", "LICENSE")],
+            _CARGO.replace("FSL-1.1-ALv2", "LicenseRef-BUSL-1.1-HyperI"),
+            [("FSL-1.1-ALv2", "LicenseRef-BUSL-1.1-HyperI")],
         ),
+        # A license-file has no SPDX id for cargo deny, so it goes.
         (
             "Cargo.toml",
             '[workspace.package]\nlicense-file = "LICENSE"\n',
+            '[workspace.package]\nlicense = "LicenseRef-BUSL-1.1-HyperI"\n',
+            [("LICENSE", "(removed)"), ("None", "LicenseRef-BUSL-1.1-HyperI")],
+        ),
+        (
+            "Cargo.toml",
+            '[workspace.package]\nlicense = "LicenseRef-BUSL-1.1-HyperI"\n',
             None,
             [],
         ),
@@ -252,18 +258,26 @@ def test_workspace_members_inherit_the_licence(tmp_path):
     ("classification", "bundle", "root", "member", "expected"),
     [
         (
-            "product",
+            "internal",
             _BUNDLE,
             'license = "LicenseRef-HyperI-Proprietary"\n',
             '[package]\nname = "a"\nlicense.workspace = true  # keep\nedition = "2024"\n',
-            '[package]\nname = "a"\nlicense-file.workspace = true  # keep\nedition = "2024"\n',
+            '[package]\nname = "a"\nlicense-file.workspace = true  # keep\nedition = "2024"\n'
+            "publish = false\n",
+        ),
+        (
+            "internal",
+            _BUNDLE,
+            'license = "LicenseRef-HyperI-Proprietary"\n',
+            '[package]\nname = "a"\nlicense = { workspace = true }\n',
+            '[package]\nname = "a"\nlicense-file = { workspace = true }\npublish = false\n',
         ),
         (
             "product",
             _BUNDLE,
-            'license = "LicenseRef-HyperI-Proprietary"\n',
-            '[package]\nname = "a"\nlicense = { workspace = true }\n',
-            '[package]\nname = "a"\nlicense-file = { workspace = true }\n',
+            'license-file = "LICENSE"\n',
+            '[package]\nname = "a"\nlicense-file.workspace = true\n',
+            '[package]\nname = "a"\nlicense.workspace = true\n',
         ),
         (
             "general-oss",
@@ -299,3 +313,103 @@ def test_a_member_inheriting_the_replaced_key_follows_the_root(
     assert got == (expected if expected is not None else member)
     again = plan(tmp_path, files, entry, OWN, fetch=lambda source: bundle)
     assert again.changes == []
+
+
+_ADD = ("not in [licenses] allow", "X")
+_IGNORE = ("None", "private = { ignore = true }")
+
+
+@pytest.mark.parametrize(
+    ("text", "allow", "private", "expected", "changed"),
+    [
+        (
+            '[licenses]\nallow = ["MIT"]  # ours\nconfidence-threshold = 0.8\n',
+            "X",
+            True,
+            '[licenses]\nallow = ["MIT", "X"]  # ours\nconfidence-threshold = 0.8\n'
+            "private = {ignore = true}\n",
+            [_ADD, _IGNORE],
+        ),
+        # No [licenses] table: cargo deny allows nothing, so one is added.
+        (
+            '[advisories]\nyanked = "deny"\n',
+            "X",
+            False,
+            '[advisories]\nyanked = "deny"\n\n[licenses]\nallow = ["X"]\n',
+            [_ADD],
+        ),
+        (
+            '[licenses]\nprivate = { ignore = false, registries = ["r"] }\n',
+            None,
+            True,
+            '[licenses]\nprivate = { ignore = true, registries = ["r"] }\n',
+            [("False", "private.ignore = true")],
+        ),
+        (
+            '[licenses]\nallow = ["MIT", "X"]\nprivate = { ignore = true }\n',
+            "X",
+            True,
+            None,
+            [],
+        ),
+        ('[licenses]\nallow = ["MIT"]\n', None, False, None, []),
+    ],
+)
+def test_rewrite_deny(text, allow, private, expected, changed):
+    new, got = rewrite_deny(text, allow, private)
+    assert (new, got) == (expected if expected is not None else text, changed)
+
+
+_WORKSPACE = (
+    '[workspace]\nmembers = ["crates/*"]\n\n[workspace.package]\nlicense = "BUSL-1.1"\n\n'
+    '[package]\nname = "root"\nlicense.workspace = true\n'
+)
+
+
+@pytest.mark.parametrize(
+    ("classification", "bundle", "allowed", "unpublished"),
+    [
+        ("internal", _BUNDLE, ["MIT"], True),
+        ("product", _BUNDLE, ["MIT", "LicenseRef-BUSL-1.1-HyperI"], False),
+        ("general-oss", _APACHE, ["MIT", "Apache-2.0"], False),
+    ],
+)
+def test_a_cargo_workspace_passes_cargo_deny_after_migrate(
+    tmp_path, classification, bundle, allowed, unpublished
+):
+    import tomllib
+
+    files = _repo(
+        tmp_path,
+        {
+            "Cargo.toml": _WORKSPACE,
+            "crates/a/Cargo.toml": '[package]\nname = "a"\nlicense.workspace = true\n',
+            "crates/b/Cargo.toml": '[package]\nname = "b"\npublish = true\n',
+            "deny.toml": '[licenses]\nallow = ["MIT"]\n',
+        },
+    )
+    entry = licenses.outbound(classification)
+    apply(tmp_path, plan(tmp_path, files, entry, OWN, fetch=lambda source: bundle))
+
+    def read(name):
+        return tomllib.loads((tmp_path / name).read_text(encoding="utf-8"))
+
+    deny = read("deny.toml")["licenses"]
+    assert deny["allow"] == allowed
+    assert ("private" in deny) == unpublished
+    if unpublished:
+        assert deny["private"] == {"ignore": True}
+    for name in ("Cargo.toml", "crates/a/Cargo.toml"):
+        assert ("publish" in read(name)["package"]) == unpublished
+    # A crate that chose to publish keeps its choice.
+    assert read("crates/b/Cargo.toml")["package"]["publish"] is True
+    again = plan(tmp_path, files, entry, OWN, fetch=lambda source: bundle)
+    assert again.changes == []
+
+
+def test_no_deny_toml_gets_none(tmp_path):
+    files = _repo(tmp_path, {"Cargo.toml": '[package]\nname = "x"\n'})
+    migration = plan(
+        tmp_path, files, licenses.outbound("product"), OWN, fetch=lambda s: _BUNDLE
+    )
+    assert "deny.toml" not in migration.writes

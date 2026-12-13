@@ -9,9 +9,11 @@
 The classification is the human's choice, so this only conforms a repo to it:
 the bundle's licence files, the ``License:`` and ``SPDX-License-Identifier``
 header lines, the root manifest licence fields, and the ``license.workspace``
-line in each Cargo workspace member that sets no licence of its own. A header
-is changed only where its copyright names HYPERI PTY LIMITED, and a copied-in
-directory (``quality.dep_licenses.vendored``) never is.
+line in each Cargo workspace member that sets no licence of its own. A
+``private_crates`` classification also sets ``publish = false`` on every crate,
+and ``deny.toml`` gets what cargo deny needs to pass the crates' own licence.
+A header is changed only where its copyright names HYPERI PTY LIMITED, and a
+copied-in directory (``quality.dep_licenses.vendored``) never is.
 """
 
 import json
@@ -237,6 +239,78 @@ def inherit_member_licences(
     return changed
 
 
+def unpublish_crates(
+    root: Path, cargo: str, read: Callable[[str], str | None]
+) -> list[tuple[str, str, list[tuple[str, str]]]]:
+    """Set ``publish = false`` on the root package and each workspace member.
+
+    A crate that sets ``publish`` already keeps it.
+
+    Args:
+        root: The repo root.
+        cargo: The root Cargo.toml, as the migration leaves it.
+        read: Returns a member manifest's text, as the migration leaves it.
+
+    Returns:
+        ``(manifest, new text, changes)`` for each manifest changed.
+
+    """
+    document = tomlkit.parse(cargo)
+    workspace = document.get("workspace")
+    names = _workspace_members(root, workspace) if workspace is not None else []
+    changed = []
+    for name in ["Cargo.toml", *names]:
+        text = cargo if name == "Cargo.toml" else read(name)
+        if text is None:
+            continue
+        manifest = tomlkit.parse(text)
+        package = manifest.get("package")
+        if package is None or "publish" in package:
+            continue
+        package["publish"] = False
+        changed.append((name, tomlkit.dumps(manifest), [("None", "publish = false")]))
+    return changed
+
+
+def rewrite_deny(
+    text: str, allow: str | None, private: bool
+) -> tuple[str, list[tuple[str, str]]]:
+    """Return ``deny.toml`` with its ``[licenses]`` passing the crates' own licence.
+
+    Args:
+        text: The current deny.toml.
+        allow: The crates' licence, added to ``allow`` when missing.
+        private: Set ``private.ignore``, so unpublished crates are skipped.
+
+    Returns:
+        The new text, and each ``(before, after)`` value changed.
+
+    """
+    document = tomlkit.parse(text)
+    if "licenses" not in document:
+        document["licenses"] = tomlkit.table()
+    table: Any = document["licenses"]
+    changed: list[tuple[str, str]] = []
+    if allow:
+        if "allow" not in table:
+            table["allow"] = tomlkit.array()
+        if allow not in table["allow"].unwrap():
+            table["allow"].append(allow)
+            changed.append(("not in [licenses] allow", allow))
+    if private:
+        if "private" not in table:
+            entry = tomlkit.inline_table()
+            entry["ignore"] = True
+            table["private"] = entry
+            changed.append(("None", "private = { ignore = true }"))
+        elif table["private"].get("ignore") is not True:
+            changed.append(
+                (str(table["private"].get("ignore")), "private.ignore = true")
+            )
+            table["private"]["ignore"] = True
+    return (tomlkit.dumps(document) if changed else text), changed
+
+
 def _gh(*args: str) -> bytes:
     result = run_cmd(["gh", "api", *args], check=False, capture=True)
     if result.returncode != 0:
@@ -343,6 +417,25 @@ def plan(
         cargo = _read(root / "Cargo.toml", migration.writes.get("Cargo.toml"))
         for name, new, changed in inherit_member_licences(root, cargo or ""):
             record(name, new.encode("utf-8"), changed)
+        private = bool(entry.get("private_crates"))
+        if private:
+            for name, new, changed in unpublish_crates(
+                root,
+                cargo or "",
+                lambda name: _read(root / name, migration.writes.get(name)),
+            ):
+                record(name, new.encode("utf-8"), changed)
+        deny = (
+            _read(root / "deny.toml", None) if (root / "deny.toml").is_file() else None
+        )
+        if deny is not None:
+            fields = entry.get("manifest") or {}
+            allow = fields.get("workspace.package.license") or fields.get(
+                "package.license"
+            )
+            new, changed = rewrite_deny(deny, allow, private)
+            if changed:
+                record("deny.toml", new.encode("utf-8"), changed)
 
     for name in names:
         text = _read(root / name, migration.writes.get(name))
