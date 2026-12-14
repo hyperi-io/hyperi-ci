@@ -386,12 +386,14 @@ jobs:
     needs: [plan, build]
     # Passed to _release-tail.yml: its tag-and-release job commits + tags
     # (contents), pushes GHCR (packages) and runs the semantic-release GH plugin
-    # (issues + pull-requests). Capped by the caller's grant.
+    # (issues + pull-requests), and signs keyless (id-token). Capped by the
+    # caller's grant.
     permissions:
       contents: write
       packages: write
       issues: write
       pull-requests: write
+      id-token: write
     # Local ref, so a change to the shared tail runs here before any consumer
     # pins it. Its tag-and-release job is gated on will-publish == 'true', so a
     # non-release run reaches it only when build ran (run-build == will-publish).
