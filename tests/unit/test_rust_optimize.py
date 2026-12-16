@@ -696,12 +696,14 @@ class TestValidateProfile:
             ("x86_64-pc-windows-msvc", {"jemalloc", "mimalloc"}, "mimalloc", True),
             ("x86_64-pc-windows-msvc", {"jemalloc"}, "system", True),
             ("x86_64-pc-windows-msvc", set(), "system", True),
-            ("aarch64-apple-darwin", {"jemalloc", "mimalloc"}, "jemalloc", False),
+            ("aarch64-apple-darwin", {"jemalloc", "mimalloc"}, "mimalloc", True),
+            ("x86_64-apple-darwin", {"jemalloc"}, "system", True),
             ("x86_64-unknown-linux-gnu", {"jemalloc"}, "jemalloc", False),
+            ("aarch64-unknown-linux-musl", {"jemalloc"}, "jemalloc", False),
             (None, {"jemalloc"}, "jemalloc", False),
         ],
     )
-    def test_jemalloc_is_swapped_out_on_msvc_only(
+    def test_jemalloc_is_linux_only(
         self,
         warned: list[str],
         target: str | None,
@@ -712,7 +714,7 @@ class TestValidateProfile:
         p = OptimizationProfile(channel="release", allocator="jemalloc")
         validated = validate_profile(p, cargo_features=features, target=target)
         assert validated.allocator == allocator
-        assert any("jemalloc does not build" in w for w in warned) is warns
+        assert any("jemalloc is Linux-only" in w for w in warned) is warns
 
     @pytest.mark.parametrize(
         "target",

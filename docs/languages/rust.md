@@ -46,7 +46,7 @@ that releases builds at `release`, every other run builds at `alpha`.
 | `beta` | `HYPERCI_CHANNEL=beta` only | jemalloc | fat | - | - |
 | `release` | a release run | jemalloc | fat | opt-in | opt-in (Linux only) |
 
-**Allocator is jemalloc at every channel.** The one exception is a Windows (`x86_64-pc-windows-msvc`) leg, where tikv-jemallocator does not build: it takes `mimalloc` when the repo declares that feature, else the system allocator, and says so in a warning. Gate the jemalloc dependency to `cfg(not(target_env = "msvc"))`.
+**Allocator is jemalloc at every channel, on Linux only.** A macOS or Windows leg takes `mimalloc` when the repo declares that feature, else the system allocator, and says so in a warning. Gate the jemalloc dependency and the `#[global_allocator]` to `target_os = "linux"`.
 
 Rationale:
 consistent allocator across alpha/beta/release means fragmentation
@@ -96,7 +96,7 @@ hyperi-ci performs a feature-existence check and skips allocator injection
 ready yet keep building with the system allocator, no hard failure.
 
 ```toml
-[dependencies]
+[target.'cfg(target_os = "linux")'.dependencies]
 tikv-jemallocator = { version = "0.6", optional = true }
 
 [features]
@@ -124,7 +124,7 @@ on a release run via `CARGO_PROFILE_RELEASE_LTO=fat`, so local `cargo build
 ### main.rs wiring
 
 ```rust
-#[cfg(feature = "jemalloc")]
+#[cfg(all(feature = "jemalloc", target_os = "linux"))]
 #[global_allocator]
 static GLOBAL: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
 ```
