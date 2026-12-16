@@ -342,8 +342,8 @@ def validate_profile(
 ) -> OptimizationProfile:
     """Validate a profile against the project's Cargo.toml + build target.
 
-    Each fallback warns. jemalloc on an msvc target becomes mimalloc when the
-    repo declares that feature, else system. An undeclared allocator feature
+    Each fallback warns. jemalloc on a non-Linux target becomes mimalloc when
+    the repo declares that feature, else system. An undeclared allocator feature
     drops to system. PGO with no workload_cmd is disabled along with BOLT. PGO
     and BOLT are disabled on a non-Linux target. Never raises.
 
@@ -360,10 +360,9 @@ def validate_profile(
     pgo_enabled = profile.pgo_enabled
     bolt_enabled = profile.bolt_enabled
 
-    # tikv-jemallocator does not build for msvc.
-    if allocator == "jemalloc" and target and "-windows-msvc" in target:
+    if allocator == "jemalloc" and target and not _is_linux_target(target):
         allocator = "mimalloc" if "mimalloc" in cargo_features else "system"
-        warn(f"jemalloc does not build for {target} -- using the {allocator} allocator")
+        warn(f"jemalloc is Linux-only -- using the {allocator} allocator on {target}")
 
     if allocator in ("jemalloc", "mimalloc") and allocator not in cargo_features:
         warn(

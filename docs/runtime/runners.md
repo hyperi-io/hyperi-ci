@@ -234,7 +234,7 @@ A Rust project ships Windows or macOS binaries by listing the target in `build.r
 macOS is Apple Silicon only. Plan fails a repo listing `x86_64-apple-darwin`, naming that rule. Namespace has no Intel Macs, and GitHub retires its Intel macOS images in 2027.
 
 - The `build-os` job builds them plain on every run, GA releases included. PGO and BOLT run on Linux only.
-- jemalloc does not build for msvc, so a Windows leg takes `mimalloc` when the repo declares that feature, else the system allocator ([languages/rust.md](../languages/rust.md)).
+- jemalloc is Linux-only, so a macOS or Windows leg takes `mimalloc` when the repo declares that feature, else the system allocator ([languages/rust.md](../languages/rust.md)).
 - The Test job adds one leg per runner. That leg runs clippy before the tests, because the Linux Quality job never compiles `cfg(windows)` or `cfg(target_os = "macos")` code.
 - `test.rust.<windows|macos>` sets that leg's `features`, beating `test.rust.features`. `mode: clippy` lints and runs no tests. `build.rust.<windows|macos>.features` does the same for `build-os`.
 
