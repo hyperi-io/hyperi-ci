@@ -425,21 +425,24 @@ jobs:
           rustc --version
           cargo clippy --version
 
-      - name: Cache cargo
+      # Every cargo cache restores on any run and saves only from main or beta: a
+      # PR run's cache is scoped to its merge ref, where no other run reads it. No
+      # target/, which ran to 4.6 GB a cache against the repo's 10 GB.
+      - name: Restore cargo cache
+        id: cargo-cache
         if: ${{ runner.environment != 'self-hosted' }}
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           # NOT ~/.cargo/bin/ in this job: cargo-audit and cargo-deny arrive pinned
           # from setup-rust-tools into ~/.local/bin, and a restored old entry puts
           # stale binaries back on PATH (observed: cached cargo-audit 0.18.3 under a
-          # v0.22.2 pin). The key hashes Cargo.lock, so a stable lockfile would keep
-          # that entry warm indefinitely.
+          # v0.22.2 pin).
           path: |
             ~/.cargo/registry/index/
             ~/.cargo/registry/cache/
             ~/.cargo/git/db/
-            ${{ inputs.project-dir || '.' }}/target/
-          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+          key: ${{ runner.os }}-cargo-quality-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: ${{ runner.os }}-cargo-quality-
 
       - name: Setup Rust tools
         uses: hyperi-io/hyperi-ci/.github/actions/setup-rust-tools@main
@@ -468,6 +471,16 @@ jobs:
 
       - name: Run quality checks
         run: ${{ env.HYPERCI_INSTALL }} run quality
+
+      - name: Save cargo cache
+        if: ${{ runner.environment != 'self-hosted' && github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/beta') && steps.cargo-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+          key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
 
   test:
     # The tier is in the name so a check list shows what ran. The runner is spelled
@@ -527,17 +540,18 @@ jobs:
       - name: Show Rust toolchain
         run: rustc --version
 
-      - name: Cache cargo
+      - name: Restore cargo cache
+        id: cargo-cache
         if: ${{ runner.environment != 'self-hosted' }}
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/bin/
             ~/.cargo/registry/index/
             ~/.cargo/registry/cache/
             ~/.cargo/git/db/
-            ${{ inputs.project-dir || '.' }}/target/
-          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-cargo-test-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: ${{ runner.os }}-${{ runner.arch }}-cargo-test-
 
       - name: Setup cargo-nextest
         uses: hyperi-io/hyperi-ci/.github/actions/setup-nextest@main
@@ -636,6 +650,17 @@ jobs:
           HYPERCI_CLIPPY_IN_TEST: ${{ runner.os != 'Linux' && 'true' || '' }}
         run: ${{ env.HYPERCI_INSTALL }} run test ${{ needs.plan.outputs.test-tier == 'full' && '--tier full' || '' }}
 
+      - name: Save cargo cache
+        if: ${{ runner.environment != 'self-hosted' && github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/beta') && steps.cargo-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/bin/
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+          key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
+
       - name: Upload test results
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -708,9 +733,10 @@ jobs:
       - name: Show Rust toolchain
         run: rustc --version
 
-      - name: Cache cargo
+      - name: Restore cargo cache
+        id: cargo-cache
         if: ${{ runner.environment != 'self-hosted' }}
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           # No target/: a binary that ships compiles from source, never from build-script output a cache restored.
           path: |
@@ -719,6 +745,7 @@ jobs:
             ~/.cargo/registry/cache/
             ~/.cargo/git/db/
           key: ${{ runner.os }}-${{ runner.arch }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: ${{ runner.os }}-${{ runner.arch }}-cargo-
 
       - name: Run build
         env:
@@ -743,6 +770,17 @@ jobs:
           HYPERCI_RUNNERS: ${{ vars.HYPERCI_RUNNERS }}
           HYPERCI_RUNNERS_OVERRIDE: ${{ inputs.runners-override || vars.HYPERCI_RUNNERS_OVERRIDE }}
         run: ${{ env.HYPERCI_INSTALL }} run build
+
+      - name: Save cargo cache
+        if: ${{ runner.environment != 'self-hosted' && github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/beta') && steps.cargo-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/bin/
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+          key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
 
       - name: Upload build artifacts
         # VERSION keeps the artifact root at the workspace; a lone `dist/` strips the dist/ prefix the release tail looks for.
@@ -817,8 +855,9 @@ jobs:
       - name: Show Rust toolchain
         run: rustc --version
 
-      - name: Cache cargo
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - name: Restore cargo cache
+        id: cargo-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           # No target/: a binary that ships compiles from source, never from build-script output a cache restored.
           path: |
@@ -827,6 +866,7 @@ jobs:
             ~/.cargo/registry/cache/
             ~/.cargo/git/db/
           key: ${{ runner.os }}-${{ runner.arch }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: ${{ runner.os }}-${{ runner.arch }}-cargo-
 
       - name: Run build
         env:
@@ -834,6 +874,17 @@ jobs:
           HYPERCI_CHANNEL: ${{ needs.plan.outputs.will-release == 'true' && 'release' || '' }}
           HYPERCI_PRERELEASE: ${{ needs.plan.outputs.prerelease }}
         run: ${{ env.HYPERCI_INSTALL }} run build
+
+      - name: Save cargo cache
+        if: ${{ runner.environment != 'self-hosted' && github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/beta') && steps.cargo-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/bin/
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+          key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
 
       - name: Upload build artifacts
         # VERSION keeps the artifact root at the workspace; a lone `dist/` strips the dist/ prefix the release tail looks for.
@@ -897,9 +948,10 @@ jobs:
         with:
           toolchain: ${{ inputs.rust-toolchain }}
 
-      - name: Cache cargo
+      - name: Restore cargo cache
+        id: cargo-cache
         if: ${{ runner.environment != 'self-hosted' }}
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/bin/
@@ -907,6 +959,7 @@ jobs:
             ~/.cargo/registry/cache/
             ~/.cargo/git/db/
           key: ${{ runner.os }}-${{ runner.arch }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: ${{ runner.os }}-${{ runner.arch }}-cargo-
 
       - name: Run build
         env:
@@ -930,6 +983,17 @@ jobs:
           include-hidden-files: true
           if-no-files-found: error
           retention-days: 1
+
+      - name: Save cargo cache
+        if: ${{ runner.environment != 'self-hosted' && github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/beta') && steps.cargo-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/bin/
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+          key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
 
       - name: Upload build artifacts
         # Only the job that finished the build has dist/, and VERSION is in every
@@ -999,9 +1063,10 @@ jobs:
         with:
           toolchain: ${{ inputs.rust-toolchain }}
 
-      - name: Cache cargo
+      - name: Restore cargo cache
+        id: cargo-cache
         if: ${{ runner.environment != 'self-hosted' }}
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/bin/
@@ -1009,6 +1074,7 @@ jobs:
             ~/.cargo/registry/cache/
             ~/.cargo/git/db/
           key: ${{ runner.os }}-${{ runner.arch }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: ${{ runner.os }}-${{ runner.arch }}-cargo-
 
       - name: Take over from the profile job
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -1038,6 +1104,17 @@ jobs:
           include-hidden-files: true
           if-no-files-found: error
           retention-days: 1
+
+      - name: Save cargo cache
+        if: ${{ runner.environment != 'self-hosted' && github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/beta') && steps.cargo-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/bin/
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+          key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
 
       - name: Upload build artifacts
         # Only the job that finished the build has dist/, and VERSION is in every
@@ -1108,9 +1185,10 @@ jobs:
         with:
           toolchain: ${{ inputs.rust-toolchain }}
 
-      - name: Cache cargo
+      - name: Restore cargo cache
+        id: cargo-cache
         if: ${{ runner.environment != 'self-hosted' }}
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/bin/
@@ -1118,6 +1196,7 @@ jobs:
             ~/.cargo/registry/cache/
             ~/.cargo/git/db/
           key: ${{ runner.os }}-${{ runner.arch }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: ${{ runner.os }}-${{ runner.arch }}-cargo-
 
       - name: Take over from the optimise job
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -1138,6 +1217,17 @@ jobs:
           HYPERCI_RUNNERS: ${{ vars.HYPERCI_RUNNERS }}
           HYPERCI_RUNNERS_OVERRIDE: ${{ inputs.runners-override || vars.HYPERCI_RUNNERS_OVERRIDE }}
         run: ${{ env.HYPERCI_INSTALL }} run build
+
+      - name: Save cargo cache
+        if: ${{ runner.environment != 'self-hosted' && github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/beta') && steps.cargo-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/bin/
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+          key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
 
       - name: Upload build artifacts
         if: hashFiles(format('{0}/dist/**', inputs.project-dir || '.')) != ''
