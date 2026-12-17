@@ -317,10 +317,10 @@ def _api_download(name: str, repo: str, tag: str, asset: str, dest: Path) -> boo
 def _fetch_pinned(name: str, arch: str, dest: Path) -> bool:
     """Download ``name`` for ``arch`` into ``dest``, False after logging why not."""
     url, _ = _asset_url(name, arch)
-    return _fetch_verified(name, url, _pinned_digest(name, arch), dest)
+    return fetch_verified(name, url, _pinned_digest(name, arch), dest)
 
 
-def _fetch_verified(name: str, url: str, expected: str, dest: Path) -> bool:
+def fetch_verified(name: str, url: str, expected: str, dest: Path) -> bool:
     """Download ``url`` into ``dest`` and check its sha256, False after logging why not.
 
     A pinned URL is not integrity: a release asset can be re-uploaded under the
@@ -576,7 +576,7 @@ def install_os_release(name: str, bin_dir: Path) -> Path | None:
     expected = tool_sha256(name, key).strip().lower()
     with tempfile.TemporaryDirectory(prefix="hyperi-ci-tool-") as scratch:
         asset = Path(scratch) / "asset.zip"
-        if not _fetch_verified(name, url, expected, asset):
+        if not fetch_verified(name, url, expected, asset):
             return None
         partial = bin_dir / f".{binary.name}.partial"
         try:

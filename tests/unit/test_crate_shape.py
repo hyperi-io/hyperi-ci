@@ -16,6 +16,7 @@ from hyperi_ci.crate_shape import (
     declares_binaries,
     plain_release_reason,
     ships_bindings,
+    uses_kani,
 )
 
 _LIB = '[package]\nname = "lib"\nversion = "0.1.0"\n'
@@ -155,6 +156,50 @@ def test_bindings_are_found_where_the_build_finds_them(
     tmp_path: Path, files: dict[str, str], expected: bool
 ) -> None:
     assert ships_bindings(_tree(tmp_path, files)) is expected
+
+
+_PROOF = "#[cfg(kani)]\nmod proofs {\n    #[kani::proof]\n    fn holds() {}\n}\n"
+_MEMBERS = '[workspace]\nmembers = ["crates/*"]\n'
+
+
+@pytest.mark.parametrize(
+    ("files", "expected"),
+    [
+        pytest.param({"Cargo.toml": _LIB, "src/lib.rs": _PROOF}, True, id="proof"),
+        pytest.param(
+            {"Cargo.toml": _LIB, "tests/k.rs": "#[cfg(kani)]\n"}, True, id="cfg-tests"
+        ),
+        pytest.param(
+            {"Cargo.toml": _LIB + "[package.metadata.kani]\n"}, True, id="package-meta"
+        ),
+        pytest.param(
+            {"Cargo.toml": _MEMBERS + "[workspace.metadata.kani]\n"},
+            True,
+            id="workspace-meta",
+        ),
+        pytest.param(
+            {
+                "Cargo.toml": _MEMBERS,
+                "crates/a/Cargo.toml": _LIB,
+                "crates/a/src/lib.rs": _PROOF,
+            },
+            True,
+            id="member-proof",
+        ),
+        pytest.param(
+            {"Cargo.toml": _LIB, "src/lib.rs": "fn kani() {}\n"}, False, id="no-harness"
+        ),
+        pytest.param(
+            {"Cargo.toml": _LIB, "benches/k.rs": _PROOF}, False, id="outside-src-tests"
+        ),
+        pytest.param({"Cargo.toml": "[package\n"}, False, id="unreadable"),
+        pytest.param({"pyproject.toml": _MATURIN}, False, id="not-rust"),
+    ],
+)
+def test_kani_harnesses_are_found(
+    tmp_path: Path, files: dict[str, str], expected: bool
+) -> None:
+    assert uses_kani(_tree(tmp_path, files)) is expected
 
 
 @pytest.mark.parametrize(

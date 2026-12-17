@@ -5,7 +5,10 @@
 #
 # License:   BUSL-1.1 - HYPERI PTY LIMITED
 # Copyright: (c) 2026 HYPERI PTY LIMITED
-"""Write ``plain-release=true`` when a release of this Rust repo runs no PGO.
+"""Write ``plain-release`` and ``has-kani`` for this Rust repo.
+
+``plain-release=true`` when a release runs no PGO. ``has-kani=true`` when the
+repo has Kani proof harnesses, which gives it the Kani job.
 
 That is a repo with no binary and no maturin binding, or with no PGO workload.
 rust-ci.yml builds it with one plain leg per arch, never the PGO and BOLT jobs. The reading lives in ``src/hyperi_ci/crate_shape.py``, loaded out
@@ -27,8 +30,11 @@ from pathlib import Path
 _PACKAGE = Path(__file__).resolve().parents[3] / "src" / "hyperi_ci"
 
 
-def _write(plain: bool) -> None:
-    line = f"plain-release={'true' if plain else 'false'}\n"
+def _write(plain: bool, kani: bool = False) -> None:
+    line = (
+        f"plain-release={'true' if plain else 'false'}\n"
+        f"has-kani={'true' if kani else 'false'}\n"
+    )
     target = os.environ.get("GITHUB_OUTPUT")
     if target:
         with open(target, "a", encoding="utf-8", newline="\n") as handle:
@@ -47,17 +53,20 @@ def main() -> int:
             package = types.ModuleType("hyperi_ci")
             package.__path__ = [str(_PACKAGE)]
             sys.modules["hyperi_ci"] = package
-        from hyperi_ci.crate_shape import plain_release_reason
+        from hyperi_ci.crate_shape import plain_release_reason, uses_kani
 
         reason = plain_release_reason(workspace)
+        kani = uses_kani(workspace)
     except Exception as exc:
         _write(False)
         print(
             f"::warning title=crate shape::could not read the crate ({exc}) -- "
-            "a release keeps the PGO and BOLT jobs"
+            "a release keeps the PGO and BOLT jobs, and no Kani job runs"
         )
         return 0
-    _write(bool(reason))
+    _write(bool(reason), kani)
+    if kani:
+        print("::notice title=crate shape::Kani proof harnesses found")
     if reason:
         print(
             f"::notice title=crate shape::{reason} -- a release builds plain, "

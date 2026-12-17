@@ -70,6 +70,7 @@ _NOT_SECURITY = frozenset(
         "cargo_flags",
         "cargo_lock",
         "package",
+        "kani",
         "doc_paths",
         "doc_links",
         "mermaid_parse",

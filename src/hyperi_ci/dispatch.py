@@ -82,6 +82,7 @@ VALID_STAGES = (
     "setup",
     "quality",
     "test",
+    "kani",
     "build",
     "container",
     "release",
@@ -623,6 +624,16 @@ def stage_release(language: str, config: CIConfig) -> int:
     return publish_binaries(config)
 
 
+def stage_kani(language: str, config: CIConfig) -> int:
+    """Prove Kani harnesses -- Rust only."""
+    if language != "rust":
+        error(f"The kani stage runs on Rust projects, and this is {language}")
+        return 1
+    from hyperi_ci.languages.rust.kani import run as kani_run
+
+    return kani_run(config)
+
+
 def stage_container(language: str, config: CIConfig) -> int:
     """Container build -- cross-language stage, delegates to container package."""
     from hyperi_ci.container.stage import run as container_run
@@ -634,6 +645,7 @@ _STAGE_HANDLERS = {
     "setup": stage_setup,
     "quality": stage_quality,
     "test": stage_test,
+    "kani": stage_kani,
     "build": stage_build,
     "container": stage_container,
     "release": stage_release,

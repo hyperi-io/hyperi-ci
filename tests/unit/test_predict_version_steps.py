@@ -1051,7 +1051,18 @@ class TestAPython3WithoutPyYAML:
             (released_head / name).parent.mkdir(parents=True, exist_ok=True)
             (released_head / name).write_text(text, encoding="utf-8")
         outputs, _ = self._step("shape", {}, released_head, bare_python3)
-        assert outputs == {"plain-release": expected}
+        assert outputs == {"plain-release": expected, "has-kani": "false"}
+
+    def test_kani_harnesses_turn_on_the_kani_job(
+        self, released_head: Path, bare_python3: Path
+    ) -> None:
+        _rust_repo(released_head, "build:\n  enabled: true\n")
+        proof = released_head / "src" / "lib.rs"
+        proof.parent.mkdir(parents=True, exist_ok=True)
+        proof.write_text("#[kani::proof]\nfn check() {}\n", encoding="utf-8")
+        outputs, stdout = self._step("shape", {}, released_head, bare_python3)
+        assert outputs["has-kani"] == "true"
+        assert "Kani proof harnesses found" in stdout
 
     @pytest.mark.parametrize(
         ("targets", "expected"),

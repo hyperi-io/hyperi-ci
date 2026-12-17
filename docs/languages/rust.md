@@ -191,6 +191,12 @@ build:
 
 ---
 
+## Kani proofs
+
+A repo with Kani harnesses gets a `Kani` job on every push to main and every release run, never on a PR. Plan looks for `#[kani::proof]` or `cfg(kani)` under a crate's `src` or `tests`, or a `[package.metadata.kani]` or `[workspace.metadata.kani]` table. A repo with none gets no job and installs nothing.
+
+The job runs `hyperi-ci run kani`. It installs the pinned `kani-verifier` (versions.yaml), checks the verifier bundle's sha256, and runs `cargo kani`, with `--workspace` in a root-package workspace. A failed harness blocks the release. `quality.rust.kani: warn` reports it and passes, and `disabled` skips the job's work.
+
 ## References
 
 - [`rust-tier2.md`](rust-tier2.md) - the Tier 2 opt-in, workload script contract, skipping it for one run, and opting out
