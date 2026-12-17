@@ -3,6 +3,13 @@
 Rendered by CI and committed back at the end of a release -- do not edit by
 hand. Release notes also appear on the GitHub Releases page, one per tag.
 
+## [2.17.54](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.53...v2.17.54) (2026-12-17)
+
+### Bug Fixes
+
+* **rust:** use jemalloc on Linux targets only ([6204605](https://github.com/hyperi-io/hyperi-ci/commit/62046050650b74c7394d4590b7777a1362d685dc))
+* **test:** watch memory on free runners by default ([ab8351a](https://github.com/hyperi-io/hyperi-ci/commit/ab8351a11126caa4d2b441b5ba9eb266de28791f))
+
 ## [2.17.53](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.52...v2.17.53) (2026-12-13)
 
 ### Bug Fixes
