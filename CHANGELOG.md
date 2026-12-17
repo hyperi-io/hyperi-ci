@@ -3,6 +3,16 @@
 Rendered by CI and committed back at the end of a release -- do not edit by
 hand. Release notes also appear on the GitHub Releases page, one per tag.
 
+## [2.17.55](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.54...v2.17.55) (2026-12-17)
+
+### Bug Fixes
+
+* **init:** write the README badge row ([204a211](https://github.com/hyperi-io/hyperi-ci/commit/204a211b5fa126699c1281a013a1efcfd321a551))
+* **licenses:** skip the target licence in migrate leftovers ([314a6d7](https://github.com/hyperi-io/hyperi-ci/commit/314a6d7e85fa68dde707ec093d8478f1c8eff89b))
+* limit --no-ci to main and beta, drop Intel macOS Go builds ([c43c8ab](https://github.com/hyperi-io/hyperi-ci/commit/c43c8ab5a6b57371f14e47201c83aa2f76b2ecd4))
+* **rust:** run doctests and limit cache saves ([b3d287c](https://github.com/hyperi-io/hyperi-ci/commit/b3d287ce7394529e1ed1fffc34a29c88e524c554))
+* skip reused pids in the memory watch, name the Python reinstall ([bde8544](https://github.com/hyperi-io/hyperi-ci/commit/bde854400d2edbaf653820eff6ba97867e5ff63a))
+
 ## [2.17.54](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.53...v2.17.54) (2026-12-17)
 
 ### Bug Fixes
