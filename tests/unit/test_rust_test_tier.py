@@ -147,6 +147,7 @@ def streams(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> _Streams:
         f"{MODULE}.run_cmd", lambda *_a, **_k: subprocess.CompletedProcess([], 0)
     )
     monkeypatch.setattr(f"{MODULE}._has_nextest", lambda: True)
+    monkeypatch.setattr(f"{MODULE}._has_doctests", lambda: False)
     return rec
 
 

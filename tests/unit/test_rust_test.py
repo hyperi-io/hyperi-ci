@@ -20,6 +20,7 @@ from hyperi_ci.languages.rust.test import (
     CLIPPY_IN_TEST_ENV,
     _build_test_cmd,
     _env_set,
+    _has_doctests,
     _has_nextest,
     _note_coverage_runner,
     _resolve_runner,
@@ -499,6 +500,7 @@ def recorder(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> _Recorder:
     monkeypatch.setattr(f"{MODULE}.run_cmd", rec.run)
     monkeypatch.setattr(f"{MODULE}.announce_tier", lambda *_a: None)
     monkeypatch.setattr(f"{MODULE}._has_nextest", lambda: True)
+    monkeypatch.setattr(f"{MODULE}._has_doctests", lambda: False)
     return rec
 
 
@@ -716,6 +718,109 @@ class TestCoverageOnTheFirstFeatureSetOnly:
             ["cargo", "nextest", "run", "--features", "a"],
             ["cargo", "nextest", "run", "--features", "b"],
         ]
+
+
+_DOC = ["cargo", "test", "--doc", "--features"]
+_NEXT = ["cargo", "nextest", "run", "--features"]
+_CARGO = ["cargo", "test", "--features"]
+
+
+class TestDoctests:
+    """nextest and the coverage tools skip doctests, so `cargo test --doc` follows."""
+
+    @pytest.mark.parametrize(
+        ("nextest", "tool", "has_doctests", "tier", "expected"),
+        [
+            pytest.param(
+                None,
+                None,
+                True,
+                "all",
+                [[*_NEXT, "a"], [*_DOC, "a"], [*_NEXT, "b"], [*_DOC, "b"]],
+                id="nextest-each-set",
+            ),
+            pytest.param(
+                False, None, True, "all", [[*_CARGO, "a"], [*_CARGO, "b"]], id="cargo"
+            ),
+            pytest.param(
+                False,
+                "cargo-llvm-cov",
+                True,
+                "all",
+                ["llvm-cov", [*_DOC, "a"], [*_CARGO, "b"]],
+                id="cargo-covered-set",
+            ),
+            pytest.param(
+                None, None, False, "all", [[*_NEXT, "a"], [*_NEXT, "b"]], id="no-lib"
+            ),
+            pytest.param(
+                None,
+                None,
+                True,
+                "unit",
+                [[*_NEXT, "a", "--lib"], [*_NEXT, "b", "--lib"]],
+                id="unit-tier",
+            ),
+        ],
+    )
+    def test_which_runs_get_a_doctest_run(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        recorder: _Recorder,
+        nextest: bool | None,
+        tool: str | None,
+        has_doctests: bool,
+        tier: str,
+        expected: list[Any],
+    ) -> None:
+        _coverage_tool(monkeypatch, tool)
+        monkeypatch.setattr(f"{MODULE}._has_doctests", lambda: has_doctests)
+        config = _make_config(nextest, tier=tier)
+        assert run(config, extra_env={"RUST_FEATURES": "a|b"}) == 0
+        commands = [cmd for cmd, _env in recorder.streamed]
+        if expected[0] == "llvm-cov":
+            assert commands[0][:2] == ["cargo", "llvm-cov"]
+            commands, expected = commands[1:], expected[1:]
+        assert commands == expected
+
+    def test_a_failed_doctest_run_stops_the_stage(
+        self, monkeypatch: pytest.MonkeyPatch, recorder: _Recorder
+    ) -> None:
+        _coverage_tool(monkeypatch, None)
+        monkeypatch.setattr(f"{MODULE}._has_doctests", lambda: True)
+        failing = recorder.stream
+
+        def stream(cmd: list[str], **kw: Any) -> tuple[int, str]:
+            failing(cmd, **kw)
+            return (101 if "--doc" in cmd else 0), ""
+
+        monkeypatch.setattr(f"{MODULE}.stream_cmd", stream)
+        assert run(_make_config(), extra_env={"RUST_FEATURES": "a|b"}) == 101
+        assert [cmd for cmd, _env in recorder.streamed] == [
+            [*_NEXT, "a"],
+            [*_DOC, "a"],
+        ]
+
+    @pytest.mark.parametrize(
+        ("targets", "expected"),
+        [
+            pytest.param([{"kind": ["lib"], "doctest": True}], True, id="lib"),
+            pytest.param([{"kind": ["proc-macro"], "doctest": True}], True, id="macro"),
+            pytest.param([{"kind": ["bin"], "doctest": False}], False, id="bin-only"),
+            pytest.param([{"kind": ["cdylib"], "doctest": True}], False, id="cdylib"),
+            pytest.param([{"kind": ["lib"], "doctest": False}], False, id="off"),
+            pytest.param(None, True, id="metadata-failed"),
+        ],
+    )
+    def test_has_doctests(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        targets: list[dict[str, Any]] | None,
+        expected: bool,
+    ) -> None:
+        metadata = None if targets is None else {"packages": [{"targets": targets}]}
+        monkeypatch.setattr(f"{MODULE}.cargo_metadata", lambda: metadata)
+        assert _has_doctests() is expected
 
 
 class TestCompileBoundary:

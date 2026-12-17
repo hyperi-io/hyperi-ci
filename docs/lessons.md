@@ -68,7 +68,7 @@ What it cost, should anyone bring cross-compilation back:
 **Testing** (`languages/rust/test.py`):
 
 - Integration tests run with `--test-threads=1`, because parallel tests fight over ports.
-- `cargo nextest` and `cargo test` are not interchangeable. nextest gives each test its own process and cargo test shares one, so process-global state (a metrics recorder, a `OnceLock`) behaves differently. Doctests run only under cargo test.
+- `cargo nextest` and `cargo test` are not interchangeable. nextest gives each test its own process and cargo test shares one, so process-global state (a metrics recorder, a `OnceLock`) behaves differently. nextest can't run doctests, so the test stage follows a nextest run with `cargo test --doc`.
 - Picking by what is installed changes semantics silently: the ARC image bakes nextest in, a hosted runner does not. The `test.rust.nextest` tri-state announces the choice, annotates an `auto` fallback, and fails the stage on `true` with nextest absent.
 - Coverage uses tarpaulin, else llvm-cov, both optional. Both drive cargo's own harness, so coverage overrides a resolved nextest runner, and it runs on the first feature set only.
 
@@ -96,11 +96,11 @@ Code: `languages/golang/`.
 
 Code: `languages/typescript/`.
 
-- **Package manager.** The `packageManager` pin in `package.json` wins, then the lockfile (`pnpm-lock.yaml`, `yarn.lock`, `package-lock.json`), then npm. A pinned project resolves its manager through Corepack, because a global binary of another version refuses to run it.
-- **Audit.** Yarn Berry dropped `yarn audit` for `yarn npm audit --severity`. Yarn Classic, npm and pnpm take `--audit-level`.
-- **Lint and types.** The `lint` script runs if present, reported under the tools its body calls: `eslint`, `oxlint`, or both as `oxlint+eslint` at the stricter of their modes. Vite+'s `vp lint` counts as oxlint, `vp fmt` as Oxfmt and `vp check` as both, and the `format:check` script is labelled the same way. With no script, `npx eslint .` runs for a flat (ESLint 9+) or legacy config, and `npx oxlint` for an oxlint config or devDependency, or `npx vp lint` when `vite-plus` is a devDependency. Type checking prefers a `typecheck` or `check-types` script over `tsc --noEmit`, so monorepo tooling stays in charge.
-- **Test.** vitest or jest from `devDependencies` (default vitest), overridable with `test.typescript.runner`. A `test:<tier>` script runs when it exists, else `test`.
-- **Publish.** `npm pack` runs in a job with no secrets. The tarball is then published with `--ignore-scripts` from an empty directory, so neither package scripts nor the repo's `.npmrc` see the token.
+- Package manager: the `packageManager` pin in `package.json` wins, then the lockfile (`pnpm-lock.yaml`, `yarn.lock`, `package-lock.json`), then npm. A pinned project resolves its manager through Corepack, because a global binary of another version refuses to run it.
+- Audit: Yarn Berry dropped `yarn audit` for `yarn npm audit --severity`. Yarn Classic, npm and pnpm take `--audit-level`.
+- Lint and types: the `lint` script runs if present, reported under the tools its body calls: `eslint`, `oxlint`, or both as `oxlint+eslint` at the stricter of their modes. Vite+'s `vp lint` counts as oxlint, `vp fmt` as Oxfmt and `vp check` as both, and the `format:check` script is labelled the same way. With no script, `npx eslint .` runs for a flat (ESLint 9+) or legacy config, and `npx oxlint` for an oxlint config or devDependency, or `npx vp lint` when `vite-plus` is a devDependency. Type checking prefers a `typecheck` or `check-types` script over `tsc --noEmit`, so monorepo tooling stays in charge.
+- Test: vitest or jest from `devDependencies` (default vitest), overridable with `test.typescript.runner`. A `test:<tier>` script runs when it exists, else `test`.
+- Publish: `npm pack` runs in a job with no secrets. The tarball is then published with `--ignore-scripts` from an empty directory, so neither package scripts nor the repo's `.npmrc` see the token.
 
 ### npm Config Pollution
 

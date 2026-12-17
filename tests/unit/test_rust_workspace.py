@@ -232,6 +232,7 @@ def streams(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> _Streams:
         f"{MODULE}.run_cmd",
         lambda *_a, **_k: type("Result", (), {"returncode": 0})(),
     )
+    monkeypatch.setattr(f"{MODULE}._has_doctests", lambda: False)
     return rec
 
 

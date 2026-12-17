@@ -10,6 +10,8 @@ The test tier is separate from ``test.rust.tier``: ``core`` runs the project's
 default selection, ``full`` adds ``#[ignore]`` tests and, under nextest, what
 the profile's ``default-filter`` leaves out. In a root-package workspace every
 command takes ``--workspace``, or cargo would test the root package alone.
+Neither nextest nor a coverage tool runs doctests, so ``cargo test --doc``
+follows them.
 """
 
 import os
@@ -163,9 +165,11 @@ _NEXTEST_KEY = "test.rust.nextest"
 _DIVERGENCE = (
     "The two are not interchangeable: nextest isolates each test in its own "
     "process, cargo test shares one across threads, so process-global state "
-    "(metrics recorders, OnceLock, env vars a test sets) behaves differently - "
-    "and doctests run only under cargo test."
+    "(metrics recorders, OnceLock, env vars a test sets) behaves differently."
 )
+
+# Target kinds rustdoc can test. A cdylib or staticlib alone has no doctests.
+_DOCTEST_KINDS = frozenset({"lib", "rlib", "dylib", "proc-macro"})
 
 
 def _scope_args(features: str, *, workspace: bool) -> list[str]:
@@ -176,6 +180,21 @@ def _scope_args(features: str, *, workspace: bool) -> list[str]:
     elif features != "default":
         args.extend(["--features", features])
     return args
+
+
+def _has_doctests() -> bool:
+    """Check whether any workspace member has a library target with doctests.
+
+    True when cargo metadata fails, so cargo reports the problem itself.
+    """
+    metadata = cargo_metadata()
+    if metadata is None:
+        return True
+    return any(
+        target.get("doctest") and _DOCTEST_KINDS.intersection(target.get("kind", []))
+        for package in metadata.get("packages", [])
+        for target in package.get("targets", [])
+    )
 
 
 def _has_nextest() -> bool:
@@ -632,6 +651,11 @@ def run(config: CIConfig, extra_env: dict[str, str] | None = None) -> int:
     feature_sets = split_feature_sets(features)
     coverage = config.setting("test.coverage") and rust_tier == "all"
     coverage_jobs = coverage_jobs_env(config) if coverage else {}
+    doctests = False
+    if rust_tier == "all" and (runner == "nextest" or coverage):
+        doctests = _has_doctests()
+        if not doctests:
+            info("  No library target has doctests, so no `cargo test --doc` run")
 
     link_env = _static_link_env(Path.cwd())
     if link_env is None:
@@ -650,6 +674,7 @@ def run(config: CIConfig, extra_env: dict[str, str] | None = None) -> int:
                 workspace=workspace,
                 watch=watch,
                 coverage_jobs=coverage_jobs,
+                doctests=doctests,
             )
         if rc != 0:
             return rc
@@ -667,6 +692,7 @@ def _run_feature_sets(
     workspace: bool,
     watch: WatchSettings | None = None,
     coverage_jobs: Mapping[str, str] | None = None,
+    doctests: bool = False,
 ) -> int:
     """Run the tests once per feature set, stopping at the first failure.
 
@@ -680,6 +706,8 @@ def _run_feature_sets(
         workspace: Pass ``--workspace``.
         watch: Memory watch settings, or None to run unwatched.
         coverage_jobs: ``CARGO_BUILD_JOBS`` for the coverage run, if lowered.
+        doctests: Run ``cargo test --doc`` after each set the runner or a
+            coverage tool ran without doctests.
 
     Returns:
         Exit code (0 = success).
@@ -690,6 +718,7 @@ def _run_feature_sets(
         what = f"features {feature_set}" if len(feature_sets) > 1 else ""
 
         # First set only: every run writes the same report, so later sets overwrite.
+        covered = False
         if coverage and index == 0:
             rc = _run_coverage(
                 feature_set,
@@ -701,25 +730,39 @@ def _run_feature_sets(
                 watch=watch,
                 jobs=coverage_jobs,
             )
-            if rc == 0:
-                success(f"Rust tests passed{label} (with coverage)")
-                continue
-            if rc is not None:
+            if rc is not None and rc != 0:
                 return rc
+            covered = rc == 0
+            if covered:
+                success(f"Rust tests passed{label} (with coverage)")
 
         if rust_tier == "all":
-            cmd = _build_test_cmd(
-                feature_set,
-                runner=runner,
-                test_tier=test_tier,
-                selection=selection,
-                workspace=workspace,
-            )
-            rc = _run_tests(cmd, test_tier, what, watch=watch)
-            if rc != 0:
-                error(f"Rust tests failed{label}")
-                return rc
-            success(f"Rust tests passed{label}")
+            if not covered:
+                cmd = _build_test_cmd(
+                    feature_set,
+                    runner=runner,
+                    test_tier=test_tier,
+                    selection=selection,
+                    workspace=workspace,
+                )
+                rc = _run_tests(cmd, test_tier, what, watch=watch)
+                if rc != 0:
+                    error(f"Rust tests failed{label}")
+                    return rc
+                success(f"Rust tests passed{label}")
+            # nextest and the coverage tools leave out the doctests cargo test runs.
+            if doctests and (covered or runner == "nextest"):
+                cmd = [
+                    "cargo",
+                    "test",
+                    "--doc",
+                    *_scope_args(feature_set, workspace=workspace),
+                ]
+                rc = _run_tests(cmd, test_tier, f"{what} doctests".strip(), watch=watch)
+                if rc != 0:
+                    error(f"Rust doctests failed{label}")
+                    return rc
+                success(f"Rust doctests passed{label}")
             continue
 
         if rust_tier in ("unit", "integration", "e2e"):
