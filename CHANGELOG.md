@@ -3,6 +3,12 @@
 Rendered by CI and committed back at the end of a release -- do not edit by
 hand. Release notes also appear on the GitHub Releases page, one per tag.
 
+## [2.17.56](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.55...v2.17.56) (2026-12-17)
+
+### Bug Fixes
+
+* **linux-repo:** pin apk-tools-static 3.0.12-r0 ([b24af21](https://github.com/hyperi-io/hyperi-ci/commit/b24af212cb00de02bd28051af4a8b058946a1a1a))
+
 ## [2.17.55](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.54...v2.17.55) (2026-12-17)
 
 ### Bug Fixes
