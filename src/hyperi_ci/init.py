@@ -206,12 +206,7 @@ def _render_hyperi_ci_yaml(
         config["test"]["coverage"] = True
         # Under build, where languages/golang/build.py reads them.
         build_section["golang"] = {
-            "targets": [
-                "linux/amd64",
-                "linux/arm64",
-                "darwin/amd64",
-                "darwin/arm64",
-            ],
+            "targets": ["linux/amd64", "linux/arm64", "darwin/arm64"],
             "cgo": False,
         }
 

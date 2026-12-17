@@ -24,14 +24,15 @@ from hyperi_ci.languages._build_common import (
 )
 
 _TARGET_SHORTCUTS = {
-    "all": [
-        "linux/amd64",
-        "linux/arm64",
-        "darwin/amd64",
-        "darwin/arm64",
-    ],
+    "all": ["linux/amd64", "linux/arm64", "darwin/arm64"],
     "linux": ["linux/amd64", "linux/arm64"],
-    "darwin": ["darwin/amd64", "darwin/arm64"],
+    "darwin": ["darwin/arm64"],
+}
+
+# Targets the build refuses, keyed by os/arch or by os alone.
+_REFUSED = {
+    "windows": "Windows targets are not supported",
+    "darwin/amd64": "macOS builds are arm64 only, list darwin/arm64",
 }
 
 
@@ -116,9 +117,14 @@ def _expand_targets(targets: list[str]) -> list[str]:
     return expanded
 
 
-def windows_targets(targets: list[str]) -> list[str]:
-    """Return the Windows targets in ``targets``, which the build does not support."""
-    return [t for t in targets if t.split("/", 1)[0] == "windows"]
+def refused_targets(targets: list[str]) -> list[str]:
+    """Return ``<target>: <reason>`` for each target in ``targets`` the build refuses."""
+    refused: list[str] = []
+    for target in targets:
+        reason = _REFUSED.get(target) or _REFUSED.get(target.split("/", 1)[0])
+        if reason:
+            refused.append(f"{target}: {reason}")
+    return refused
 
 
 def run(config: CIConfig, extra_env: dict[str, str] | None = None) -> int:
@@ -145,9 +151,9 @@ def run(config: CIConfig, extra_env: dict[str, str] | None = None) -> int:
     if isinstance(targets_raw, str):
         targets_raw = [t.strip() for t in targets_raw.split(",") if t.strip()]
     targets = _expand_targets(targets_raw)
-    if unsupported := windows_targets(targets):
+    if refused := refused_targets(targets):
         error(
-            f"Windows targets are not supported: {', '.join(unsupported)}. "
+            f"Refused Go targets: {'; '.join(refused)}. "
             "Remove them from build.golang.targets."
         )
         return 1

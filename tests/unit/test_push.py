@@ -679,6 +679,38 @@ class TestComputeNextVersion:
 class TestSkipCIPush:
     """Test --no-ci flow."""
 
+    @pytest.fixture(autouse=True)
+    def _on_main(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr("hyperi_ci.push.get_current_branch", lambda **_kw: "main")
+
+    @pytest.mark.parametrize(
+        ("branch", "refused"),
+        [
+            pytest.param("fix/thing", True, id="feature-branch"),
+            pytest.param(None, True, id="detached"),
+            pytest.param("main", False, id="main"),
+            pytest.param("beta", False, id="beta"),
+        ],
+    )
+    def test_only_main_and_beta_take_the_marker(
+        self, monkeypatch: pytest.MonkeyPatch, branch: str | None, refused: bool
+    ) -> None:
+        """A squash merge copies a branch's [skip ci] into main's commit."""
+        monkeypatch.setattr("hyperi_ci.push.get_current_branch", lambda **_kw: branch)
+        with (
+            patch("hyperi_ci.push._check_dirty_tree", return_value=0),
+            patch("hyperi_ci.push._check_not_ci_commit", return_value=0),
+            patch("hyperi_ci.push._get_last_commit_message", return_value="fix: thing"),
+            patch("hyperi_ci.push.run_cmd") as amend,
+            patch("hyperi_ci.push._push_with_env", return_value=0) as pushed,
+        ):
+            from hyperi_ci.push import _skip_ci_push
+
+            rc = _skip_ci_push(dry_run=False, cwd=None)
+        assert rc == int(refused)
+        assert amend.called is not refused
+        assert pushed.called is not refused
+
     def test_dirty_tree_aborts(self) -> None:
         with patch("hyperi_ci.push._check_dirty_tree", return_value=1):
             from hyperi_ci.push import _skip_ci_push
