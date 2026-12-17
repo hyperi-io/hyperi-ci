@@ -13,9 +13,7 @@ hyperi-ci check
 ```
 
 `hyperi-ci` is the HyperI CI CLI (public on PyPI). If you do not have it, install
-it once with `uv tool install hyperi-ci` (or `pipx install hyperi-ci`), or run it
-ad hoc with `uvx hyperi-ci check`. Run it before every push and before opening a
-pull request.
+it once with `uv tool install --python ">=3.15" hyperi-ci`, or run it ad hoc with `uvx --python ">=3.15" hyperi-ci check`. It needs Python 3.15 or later, and without `--python` a host on 3.14 silently installs the last release that ran there. Run it before every push and before opening a pull request.
 
 ### What a local green does and does not promise
 

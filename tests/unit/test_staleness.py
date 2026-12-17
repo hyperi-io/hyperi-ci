@@ -96,6 +96,11 @@ class TestStalenessLines:
         assert f"Python {HERE} cannot resolve it" in lines[0]
         assert f"needs Python >= {NEXT}" in lines[0]
         assert f"uvx --python {NEXT} hyperi-ci" in lines[1]
+        # update reinstalls on this interpreter, so it can't be the remedy here.
+        assert lines[2] == (
+            "Or reinstall the tool on a newer Python: "
+            f'uv tool install --force --python ">={NEXT}" hyperi-ci'
+        )
 
     def test_a_release_with_no_floor_drops_the_interpreter_pin(self) -> None:
         lines = staleness.staleness_lines("2.9.28", "2.10.3", None)
