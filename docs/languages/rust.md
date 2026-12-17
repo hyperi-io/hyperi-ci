@@ -17,14 +17,12 @@ HTTP/gRPC/OTLP/Kafka). The throughput figures are rough and not yet re-measured:
 |---|---|---|---|
 | System allocator, thin LTO | ~14 MB | baseline | none -- measurement baseline |
 | jemalloc + fat LTO (Tier 1) | ~12 MB | -14% size, +10-20% throughput | a release run |
-| + PGO (Tier 2 partial) | ~9 MB | -36% size, +25-40% throughput | a release run, opt-in |
-| + BOLT (Tier 2 full) | ~9 MB | -36% size, +30-50% throughput | a release run, opt-in |
+| + PGO (Tier 2 partial) | ~9 MB | -36% size, +25-40% throughput | a release run with a PGO workload |
+| + BOLT (Tier 2 full) | ~9 MB | -36% size, +30-50% throughput | a release run with a PGO workload, Linux |
 
 A non-release run sits between the first two rows, jemalloc with thin LTO, so it gets the allocator gain without the LTO one -- not separately measured.
 
-**Build time cost**: Tier 2 adds roughly +14 min per arch per release
-(PGO instrument ~5 min, workload ~5 min, PGO optimise ~4 min, BOLT ~2 min).
-Release runs only.
+**Build time cost**: Tier 2 adds about 30 min per arch per release. dfe-loader v1.18.77 took 35-37 min per arch across its three Tier 2 jobs (PGO instrument and profile 16-18 min, PGO optimise 6-7 min, BOLT 10-12 min), against a 6.5 min plain release build. Release runs only.
 
 Both amd64 AND arm64 runners support full Tier 2. BOLT has supported
 aarch64 since LLVM 16 and the runner image provides everything for both
@@ -44,7 +42,7 @@ that releases builds at `release`, every other run builds at `alpha`.
 |---|---|---|---|---|---|
 | `alpha` | any non-release run | jemalloc | thin | - | - |
 | `beta` | `HYPERCI_CHANNEL=beta` only | jemalloc | fat | - | - |
-| `release` | a release run | jemalloc | fat | opt-in | opt-in (Linux only) |
+| `release` | a release run | jemalloc | fat | with a workload | with a workload (Linux only) |
 
 **Allocator is jemalloc at every channel, on Linux only.** A macOS or Windows leg takes `mimalloc` when the repo declares that feature, else the system allocator, and says so in a warning. Gate the jemalloc dependency and the `#[global_allocator]` to `target_os = "linux"`.
 
@@ -58,7 +56,7 @@ first run.
 adds 5-10 min per CI run - meaningful friction on an ordinary push,
 worth the cost on a release.
 
-**Tier 2 is release-only, opt-in**: PGO/BOLT add ~20 min per arch, and a bad
+**Tier 2 is release-only, and on wherever a PGO workload exists**: `scripts/pgo-workload.sh` in the repo, or `build.rust.optimize.pgo.workload_cmd`. `pgo.enabled: false` turns it off. PGO/BOLT add about 30 min per arch, and a bad
 workload produces *negative* gains. They fire only on a run that releases -
 `hyperi-ci push --release`, `hyperi-ci release`, or a tag / from-head
 dispatch - never on an ordinary push to main.

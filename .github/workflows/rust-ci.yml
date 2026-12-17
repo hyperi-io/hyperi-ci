@@ -723,7 +723,7 @@ jobs:
       - name: Run build
         env:
           RUST_BUILD_TARGETS: ${{ matrix.target }}
-          # Optimisation TIER. Tier 2 (PGO + BOLT) adds ~14 min per arch, so it runs
+          # Optimisation TIER. Tier 2 (PGO + BOLT) adds about 30 min per arch, so it runs
           # for a build that ships (the signal that gates the stamp step above) or
           # when a dispatch asks via optimize-tier, read from HYPERCI_OPTIMIZE_TIER
           # (issue #257). A prerelease ships, so it builds at the release tier as

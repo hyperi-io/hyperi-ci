@@ -11,26 +11,38 @@ import pytest
 
 from hyperi_ci.config import CIConfig
 from hyperi_ci.languages.golang import build
-from hyperi_ci.languages.golang.build import _expand_targets, windows_targets
+from hyperi_ci.languages.golang.build import _expand_targets, refused_targets
 
 
-class TestWindowsIsRefused:
-    """A Windows target fails at target resolution, before anything builds."""
+class TestRefusedTargets:
+    """Windows and Intel macOS fail at target resolution, before anything builds."""
 
-    def test_windows_targets_are_found(self) -> None:
-        assert windows_targets(["linux/amd64", "windows/amd64"]) == ["windows/amd64"]
+    def test_refused_targets_are_found(self) -> None:
+        assert refused_targets(
+            ["linux/amd64", "windows/amd64", "darwin/amd64", "darwin/arm64"]
+        ) == [
+            "windows/amd64: Windows targets are not supported",
+            "darwin/amd64: macOS builds are arm64 only, list darwin/arm64",
+        ]
 
-    def test_build_fails_early_on_a_windows_target(
-        self, tmp_path, monkeypatch: pytest.MonkeyPatch
+    @pytest.mark.parametrize(
+        ("target", "reason"),
+        [
+            ("windows/amd64", "Windows targets are not supported"),
+            ("darwin/amd64", "macOS builds are arm64 only"),
+        ],
+    )
+    def test_build_fails_early_on_a_refused_target(
+        self, tmp_path, monkeypatch: pytest.MonkeyPatch, target: str, reason: str
     ) -> None:
         monkeypatch.chdir(tmp_path)
         monkeypatch.setattr(build.shutil, "which", lambda _name: "/usr/bin/go")
         errors: list[str] = []
         monkeypatch.setattr(build, "error", errors.append)
-        config = CIConfig(_raw={"build": {"golang": {"targets": ["windows/amd64"]}}})
+        config = CIConfig(_raw={"build": {"golang": {"targets": [target]}}})
 
         assert build.run(config) == 1
-        assert "Windows targets are not supported" in errors[0]
+        assert reason in errors[0]
         assert not (tmp_path / "dist").exists()
 
 
@@ -71,7 +83,6 @@ class TestTargetShortcuts:
         assert _expand_targets(["all"]) == [
             "linux/amd64",
             "linux/arm64",
-            "darwin/amd64",
             "darwin/arm64",
         ]
 

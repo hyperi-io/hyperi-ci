@@ -160,7 +160,6 @@ class TestLoadConfig:
         assert config.get("build.golang.targets") == [
             "linux/amd64",
             "linux/arm64",
-            "darwin/amd64",
             "darwin/arm64",
         ]
 

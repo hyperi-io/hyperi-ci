@@ -366,14 +366,13 @@ class TestLanguageSpecificConfig:
 
         `languages/golang/build.py` reads `build.golang.targets`. A top-level
         `golang:` block parses fine and is read by nothing, so the project
-        silently builds the single default target instead of these four.
+        silently builds the single default target instead of these three.
         """
         content = _render_hyperi_ci_yaml("golang", "test")
         parsed = yaml.safe_load(content)
         assert parsed["build"]["golang"]["targets"] == [
             "linux/amd64",
             "linux/arm64",
-            "darwin/amd64",
             "darwin/arm64",
         ]
         assert parsed["build"]["golang"]["cgo"] is False
