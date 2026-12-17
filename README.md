@@ -274,7 +274,7 @@ resolves to `release`.
 | `hyperi-ci push --release` | Stamp `Release: true` trailer, push, single-run release |
 | `hyperi-ci push --bump-patch` | Force +0.0.1 release even with no-bump commits |
 | `hyperi-ci push --bump-minor` | Force +0.1.0 release even with no-bump commits |
-| `hyperi-ci push --no-ci` | Push with `[skip ci]` (skip CI entirely) |
+| `hyperi-ci push --no-ci` | Push with `[skip ci]` (skip CI entirely). Main or beta only, because a squash merge copies the marker into main |
 | `hyperi-ci release <tag>` | Retroactive: dispatch a release on an existing tag |
 | `hyperi-ci release --list` | List unreleased version tags |
 | `hyperi-ci run quality\|test\|build\|container\|publish` | Run a single stage locally |

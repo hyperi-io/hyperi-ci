@@ -13,7 +13,8 @@ Wraps git push with:
 - ``--publish`` (alias ``--release``): amend HEAD with the ``Release: true``
   git trailer before pushing, so the one CI run produces the tag + registry
   uploads
-- ``--no-ci``: amend last commit with ``[skip ci]`` marker
+- ``--no-ci``: amend last commit with ``[skip ci]`` marker, on main or a
+  prerelease branch only
 
 All flows set ``HYPERCI_PUSH=1`` so the pre-push hook allows the push.
 """
@@ -65,6 +66,9 @@ _BUMP_TO_TYPE: dict[str, str] = {
     "patch": "fix",
     "minor": "feat",
 }
+
+# Branches `--no-ci` may amend: none of them reaches main through a squash merge.
+_SKIP_CI_BRANCHES: frozenset[str] = frozenset({"main", *FLEET_PRERELEASE_BRANCHES})
 
 
 def push(
@@ -517,9 +521,25 @@ def _amend_trailers(trailers: list[str], *, cwd: str | None) -> int:
 
 
 def _skip_ci_push(*, dry_run: bool, cwd: str | None) -> int:
-    """Amend last commit with [skip ci], push with --force-with-lease."""
+    """Amend last commit with [skip ci], push with --force-with-lease.
+
+    Only on main or a prerelease branch: a squash merge copies a branch
+    commit's ``[skip ci]`` into main's commit, which then skips main's CI and
+    release run. GitHub has no other way to skip one push.
+    """
     if rc := _check_dirty_tree(cwd=cwd):
         return rc
+
+    branch = get_current_branch(cwd=cwd)
+    if branch not in _SKIP_CI_BRANCHES:
+        error(
+            f"--no-ci is refused on {branch or 'a detached HEAD'}: the only way "
+            "to skip CI for one push is [skip ci] in the commit message, and a "
+            "squash merge carries it into main, skipping main's CI and release "
+            "run. Push without --no-ci, or hold the push until the branch is "
+            "ready."
+        )
+        return 1
 
     if rc := _check_not_ci_commit(cwd=cwd):
         return rc

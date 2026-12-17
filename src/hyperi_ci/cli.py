@@ -557,7 +557,11 @@ def push(
     ] = False,
     no_ci: Annotated[
         bool,
-        typer.Option("--no-ci", help="Amend last commit with [skip ci] and push"),
+        typer.Option(
+            "--no-ci",
+            help="Amend last commit with [skip ci] and push. Main or beta only: "
+            "a squash merge would carry the marker into main.",
+        ),
     ] = False,
     hotfix: Annotated[
         str | None,
@@ -628,7 +632,8 @@ def push(
     forced bump.
 
     With ``--no-ci``: amends the last commit with ``[skip ci]`` and
-    pushes (skips CI altogether).
+    pushes (skips CI altogether). Refused off main and beta, because a squash
+    merge would carry the marker into main and skip its CI and release run.
     """
     from hyperi_ci.push import push as do_push
 
