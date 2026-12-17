@@ -96,12 +96,18 @@ def staleness_lines(
         return []
 
     pin = f"--python {min_python} " if min_python else ""
+    # `hyperi-ci update` reinstalls on this interpreter, which can't reach the floor.
+    move = "Or move the installed tool: hyperi-ci update"
     if min_python is not None and _interpreter_below(min_python):
         here = f"{sys.version_info.major}.{sys.version_info.minor}"
         headline = (
             f"hyperi-ci {running} is behind the latest release {latest}, and "
             f"Python {here} cannot resolve it -- {latest} needs Python "
             f">= {min_python}."
+        )
+        move = (
+            "Or reinstall the tool on a newer Python: "
+            f'uv tool install --force --python ">={min_python}" hyperi-ci'
         )
     else:
         headline = (
@@ -111,7 +117,7 @@ def staleness_lines(
     return [
         headline,
         f"Run the current one from any project: uvx {pin}hyperi-ci <command>",
-        "Or move the installed tool: hyperi-ci update",
+        move,
     ]
 
 

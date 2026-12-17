@@ -350,15 +350,36 @@ class TestWatch:
             " refaults unknown; largest: nextest 4.0 GiB, cargo 0.0 GiB",
         ]
 
+    @pytest.mark.parametrize(
+        ("change", "expected"),
+        [
+            pytest.param("root-gone", [11], id="root-gone"),
+            pytest.param("child-gone", [10], id="child-gone"),
+            pytest.param("child-pid-reused", [10], id="child-pid-reused"),
+            pytest.param(None, [10, 11], id="unchanged"),
+        ],
+    )
     def test_a_process_gone_before_the_signal_is_skipped(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        change: str | None,
+        expected: list[int],
     ) -> None:
+        """A child pid reused after the listing never gets the signal."""
         proc = _proc(tmp_path, [(10, 1, "cargo", 1), (11, 10, "t", 1)])
+        child = proc / "11" / "stat"
+        # Fields 5-21 sit between ppid and starttime (field 22).
+        child.write_text("11 (t) S 10" + " 0" * 17 + " 5000 0", encoding="utf-8")
         sent: list[int] = []
 
         def kill(pid: int, _signum: int) -> None:
-            if pid == 10:
+            if pid == 10 and change == "root-gone":
                 raise ProcessLookupError
+            if pid == 10 and change == "child-gone":
+                child.unlink()
+            if pid == 10 and change == "child-pid-reused":
+                child.write_text("11 (u) S 1" + " 0" * 17 + " 9000 0", encoding="utf-8")
             sent.append(pid)
 
         monkeypatch.setattr(memwatch, "info", lambda _m: None)
@@ -374,4 +395,4 @@ class TestWatch:
             kill=kill,
         )
         watch(_HEARTBEAT, 10)
-        assert (watch.aborted, sent) == (True, [11])
+        assert (watch.aborted, sent) == (True, expected)
