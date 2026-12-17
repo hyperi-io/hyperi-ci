@@ -19,14 +19,17 @@ tag-rewrite damage.
 """
 
 import json
+import tomllib
 from itertools import chain
 from pathlib import Path
 from typing import Any
 
 import yaml
 
-from hyperi_ci import licenses
+from hyperi_ci import badges, licenses
 from hyperi_ci.common import error, info, run_cmd, success, warn
+from hyperi_ci.crate_shape import crate_only
+from hyperi_ci.description_source import repo_slug
 from hyperi_ci.detect import detect_language
 from hyperi_ci.schedule import (
     ScheduleResult,
@@ -478,6 +481,65 @@ def _write_file(path: Path, content: str, *, force: bool) -> bool:
     return True
 
 
+def _library_package(project_dir: Path, language: str) -> tuple[bool, str]:
+    """Return whether the repo ships a library, and its registry package name."""
+    if language == "rust":
+        manifest = _load_toml(project_dir / "Cargo.toml")
+        name = str(manifest.get("package", {}).get("name", ""))
+        return crate_only(project_dir), name
+    if language == "python":
+        project = _load_toml(project_dir / "pyproject.toml").get("project", {})
+        return not project.get("scripts"), str(project.get("name", ""))
+    if language == "typescript":
+        try:
+            data = json.loads(
+                (project_dir / "package.json").read_text(encoding="utf-8")
+            )
+        except (OSError, ValueError):
+            return False, ""
+        library = "bin" not in data and not data.get("private")
+        return library, str(data.get("name", ""))
+    return False, ""
+
+
+def _load_toml(path: Path) -> dict[str, Any]:
+    try:
+        return tomllib.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def _refresh_badges(project_dir: Path, language: str) -> bool:
+    """Write or refresh README.md's badge row. Returns True when it changed."""
+    readme = project_dir / "README.md"
+    if not readme.is_file():
+        info("  Skipped README badges (no README.md)")
+        return False
+    slug = repo_slug(project_dir)
+    if not slug:
+        warn("  Skipped README badges (origin is not a GitHub repo)")
+        return False
+    owner, repo = slug.split("/", 1)
+    seen = run_cmd(
+        ["gh", "repo", "view", slug, "--json", "visibility", "--jq", ".visibility"],
+        capture=True,
+        check=False,
+    )
+    public = seen.returncode == 0 and seen.stdout.strip().upper() == "PUBLIC"
+    library, package = _library_package(project_dir, language)
+    facts = badges.RepoFacts(
+        owner, repo, public, language, library, package if library else ""
+    )
+    text = readme.read_text(encoding="utf-8")
+    updated = badges.refresh(text, badges.render(facts))
+    if updated == text:
+        info("  Skipped README badges (already current)")
+        return False
+    readme.write_text(updated, encoding="utf-8", newline="\n")
+    success("  Refreshed the README badge row")
+    return True
+
+
 def _makefile_has_ci_targets(project_dir: Path) -> bool:
     """Check if an existing Makefile already has CI targets.
 
@@ -637,6 +699,9 @@ def init_project(
             files_written += 1
     else:
         info("  Skipped CONTRIBUTING.md (already exists)")
+
+    if _refresh_badges(project_dir, detected):
+        files_written += 1
 
     hook_path = project_dir / ".githooks" / "commit-msg"
     if not hook_path.exists() or force:
