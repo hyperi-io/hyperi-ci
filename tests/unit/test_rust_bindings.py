@@ -16,6 +16,7 @@ from hyperi_ci.config import CIConfig
 from hyperi_ci.languages.python import parallel
 from hyperi_ci.languages.python import release as py_release
 from hyperi_ci.languages.rust import bindings
+from hyperi_ci.memwatch import WatchSettings
 from hyperi_ci.stamp import STAMPED_ENV, StampError
 from hyperi_ci.versions import tool_version
 
@@ -209,20 +210,15 @@ class TestBindingPytestWorkers:
         (path / "tests").mkdir()
         pytest_runs: list[list[str]] = []
 
-        class _Done:
-            returncode = 0
-            stdout = ""
-            stderr = ""
-
-        def fake_run(cmd: list[str], **_kwargs: Any) -> _Done:
+        def fake_stream(cmd: list[str], **_kwargs: Any) -> tuple[int, str]:
             if cmd[0] == "uv" and "--isolated" in cmd:
                 pytest_runs.append(cmd)
             else:
                 out = Path(cmd[cmd.index("--out") + 1])
                 (out / "a_py-0.1.0-cp315-cp315-linux_x86_64.whl").touch()
-            return _Done()
+            return 0, ""
 
-        monkeypatch.setattr(bindings, "run_cmd", fake_run)
+        monkeypatch.setattr(bindings, "stream_cmd", fake_stream)
         config = CIConfig(_raw={"test": {"python": {"parallel": parallel_setting}}})
 
         rc = bindings.test_bindings(config, tmp_path, "x86_64-unknown-linux-gnu")
@@ -235,6 +231,40 @@ class TestBindingPytestWorkers:
             "dependency-groups" in pytest_section
         )
         assert argv[tests_at + 1 :] == expected_tail
+
+    def test_a_run_the_memory_watch_stops_fails_the_stage(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        (_binding(tmp_path, "a-py", MATURIN) / "tests").mkdir()
+        runs: list[list[str]] = []
+
+        class _Stopped:
+            aborted = True
+
+            def __init__(self, _settings: WatchSettings) -> None:
+                pass
+
+            def __call__(self, _elapsed: float, _pid: int) -> None:
+                pass
+
+        def fake_stream(cmd: list[str], **kwargs: Any) -> tuple[int, str]:
+            runs.append(cmd)
+            assert isinstance(kwargs["on_heartbeat"], _Stopped)
+            return 0, ""
+
+        monkeypatch.setattr(bindings, "MemoryWatch", _Stopped)
+        monkeypatch.setattr(bindings, "stream_cmd", fake_stream)
+
+        rc = bindings.test_bindings(
+            CIConfig(_raw={}),
+            tmp_path,
+            "x86_64-unknown-linux-gnu",
+            WatchSettings(50, 4),
+        )
+
+        assert rc == 1
+        [build] = runs
+        assert "--isolated" not in build
 
 
 class TestTestRequirements:
