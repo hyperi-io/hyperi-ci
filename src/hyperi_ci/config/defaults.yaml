@@ -308,7 +308,8 @@ test:
   # in, stop the command and fail the stage, so the step ends with its log
   # instead of GitHub losing a starved runner. 0 never stops.
   memory_watch:
-    enabled: false
+    # auto: on for a free GitHub-hosted runner, where a lost runner keeps no log.
+    enabled: auto
     abort_stall_percent: 50
     abort_after_samples: 4
     # A stall counts only while under this share of the memory limit is

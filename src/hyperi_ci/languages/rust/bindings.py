@@ -27,11 +27,21 @@ from pathlib import Path
 
 from packaging.version import InvalidVersion, Version
 
-from hyperi_ci.common import error, group, info, run_cmd, success, warn
+from hyperi_ci.common import (
+    echo_chunk,
+    error,
+    group,
+    info,
+    run_cmd,
+    stream_cmd,
+    success,
+    warn,
+)
 from hyperi_ci.config import CIConfig
 from hyperi_ci.crate_shape import maturin_pyproject
 from hyperi_ci.languages.python.parallel import parallel_args
 from hyperi_ci.languages.rust import cpu_floor
+from hyperi_ci.memwatch import MemoryWatch, WatchSettings
 from hyperi_ci.stamp import (
     STAMPED_ENV,
     StampError,
@@ -363,7 +373,9 @@ def binding_pythons(config: CIConfig) -> list[str]:
     return [v.strip() for v in raw]
 
 
-def test_bindings(config: CIConfig, root: Path, target: str) -> int:
+def test_bindings(
+    config: CIConfig, root: Path, target: str, watch: WatchSettings | None = None
+) -> int:
     """Build each binding's debug wheel and run its ``tests/`` against that wheel.
 
     With ``build.python_bindings.test_pythons`` set, the wheel is built and
@@ -374,6 +386,7 @@ def test_bindings(config: CIConfig, root: Path, target: str) -> int:
         config: Merged CI configuration.
         root: Repo root.
         target: This host's Rust target.
+        watch: Memory watch settings for each build and test run, or None.
 
     Returns:
         Exit code (0 = success, including no bindings).
@@ -389,7 +402,7 @@ def test_bindings(config: CIConfig, root: Path, target: str) -> int:
         for python in pythons or [""]:
             label = f"{binding.path.name} on {python}" if python else binding.path.name
             with group(f"Python binding tests: {label}"):
-                rc = _test_one(config, binding, root, target, python)
+                rc = _test_one(config, binding, root, target, python, watch)
                 if rc != 0:
                     error(f"Python binding tests failed: {label}")
                     return rc
@@ -468,8 +481,22 @@ def _interpreter(python: str) -> str | None:
     return path
 
 
+def _watched(argv: list[str], root: Path, watch: WatchSettings | None) -> int:
+    """Run ``argv`` in ``root`` under the memory watch, 1 when the watch stopped it."""
+    watcher = MemoryWatch(watch) if watch is not None else None
+    rc, _tail = stream_cmd(
+        argv, on_line=None, on_chunk=echo_chunk, on_heartbeat=watcher, cwd=root
+    )
+    return 1 if watcher is not None and watcher.aborted else rc
+
+
 def _test_one(
-    config: CIConfig, binding: Binding, root: Path, target: str, python: str = ""
+    config: CIConfig,
+    binding: Binding,
+    root: Path,
+    target: str,
+    python: str = "",
+    watch: WatchSettings | None = None,
 ) -> int:
     """Build one binding's debug wheel into a temp dir and pytest its tests/.
 
@@ -502,7 +529,7 @@ def _test_one(
             interpreter=interpreter,
         )
         with cpu_floor.suspended():
-            rc = run_cmd(argv, check=False, cwd=root).returncode
+            rc = _watched(argv, root, watch)
         if rc != 0:
             return rc
         wheels = sorted(Path(out).glob("*.whl"))
@@ -532,7 +559,7 @@ def _test_one(
         ]
         args = [str(tests)]
         args.extend(parallel_args(config, args, pytest_cmd, root=binding.path))
-        rc = run_cmd([*pytest_cmd, *args], check=False, cwd=root).returncode
+        rc = _watched([*pytest_cmd, *args], root, watch)
     if rc == 0:
         success(f"Python binding tests passed: {binding.path.name}")
     return rc

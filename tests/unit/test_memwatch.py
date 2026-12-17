@@ -16,6 +16,7 @@ from hyperi_ci import memwatch
 from hyperi_ci.config import CIConfig
 from hyperi_ci.memory import Refaults
 from hyperi_ci.memwatch import MemoryWatch, WatchSettings, processes, tree
+from hyperi_ci.swap import MODE_ENV
 
 _HEARTBEAT = 30.0
 
@@ -36,10 +37,15 @@ def _proc(root: Path, rows: list[tuple[int, int, str, int | None]]) -> Path:
 
 
 class TestSettings:
+    @pytest.fixture(autouse=True)
+    def _paid_runner(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.delenv(MODE_ENV, raising=False)
+
     @pytest.mark.parametrize(
         ("watch", "expected"),
         [
             ({}, None),
+            ({"enabled": "auto"}, None),
             ({"enabled": False, "abort_stall_percent": 7}, None),
             ({"enabled": True}, WatchSettings(50, 4)),
             (
@@ -61,6 +67,26 @@ class TestSettings:
     ) -> None:
         monkeypatch.setattr(memwatch, "is_linux", lambda: True)
         assert WatchSettings.from_config(_config(watch)) == expected
+
+    @pytest.mark.parametrize(
+        ("mode", "expected"), [("free", WatchSettings(50, 4)), ("arc", None)]
+    )
+    def test_auto_is_on_for_a_free_runner_only(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        mode: str,
+        expected: WatchSettings | None,
+    ) -> None:
+        monkeypatch.setattr(memwatch, "is_linux", lambda: True)
+        monkeypatch.setenv(MODE_ENV, mode)
+        assert WatchSettings.from_config(_config({})) == expected
+
+    @pytest.mark.parametrize("enabled", ["on", "yes", 1, None])
+    def test_rejects_an_enabled_that_is_not_true_false_or_auto(
+        self, enabled: object
+    ) -> None:
+        with pytest.raises(ValueError, match="enabled must be true, false or auto"):
+            WatchSettings.from_config(_config({"enabled": enabled}))
 
     def test_off_away_from_linux(self, monkeypatch: pytest.MonkeyPatch) -> None:
         said: list[str] = []

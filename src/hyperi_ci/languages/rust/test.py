@@ -653,7 +653,7 @@ def run(config: CIConfig, extra_env: dict[str, str] | None = None) -> int:
             )
         if rc != 0:
             return rc
-        return bindings.test_bindings(config, Path.cwd(), native_target())
+        return bindings.test_bindings(config, Path.cwd(), native_target(), watch)
 
 
 def _run_feature_sets(

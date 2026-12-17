@@ -32,6 +32,7 @@ from hyperi_ci.memory import (
     memory_limit,
     swap_used,
 )
+from hyperi_ci.swap import MODE_ENV
 
 PROC = Path("/proc")
 _TOP = 5
@@ -64,9 +65,11 @@ class WatchSettings:
     def from_config(cls, config: CIConfig) -> "WatchSettings | None":
         """Return the settings, or None when the watch is off or not on Linux.
 
+        ``enabled: auto`` turns it on for a free GitHub-hosted runner only.
+
         Raises:
-            ValueError: The block is not a mapping, or a threshold is not a
-                whole number in range.
+            ValueError: The block is not a mapping, ``enabled`` is not true,
+                false or auto, or a threshold is not a whole number in range.
 
         """
         block = config.get(_KEY)
@@ -74,7 +77,14 @@ class WatchSettings:
             raise ValueError(
                 f"{_KEY} must be a mapping with `enabled: true`, got {block!r}"
             )
-        if not config.setting(f"{_KEY}.enabled"):
+        enabled = config.setting(f"{_KEY}.enabled")
+        if enabled == "auto":
+            enabled = os.environ.get(MODE_ENV) == "free"
+        elif not isinstance(enabled, bool):
+            raise ValueError(
+                f"{_KEY}.enabled must be true, false or auto, got {enabled!r}"
+            )
+        if not enabled:
             return None
         if not is_linux():
             info("  memory watch: Linux only, so it is off on this runner")
