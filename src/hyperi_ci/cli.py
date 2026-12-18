@@ -785,16 +785,28 @@ def describe(
     `org.opencontainers.image.description` and on GHCR's package page.
 
     `--check` compares the resolved value against the GitHub repo description
-    and reports drift. It never writes: the repo blurb is a repository
-    setting, so changing it stays a human's call.
+    and reports drift. Where `.hyperi-ci.yaml` sets `description`, the hero
+    text, it also compares the manifest and the README, and any drift fails.
+    It never writes: the repo blurb is a repository setting.
     """
     from hyperi_ci.common import error, info, success, warn
-    from hyperi_ci.description_source import github_description, resolve_description
+    from hyperi_ci.description_source import (
+        HeroConfigError,
+        declared_hero,
+        github_description,
+        hero_drift,
+        resolve_description,
+    )
 
     dir_path = Path(project_dir) if project_dir else None
     cfg = load_config(reload=True, project_dir=dir_path)
 
-    resolved = resolve_description(cfg, root=dir_path, allow_github=not check)
+    try:
+        hero = declared_hero(cfg)
+        resolved = resolve_description(cfg, root=dir_path, allow_github=not check)
+    except HeroConfigError as exc:
+        error(f".hyperi-ci.yaml: {exc}")
+        raise typer.Exit(1) from exc
     if not resolved:
         error(
             "No description found. Add one to the manifest "
@@ -810,6 +822,19 @@ def describe(
         raise typer.Exit(0)
 
     blurb = github_description(cwd=dir_path)
+    if hero is not None:
+        if blurb is None:
+            warn("GitHub repo description is unset or could not be read")
+        drift = hero_drift(hero, root=dir_path, about=blurb)
+        for surface, found in drift:
+            error(f"{surface} differs from the hero text in .hyperi-ci.yaml:")
+            error(f"  {surface}: {found or '(none found)'}")
+        if drift:
+            info(f"Hero text: {text}")
+            raise typer.Exit(1)
+        surfaces = "Manifest and README" if blurb is None else "Manifest, README, About"
+        success(f"{surfaces} match the hero text")
+        raise typer.Exit(0)
     if blurb is None:
         warn("GitHub repo description is unset or could not be read")
     elif blurb != text:

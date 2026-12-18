@@ -19,10 +19,15 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from hyperi_ci.config import CIConfig
+from hyperi_ci.config import CIConfig, load_config
 from hyperi_ci.description_source import (
+    Hero,
+    HeroConfigError,
+    declared_hero,
     github_description,
+    hero_drift,
     manifest_description,
+    readme_hero,
     repo_slug,
     resolve_description,
 )
@@ -162,6 +167,131 @@ class TestResolutionOrder:
         spawned.assert_not_called()
 
 
+_HERO = {"headline": "Fast CI for Rust.", "subline": "One CLI, local and in CI."}
+_LINE = "Fast CI for Rust. One CLI, local and in CI."
+
+
+class TestDeclaredHero:
+    @pytest.mark.parametrize(
+        ("value", "expected"),
+        [
+            (_HERO, Hero("Fast CI for Rust.", "One CLI, local and in CI.")),
+            ({"headline": "  Fast CI\n for Rust. "}, Hero("Fast CI for Rust.")),
+            (
+                {"headline": "Fast CI for Rust.", "subline": ""},
+                Hero("Fast CI for Rust."),
+            ),
+            ("Fast CI for Rust.", Hero("Fast CI for Rust.")),
+            ("", None),
+            (None, None),
+        ],
+        ids=["mapping", "collapses", "empty-subline", "string", "empty", "null"],
+    )
+    def test_shapes_it_takes(self, value: object, expected: Hero | None) -> None:
+        assert declared_hero(CIConfig(_raw={"description": value})) == expected
+
+    @pytest.mark.parametrize(
+        ("value", "message"),
+        [
+            ({"subline": "No headline."}, "no headline"),
+            ({"headline": "  "}, "no headline"),
+            ({"headline": "H.", "tagline": "x"}, "not tagline"),
+            (["H."], "not list"),
+            (42, "not int"),
+        ],
+        ids=["no-headline", "blank-headline", "unknown-key", "list", "int"],
+    )
+    def test_a_bad_shape_fails_loudly(self, value: object, message: str) -> None:
+        with pytest.raises(HeroConfigError, match=message):
+            declared_hero(CIConfig(_raw={"description": value}))
+
+    def test_one_line_destinations_take_the_joined_form(self, tmp_path: Path) -> None:
+        _python(tmp_path, '[project]\nname = "t"\ndescription = "From manifest"\n')
+        config = CIConfig(_raw={"description": _HERO})
+        assert resolve_description(config, root=tmp_path, allow_github=False) == (
+            _LINE,
+            ".hyperi-ci.yaml",
+        )
+
+    def test_load_config_keeps_the_mapping(self, tmp_path: Path) -> None:
+        (tmp_path / ".hyperi-ci.yaml").write_text(
+            "description:\n  headline: Fast CI for Rust.\n"
+            "  subline: One CLI, local and in CI.\n",
+            encoding="utf-8",
+        )
+        config = load_config(reload=True, project_dir=tmp_path)
+        assert declared_hero(config) == Hero(
+            "Fast CI for Rust.", "One CLI, local and in CI."
+        )
+
+
+def _readme(root: Path, body: str) -> None:
+    (root / "README.md").write_text(body, encoding="utf-8")
+
+
+class TestReadmeHero:
+    @pytest.mark.parametrize(
+        "body",
+        [
+            f"# t\n\n{_LINE}\n",
+            "# t\n\n[![CI](x)](y)\n\n**Fast CI for Rust.**\n\nOne CLI, local and in CI.\n",
+            "<p>logo</p>\n\n# t\n\nFast CI for Rust.\nOne CLI, local and in CI.\n",
+        ],
+        ids=["one-line", "badges-bold-two-paragraphs", "branding-above-title"],
+    )
+    def test_reads_the_hero_under_the_title(self, tmp_path: Path, body: str) -> None:
+        _readme(tmp_path, body)
+        assert _LINE in (readme_hero(tmp_path) or "")
+
+    @pytest.mark.parametrize(
+        ("body", "expected"),
+        [
+            ("no title here\n", None),
+            ("# t\n\n## Install\n\nFast CI for Rust.\n", None),
+            ("# t\n\nOne.\n\nTwo.\n\nThree.\n", "One. Two."),
+        ],
+        ids=["no-title", "heading-first", "stops-at-two-paragraphs"],
+    )
+    def test_edges(self, tmp_path: Path, body: str, expected: str | None) -> None:
+        _readme(tmp_path, body)
+        assert readme_hero(tmp_path) == expected
+
+    def test_no_readme(self, tmp_path: Path) -> None:
+        assert readme_hero(tmp_path) is None
+
+
+class TestHeroDrift:
+    def _project(self, root: Path, manifest: str, readme: str | None) -> None:
+        _python(root, f'[project]\nname = "t"\ndescription = "{manifest}"\n')
+        if readme is not None:
+            _readme(root, readme)
+
+    def test_every_surface_agrees(self, tmp_path: Path) -> None:
+        self._project(tmp_path, _LINE, f"# t\n\n{_LINE}\n")
+        hero = Hero(**_HERO)
+        assert hero_drift(hero, root=tmp_path, about=_LINE) == []
+
+    def test_names_each_surface_that_differs(self, tmp_path: Path) -> None:
+        self._project(tmp_path, "Old words.", "# t\n\nOld words.\n")
+        drift = hero_drift(Hero(**_HERO), root=tmp_path, about="Old About.")
+        assert drift == [
+            ("pyproject.toml", "Old words."),
+            ("README.md", "Old words."),
+            ("GitHub About", "Old About."),
+        ]
+
+    def test_a_missing_surface_is_not_drift(self, tmp_path: Path) -> None:
+        # Go has no manifest field, a repo may have no README, and an unreadable
+        # About can't be compared.
+        (tmp_path / "go.mod").write_text("module x\n", encoding="utf-8")
+        assert hero_drift(Hero(**_HERO), root=tmp_path, about=None) == []
+
+    def test_a_readme_without_the_hero_is_drift(self, tmp_path: Path) -> None:
+        self._project(tmp_path, _LINE, "# t\n\n## Install\n")
+        drift = hero_drift(Hero(**_HERO), root=tmp_path, about=_LINE)
+        assert drift == [("README.md", None)]
+
+
 class TestRepoSlug:
     """GITHUB_REPOSITORY only exists in Actions, so local runs read the remote."""
 
@@ -223,3 +353,52 @@ class TestGithubDescription:
             with patch("hyperi_ci.description_source.run_cmd") as spawned:
                 assert github_description() is None
         spawned.assert_not_called()
+
+
+class TestDescribeCheck:
+    @pytest.mark.parametrize(
+        ("manifest", "about", "exit_code"),
+        [
+            (_LINE, _LINE, 0),
+            ("Old words.", _LINE, 1),
+            (_LINE, "Old About.", 1),
+            (_LINE, None, 0),
+        ],
+        ids=["all-agree", "manifest-drift", "about-drift", "about-unreadable"],
+    )
+    def test_hero_drift_fails_the_check(
+        self,
+        tmp_path: Path,
+        manifest: str,
+        about: str | None,
+        exit_code: int,
+    ) -> None:
+        from typer.testing import CliRunner
+
+        from hyperi_ci.cli import app
+
+        _python(tmp_path, f'[project]\nname = "t"\ndescription = "{manifest}"\n')
+        _readme(tmp_path, f"# t\n\n{_LINE}\n")
+        (tmp_path / ".hyperi-ci.yaml").write_text(
+            f"description:\n  headline: {_HERO['headline']}\n"
+            f"  subline: {_HERO['subline']}\n",
+            encoding="utf-8",
+        )
+        with patch(
+            "hyperi_ci.description_source.github_description", return_value=about
+        ):
+            result = CliRunner().invoke(
+                app, ["describe", "--check", "-C", str(tmp_path)]
+            )
+        assert result.exit_code == exit_code, result.output
+
+    def test_a_bad_shape_exits_1(self, tmp_path: Path) -> None:
+        from typer.testing import CliRunner
+
+        from hyperi_ci.cli import app
+
+        (tmp_path / ".hyperi-ci.yaml").write_text(
+            "description:\n  subline: No headline.\n", encoding="utf-8"
+        )
+        result = CliRunner().invoke(app, ["describe", "-C", str(tmp_path)])
+        assert result.exit_code == 1
