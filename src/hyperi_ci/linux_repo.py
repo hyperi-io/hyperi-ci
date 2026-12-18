@@ -356,6 +356,7 @@ def check_apk_package(package: bytes, checksum: str) -> None:
         raise RepoError("the package is not signature, control and data streams")
     control, data = members[1], b"".join(members[2:])
     # SHA-1 is the hash apk's Q1 checksum names, so no other hash can check it.
+    # nosemgrep: python.lang.security.insecure-hash-algorithms.insecure-hash-algorithm-sha1
     digest = hashlib.sha1(control).digest()  # noqa: S324
     if checksum != f"Q1{base64.b64encode(digest).decode()}":
         raise RepoError("the package control stream does not match the index")
