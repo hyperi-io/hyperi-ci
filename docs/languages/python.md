@@ -17,8 +17,8 @@ other languages and have each cost a real failure.
 flowchart LR
     accTitle: L4 Detail -- Python pipeline
     accDescr: Quality runs ruff, ty and pip-audit. Test runs pytest with coverage, build makes a wheel and sdist with uv, and a release publishes to PyPI.
-    Q["quality<br/>ruff, ty, pip-audit"] --> T["test<br/>pytest + coverage"]
-    T --> B["build<br/>uv build (wheel+sdist)"]
+    Q["quality<br/>ruff, ty, pip-audit"] --> T["Test"]
+    T --> B["Build wheel<br/>and sdist"]
     B --> PYPI["pypi.org"]
     classDef default fill:#F8FAFC,stroke:#64748B,stroke-width:1px,color:#0F172A
 ```

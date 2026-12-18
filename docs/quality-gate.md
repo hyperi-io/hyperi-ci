@@ -37,18 +37,14 @@ configured mode stands.
 flowchart LR
     accTitle: L4 Detail -- Tool mode resolution
     accDescr: A tool listed in HYPERCI_QUALITY_SKIP is disabled with a CI warning. Otherwise its configured mode applies. A security tool turned below its shipped default with no reason fails the stage, and any other downgrade warns. Under --strict a warn mode becomes blocking.
-    T["a quality tool"] --> SK{"tool in<br/>HYPERCI_QUALITY_SKIP?"}
-    SK -->|yes| D["disabled<br/>(loud CI warning)"]
-    SK -->|no| M["configured mode<br/>quality.{tool} or quality.{lang}.{tool}"]
-    M --> TD{"weaker than the<br/>shipped default?"}
-    TD -->|no| ST
-    TD -->|yes| SEC{"a security tool<br/>with no reason?"}
-    SEC -->|yes| F["stage FAILS"]:::error
-    SEC -->|no| W["warn: the gate is<br/>turned down here"] --> ST
-    ST{"--strict AND<br/>mode is warn?"}
-    ST -->|yes| B["blocking"]
-    ST -->|no| K["keep configured mode<br/>(blocking / warn / disabled)"]
-    class SK,TD,SEC,ST decision
+    sk{"In the skip<br/>variable?"} -->|yes| d["Disabled,<br/>warned"]
+    sk -->|no| sec{"Security gate<br/>off, no reason?"}
+    sec -->|yes| f["Stage fails"]
+    sec -->|no| st{"--strict and<br/>warn mode?"}
+    st -->|yes| b["Blocking"]
+    st -->|no| k["Mode kept"]
+    class sk,sec,st decision
+    class f error
     classDef default fill:#F8FAFC,stroke:#64748B,stroke-width:1px,color:#0F172A
     classDef decision fill:#FCF1D6,stroke:#9A6700,stroke-width:1px,color:#3D2A00
     classDef error fill:#FBE3D6,stroke:#C2410C,stroke-width:1px,color:#4A1A05

@@ -93,16 +93,24 @@ The Container job asks the runner's dind which cgroup it gives job containers, t
 ## Rollout when a dep-install change lands
 
 ```mermaid
-flowchart LR
+flowchart TB
     accTitle: L4 Detail -- Runner image rollout
     accDescr: A change to the dependency YAML or native_deps.py merges and ships in a hyperi-ci release. hyperi-infra bumps the pin and rebuilds the runner image, then dfe-receiver and dfe-loader canary it before the broader rollout.
-    E["edit src/hyperi_ci/config/*.yaml<br/>or native_deps.py"] --> PR["PR, merge to main"]
-    PR --> PUB["hyperi-ci release:<br/>tag vX, publish to PyPI"]
-    PUB --> BUMP["hyperi-infra: bump<br/>'hyperi-ci>=X.Y' pin,<br/>rebuild image"]
-    BUMP --> C1["canary: dfe-receiver<br/>(exercises BOLT)"]
-    C1 --> C2["canary: dfe-loader<br/>(ClickHouse/Arrow surface)"]
-    C2 --> ALL["broader: archiver, fetcher,<br/>scalo-rs, scalo-py, transforms"]
+    subgraph ship["hyperi-ci"]
+        direction LR
+        edit["Edit the<br/>dep YAML"] --> pr["PR merged"]
+        pr --> rel["Release to PyPI"]
+    end
+    subgraph roll["Rollout"]
+        direction LR
+        bump["hyperi-infra<br/>rebuilds image"] --> c1["Canary:<br/>dfe-receiver"]
+        c1 --> c2["Canary:<br/>dfe-loader"]
+        c2 --> all["Rest of<br/>the fleet"]
+    end
+    ship --> roll
+    class ship,roll group
     classDef default fill:#F8FAFC,stroke:#64748B,stroke-width:1px,color:#0F172A
+    classDef group fill:none,stroke:#64748B,stroke-width:1px,stroke-dasharray:2 4
 ```
 
 *Figure 1. L4 Detail -- Runner image rollout.* Up: [L2 Services -- hyperi-ci](../README.md).

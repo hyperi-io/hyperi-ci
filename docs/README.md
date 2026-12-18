@@ -31,35 +31,22 @@ cost of moving CI from GitHub Actions to Buildkite, one day, bounded to the glue
 ```mermaid
 flowchart TB
     accTitle: L2 Services -- hyperi-ci
-    accDescr: A consumer's ci.yml calls a hyperi-ci language workflow. Its plan job gates quality, test and build, which hand to the release tail, and every job runs the hyperi-ci CLI, which dispatches to the language handlers and their tools.
-    subgraph Consumer["Consumer repo"]
-        CI["ci.yml (tiny)<br/>uses: hyperi-ci/lang-ci.yml@main"]
+    accDescr: A consumer's ci.yml calls a hyperi-ci language workflow. Its plan job gates the quality, test and build jobs, which hand to the release tail. Every job runs the hyperi-ci CLI, which calls the language handlers and their tools.
+    subgraph gha["GitHub Actions"]
+        direction LR
+        ci["Consumer ci.yml"] -->|calls| lang["Language workflow"]
+        lang --> plan["Plan job"]
+        plan --> jobs["Quality, test<br/>and build jobs"]
+        jobs --> tail["Release tail"]
     end
-
-    subgraph HCI["hyperi-ci repo - GitHub Actions side"]
-        L["lang-ci.yml<br/>(rust / python / ts / go)"]
-        P["job: plan<br/>predict-version"]
-        Q["job: quality"]
-        T["job: test"]
-        B["job: build (matrix)"]
-        RT["_release-tail.yml<br/>container, tag, publish"]
-        COMP["composites:<br/>predict-version, setup-runtime, setup-semantic-release<br/>setup-osv-scanner, setup-go-tools, setup-rust-tools, setup-nextest<br/>release-branch-guard"]
+    subgraph run["hyperi-ci CLI"]
+        direction LR
+        cli["Stage dispatch"] --> handlers["Language handlers"]
+        handlers --> tools["Language tools"]
     end
-
-    subgraph CLI["hyperi-ci CLI - the work"]
-        D["detect, config, dispatch"]
-        H["languages/lang/{quality,test,build,release}.py"]
-        Tools["ruff/pytest, cargo, eslint/vitest, go"]
-    end
-
-    CI -.callable workflow.-> L
-    L --> P --> Q & T & B --> RT
-    P -.uses.-> COMP
-    RT -.uses.-> COMP
-    Q & T & B & RT --> D --> H --> Tools
-
-    class P core
-    class Consumer,HCI,CLI group
+    gha -->|runs| run
+    class plan core
+    class gha,run group
     classDef default fill:#F8FAFC,stroke:#64748B,stroke-width:1px,color:#0F172A
     classDef core fill:#DCEBF7,stroke:#0072B2,stroke-width:2px,color:#0B2A3F
     classDef group fill:none,stroke:#64748B,stroke-width:1px,stroke-dasharray:2 4

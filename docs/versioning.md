@@ -40,9 +40,9 @@ flowchart LR
     accDescr: The plan job reads git tags and runs semantic-release as a dry run to get the next version. The build stamps it into VERSION and the manifest, the container takes it as HYPERCI_VERSION, and the release tail tags it and publishes the GitHub Release and registry upload.
     P[plan job: predict-version] -->|"reads git tags"| SR[semantic-release --dry-run]
     SR --> NV[next-version]
-    NV --> B["build: hyperi-ci stamp-version writes VERSION + manifest"]
-    NV --> C["container: HYPERCI_VERSION = next-version"]
-    NV --> T["release-tail: create tag v-next-version"]
+    NV --> B["Build stamps<br/>VERSION"]
+    NV --> C["Container<br/>image tag"]
+    NV --> T["Release tail<br/>tags it"]
     T --> R[GitHub Release + registry upload]
     classDef default fill:#F8FAFC,stroke:#64748B,stroke-width:1px,color:#0F172A
 ```

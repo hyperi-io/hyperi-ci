@@ -17,27 +17,12 @@ Codeberg (<https://codeberg.org>) is a non-profit host in Germany running Forgej
 
 ## What we use GitHub for
 
-Source code is the smallest part. Every edge below is in scope for a real migration:
+Source code is the smallest part. Everything below is in scope for a real migration:
 
-```mermaid
-flowchart LR
-    accTitle: L1 Context -- GitHub dependencies
-    accDescr: Source repos, the reusable workflows, the ARC runners, the GitHub App, the GHCR registry, the Releases API, org secrets, the gh CLI, semantic-release, issues and rulesets, and the audit log all depend on GitHub.
-    Source[Source Repos] --> GH[GitHub]
-    Actions["Reusable Workflows<br/>rust-ci.yml, python-ci.yml, ..."] --> GH
-    ARC["ARC Runners<br/>self-hosted in K8s"] --> GH
-    Apps["GitHub App<br/>release bot"] --> GH
-    GHCR["GHCR Image Registry<br/>ghcr.io/hyperi-io/*"] --> GH
-    Releases["Releases API<br/>tag, release, assets"] --> GH
-    OrgSec[Org Secrets + Visibility Rules] --> GH
-    GhCli["gh CLI<br/>used across hyperi-ci"] --> GH
-    Sem["semantic-release<br/>tags via git"] --> GH
-    Issues[Issues + PRs + Rulesets] --> GH
-    Audit[Audit log + SSO + SAML] --> GH
-    classDef default fill:#F8FAFC,stroke:#64748B,stroke-width:1px,color:#0F172A
-```
-
-*Figure 1. L1 Context -- GitHub dependencies.* Up: top of hyperi-ci.
+- Code: the source repos, issues, PRs and rulesets.
+- CI: the reusable workflows, the ARC runners and the `gh` CLI used across hyperi-ci.
+- Releases: the GHCR image registry, the Releases API and semantic-release's tags.
+- Identity: the GitHub App release bot, org secrets and visibility rules, the audit log, SSO and SAML.
 
 Migration cost is the sum of replacing every one of those edges, not `git remote set-url`.
 
@@ -130,24 +115,19 @@ The central config is tagger-only. It loads commit-analyzer, release-notes-gener
 flowchart LR
     accTitle: L4 Detail -- Migration decision
     accDescr: A GitHub policy change, a compliance or sovereignty need, or a geopolitical risk forces a phased migration. A cost spike is negotiated first and then evaluated. An ideological or hygiene reason keeps the status quo.
-    Driver[Migration Driver] --> P{Forcing function?}
-    P -->|GitHub policy change| Force1["Forced: accept the cost"]
-    P -->|Compliance or sovereignty| Force2["Forced: accept the cost"]
-    P -->|Cost spike| Cost["Negotiate first, then evaluate"]
-    P -->|Geopolitical risk to Aus entity| Force3["Forced: accept the cost"]
-    P -->|Ideological or hygiene| Stay["Don't migrate"]
-
-    Force1 --> Phased[Phased plan, see below]
-    Force2 --> Phased
-    Force3 --> Phased
-    Cost --> Phased
-    Stay --> Status[Status quo]
-    class P decision
+    driver["Migration driver"] --> p{"Forcing<br/>function?"}
+    p -->|forced| force["Accept the cost"]
+    p -->|cost spike| cost["Negotiate, then<br/>evaluate"]
+    p -->|ideology| stay["Don't migrate"]
+    force --> phased["Phased plan"]
+    cost --> phased
+    stay --> status["Status quo"]
+    class p decision
     classDef default fill:#F8FAFC,stroke:#64748B,stroke-width:1px,color:#0F172A
     classDef decision fill:#FCF1D6,stroke:#9A6700,stroke-width:1px,color:#3D2A00
 ```
 
-*Figure 2. L4 Detail -- Migration decision.* Up: L1 Context -- GitHub dependencies.
+*Figure 1. L4 Detail -- Migration decision.* Up: top of hyperi-ci.
 
 Only forced scenarios pencil out. No productivity, cost or capability case makes a Codeberg-hosted DFE cheaper to run than the current pipeline.
 
@@ -156,20 +136,27 @@ Only forced scenarios pencil out. No productivity, cost or capability case makes
 If a forcing function appeared, the path with least breakage:
 
 ```mermaid
-flowchart LR
+flowchart TB
     accTitle: L4 Detail -- Migration phases
     accDescr: Phase 0 push-mirrors to Codeberg, phase 1 moves one canary repo, phase 2 gives hyperi-ci a Forgejo backend, phase 3 moves images to Harbor, phase 4 replaces the GitHub App, phase 5 cuts repos over and phase 6 demotes GitHub to a mirror.
-    P0["Phase 0<br/>Push-mirror to Codeberg<br/>read-only, source only"] --> P1
-    P1["Phase 1<br/>One canary repo<br/>full Forgejo Actions parity"] --> P2
-    P2["Phase 2<br/>hyperi-ci<br/>Forgejo backend"] --> P3
-    P3["Phase 3<br/>Container registry<br/>GHCR to Harbor everywhere"] --> P4
-    P4["Phase 4<br/>GitHub App replacement"] --> P5
-    P5["Phase 5<br/>Repo-by-repo cutover<br/>libraries, then DFE binaries"] --> P6
-    P6["Phase 6<br/>GitHub demoted to mirror<br/>then archived"]
+    subgraph prep["Prepare"]
+        direction LR
+        p0["0 Mirror"] --> p1["1 Canary"]
+        p1 --> p2["2 Forgejo<br/>backend"]
+        p2 --> p3["3 Harbor<br/>images"]
+    end
+    subgraph move["Move"]
+        direction LR
+        p4["4 App<br/>replaced"] --> p5["5 Repo<br/>cutover"]
+        p5 --> p6["6 GitHub<br/>archived"]
+    end
+    prep --> move
+    class prep,move group
     classDef default fill:#F8FAFC,stroke:#64748B,stroke-width:1px,color:#0F172A
+    classDef group fill:none,stroke:#64748B,stroke-width:1px,stroke-dasharray:2 4
 ```
 
-*Figure 3. L4 Detail -- Migration phases.* Up: L4 Detail -- Migration decision.
+*Figure 2. L4 Detail -- Migration phases.* Up: L4 Detail -- Migration decision.
 
 Doing Phase 2 and Phase 3 before any cutover means no single repo move is a hero project.
 

@@ -34,16 +34,26 @@ RECEIVER_BIN="$1"
 The workload runs twice, once per instrumented binary. It must stop by `PGO_WORKLOAD_DURATION_SECS`, and the wrapper kills it at that plus 600 seconds.
 
 ```mermaid
-flowchart LR
+flowchart TB
     accTitle: L4 Detail -- PGO and BOLT build
     accDescr: An optional setup command runs first. cargo pgo builds an instrumented binary and the workload runs once, then the PGO build links with relocations. llvm-bolt instruments that binary, the workload runs again, and merge-fdata with llvm-bolt produces the shipped binary.
-    S["workload_setup_cmd (optional)"] --> I1["cargo pgo build: PGO-instrumented binary"]
-    I1 --> W1["workload run 1"]
-    W1 --> O1["cargo pgo optimize build: PGO binary, linked with --emit-relocs"]
-    O1 --> I2["llvm-bolt -instrument on that binary"]
-    I2 --> W2["workload run 2"]
-    W2 --> O2["merge-fdata + llvm-bolt: shipped binary"]
+    subgraph pgo["PGO"]
+        direction LR
+        s["Setup<br/>(optional)"] --> i1["Instrumented<br/>build"]
+        i1 --> w1["Workload<br/>run 1"]
+        w1 --> o1["PGO build,<br/>relocations kept"]
+    end
+    subgraph bolt["BOLT"]
+        direction LR
+        i2["BOLT<br/>instrument"] --> w2["Workload<br/>run 2"]
+        w2 --> o2["BOLT optimise:<br/>shipped binary"]
+    end
+    pgo --> bolt
+    class o2 core
+    class pgo,bolt group
     classDef default fill:#F8FAFC,stroke:#64748B,stroke-width:1px,color:#0F172A
+    classDef core fill:#DCEBF7,stroke:#0072B2,stroke-width:2px,color:#0B2A3F
+    classDef group fill:none,stroke:#64748B,stroke-width:1px,stroke-dasharray:2 4
 ```
 
 *Figure 1. L4 Detail -- PGO and BOLT build.* Up: [L3 Components -- CI run](../flow.md).

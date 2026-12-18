@@ -108,21 +108,11 @@ Rough budget on a 4GB runner during a PGO workload:
 The setup above is **copy-pasted** into each canary project's
 `scripts/pgo-workload.sh` <!-- doc-paths: ignore --> (dfe-archiver, dfe-transform-vector, dfe-transform-vrl). Each copy carries the same Redpanda fixes (topic pre-create, readiness, entrypoint form). The next section replaces that duplication.
 
-```mermaid
-flowchart TB
-    accTitle: L4 Detail -- Duplicated setup
-    accDescr: dfe-archiver, dfe-transform-vector and dfe-transform-vrl each carry their own pgo-workload.sh with its own Redpanda setup.
-  subgraph today["Duplicated per project"]
-    A1["dfe-archiver/scripts/pgo-workload.sh<br/>(redpanda setup)"]
-    A2["dfe-transform-vector/...pgo-workload.sh<br/>(redpanda setup)"]
-    A3["dfe-transform-vrl/...pgo-workload.sh<br/>(redpanda setup)"]
-  end
-    class today group
-    classDef default fill:#F8FAFC,stroke:#64748B,stroke-width:1px,color:#0F172A
-    classDef group fill:none,stroke:#64748B,stroke-width:1px,stroke-dasharray:2 4
-```
+Each of these carries its own Redpanda setup:
 
-*Figure 1. L4 Detail -- Duplicated setup.* Up: [L2 Services -- hyperi-ci](../README.md).
+- `dfe-archiver/scripts/pgo-workload.sh`
+- `dfe-transform-vector/.../pgo-workload.sh`
+- `dfe-transform-vrl/.../pgo-workload.sh`
 
 ## SSoT - reference patterns, not a dependency
 
@@ -133,16 +123,16 @@ reference patterns** - `templates/testenv/`:
 flowchart LR
     accTitle: L4 Detail -- Shared templates
     accDescr: templates/testenv/ holds the reference Redpanda and ClickHouse compose files tuned for 4GB, and each project or dev laptop copies the snippet it needs.
-  SSOT["templates/testenv/ (SSoT reference)<br/>redpanda.compose.yaml, clickhouse.compose.yaml<br/>+ clickhouse-low-mem.xml, 4GB-tuned"]
+  SSOT["templates/testenv/"]
   SSOT -.->|copy snippet| C1["dfe-archiver"]
-  SSOT -.->|copy snippet| C2["dfe-transform-vector"]
-  SSOT -.->|copy snippet| C3["dev laptop / any project"]
+  SSOT -.->|copy snippet| C2["Vector<br/>transform"]
+  SSOT -.->|copy snippet| C3["Any project"]
     class SSOT core
     classDef default fill:#F8FAFC,stroke:#64748B,stroke-width:1px,color:#0F172A
     classDef core fill:#DCEBF7,stroke:#0072B2,stroke-width:2px,color:#0B2A3F
 ```
 
-*Figure 2. L4 Detail -- Shared templates.* Up: L4 Detail -- Duplicated setup.
+*Figure 1. L4 Detail -- Shared templates.* Up: [L2 Services -- hyperi-ci](../README.md).
 
 - **Reference, not a dependency.** Projects copy the service block into their
   own `docker-compose.dev.yaml` - no `hyperi-ci testenv` command, no

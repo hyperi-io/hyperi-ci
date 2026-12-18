@@ -53,26 +53,30 @@ not skipped - otherwise the fleet reports a gate as proven by nothing.
 ## What the runner does
 
 ```mermaid
-flowchart LR
+flowchart TB
     accTitle: L4 Detail -- Negative case run
     accDescr: The runner clones each fixture and checks the case's patch applies. It applies the patch on the expect-fail branch, opens a draft PR and waits for the pull_request run. The run passes when it failed at the declared stage for the declared reason, and is otherwise leaked, wrong-stage or wrong-reason. The PR is then closed.
-    A[read config/fixtures.yaml] --> B[clone the fixture]
-    B --> P{"git apply --check"}
-    P -->|refused| S[stale-patch]
-    P -->|applies| C["apply .ci-negative/{case}.patch<br/>on expect-fail/{case}"]
-    C --> D[open a draft PR]
-    D --> E[wait for the pull_request run]
-    E --> F{failed at the<br/>declared stage,<br/>for the declared reason?}
-    F -->|yes| G[pass]
-    F -->|run went green| H[leaked]
-    F -->|failed elsewhere| I[wrong-stage]
-    F -->|the tool did not fail| J[wrong-reason]
-    G & H & I & J --> K[close the PR, delete the branch]
-    class P,F decision
-    class H,I,J,S error
+    subgraph setup["Set up the case"]
+        direction LR
+        clone["Clone the<br/>fixture"] --> p{"Patch<br/>applies?"}
+        p -->|no| s["stale-patch"]
+        p -->|yes| c["Apply on<br/>expect-fail"]
+        c --> d["Open a<br/>draft PR"]
+    end
+    subgraph judge["Judge the run"]
+        direction LR
+        e["Wait for<br/>the run"] --> f{"Failed as<br/>declared?"}
+        f -->|yes| g["pass"]
+        f -->|no| h["A RED<br/>outcome"]
+    end
+    setup --> judge
+    class p,f decision
+    class h,s error
+    class setup,judge group
     classDef default fill:#F8FAFC,stroke:#64748B,stroke-width:1px,color:#0F172A
     classDef decision fill:#FCF1D6,stroke:#9A6700,stroke-width:1px,color:#3D2A00
     classDef error fill:#FBE3D6,stroke:#C2410C,stroke-width:1px,color:#4A1A05
+    classDef group fill:none,stroke:#64748B,stroke-width:1px,stroke-dasharray:2 4
 ```
 
 *Figure 1. L4 Detail -- Negative case run.* Up: [L2 Services -- hyperi-ci](../README.md).

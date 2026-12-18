@@ -17,15 +17,15 @@ flowchart LR
     accDescr: hyperi-ci ships the toolchain and native-dependency YAML and the driver that reads them. hyperi-infra's runner image bake installs all of it unconditionally. A CI job on a vanilla GitHub runner installs hyperi-ci and only what the project's manifest triggers.
     subgraph HCI["hyperi-ci (this repo) - published to PyPI"]
         TC["config/toolchains/*.yaml<br/>(default LLVM)"]
-        ND["config/native-deps/*.yaml<br/>(per-language)"]
+        ND["Native deps<br/>YAML"]
         DRV["native_deps.py (driver)"]
     end
     subgraph INFRA["hyperi-infra - runner image bake"]
-        DF["containers/arc-runner-native/Dockerfile"]
-        IMG["arc-runner-native image<br/>pushed to Harbor"]
+        DF["Runner<br/>Dockerfile"]
+        IMG["Runner image<br/>in Harbor"]
     end
     subgraph CIJOB["CI job on vanilla GH runner"]
-        AUTO["hyperi-ci install-* (conditional)<br/>installs only what the project manifest triggers"]
+        AUTO["install-* for<br/>what it needs"]
     end
     HCI -->|"hyperi-ci install-all<br/>(unconditional bake)"| DF --> IMG
     HCI -->|"pip install hyperi-ci"| AUTO
