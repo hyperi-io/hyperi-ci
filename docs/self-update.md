@@ -33,12 +33,19 @@ installable. Same 7 days as the Actions pin cooldown in
 [dependencies/DEPS-PINNING.md](dependencies/deps-pinning.md).
 
 ```mermaid
-timeline
-    title A release moving through the channels
-    2.9.2 uploaded : live adopts it : stable waits
-    +7 days : stable adopts 2.9.2
-    2.9.6 uploaded : live adopts it : stable still on 2.9.2
+flowchart LR
+    accTitle: L4 Detail -- Release channels for the CLI
+    accDescr: When 2.9.2 is uploaded the live channel adopts it at once and stable waits 7 days before adopting it. When 2.9.6 is uploaded live adopts it and stable stays on 2.9.2 until its own wait ends.
+    up1["2.9.2 uploaded"] --> live1["live adopts 2.9.2"]
+    up1 --> wait["stable waits 7 days"]
+    wait --> stable1["stable adopts 2.9.2"]
+    stable1 --> up2["2.9.6 uploaded"]
+    up2 --> live2["live adopts 2.9.6"]
+    up2 --> stay["stable stays on 2.9.2"]
+    classDef default fill:#F8FAFC,stroke:#64748B,stroke-width:1px,color:#0F172A
 ```
+
+*Figure 1. L4 Detail -- Release channels for the CLI.* Up: [L2 Services -- hyperi-ci](README.md).
 
 While `stable` lags, the upgrade installs that exact version (`uv tool install --force --refresh --python <running interpreter> hyperi-ci==2.9.2`). It lands in uv's receipt as a pin, so a hand-run `uv tool upgrade hyperi-ci` answers "Nothing to upgrade" until the lag clears. Once the soak catches up, the target is the newest release again and the plain `@latest` form leaves no pin behind.
 

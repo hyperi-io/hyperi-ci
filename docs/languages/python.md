@@ -15,10 +15,15 @@ other languages and have each cost a real failure.
 
 ```mermaid
 flowchart LR
+    accTitle: L4 Detail -- Python pipeline
+    accDescr: Quality runs ruff, ty and pip-audit. Test runs pytest with coverage, build makes a wheel and sdist with uv, and a release publishes to PyPI.
     Q["quality<br/>ruff, ty, pip-audit"] --> T["test<br/>pytest + coverage"]
     T --> B["build<br/>uv build (wheel+sdist)"]
     B --> PYPI["pypi.org"]
+    classDef default fill:#F8FAFC,stroke:#64748B,stroke-width:1px,color:#0F172A
 ```
+
+*Figure 1. L4 Detail -- Python pipeline.* Up: [L3 Components -- CI run](../flow.md).
 
 Python publishes to public PyPI only. A legacy `publish.target` in
 `.hyperi-ci.yaml` is read by nothing and warns.

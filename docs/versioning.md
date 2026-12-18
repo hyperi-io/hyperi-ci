@@ -35,14 +35,19 @@ Reading an output as an input caused issue #85. `VERSION` froze at `2.3.10` in M
 ## What resolves a version, and when
 
 ```mermaid
-flowchart TD
+flowchart LR
+    accTitle: L4 Detail -- Version flow
+    accDescr: The plan job reads git tags and runs semantic-release as a dry run to get the next version. The build stamps it into VERSION and the manifest, the container takes it as HYPERCI_VERSION, and the release tail tags it and publishes the GitHub Release and registry upload.
     P[plan job: predict-version] -->|"reads git tags"| SR[semantic-release --dry-run]
     SR --> NV[next-version]
     NV --> B["build: hyperi-ci stamp-version writes VERSION + manifest"]
     NV --> C["container: HYPERCI_VERSION = next-version"]
     NV --> T["release-tail: create tag v-next-version"]
     T --> R[GitHub Release + registry upload]
+    classDef default fill:#F8FAFC,stroke:#64748B,stroke-width:1px,color:#0F172A
 ```
+
+*Figure 1. L4 Detail -- Version flow.* Up: [L3 Components -- CI run](flow.md).
 
 `HYPERCI_VERSION` carries the plan job's answer to every downstream job, so all
 of them agree. `common.resolve_release_version` is the single reader:

@@ -110,12 +110,19 @@ The setup above is **copy-pasted** into each canary project's
 
 ```mermaid
 flowchart TB
+    accTitle: L4 Detail -- Duplicated setup
+    accDescr: dfe-archiver, dfe-transform-vector and dfe-transform-vrl each carry their own pgo-workload.sh with its own Redpanda setup.
   subgraph today["Duplicated per project"]
     A1["dfe-archiver/scripts/pgo-workload.sh<br/>(redpanda setup)"]
     A2["dfe-transform-vector/...pgo-workload.sh<br/>(redpanda setup)"]
     A3["dfe-transform-vrl/...pgo-workload.sh<br/>(redpanda setup)"]
   end
+    class today group
+    classDef default fill:#F8FAFC,stroke:#64748B,stroke-width:1px,color:#0F172A
+    classDef group fill:none,stroke:#64748B,stroke-width:1px,stroke-dasharray:2 4
 ```
+
+*Figure 1. L4 Detail -- Duplicated setup.* Up: [L2 Services -- hyperi-ci](../README.md).
 
 ## SSoT - reference patterns, not a dependency
 
@@ -123,12 +130,19 @@ hyperi-ci is the single place that gets the docker tuning right, as **copyable
 reference patterns** - `templates/testenv/`:
 
 ```mermaid
-flowchart TB
+flowchart LR
+    accTitle: L4 Detail -- Shared templates
+    accDescr: templates/testenv/ holds the reference Redpanda and ClickHouse compose files tuned for 4GB, and each project or dev laptop copies the snippet it needs.
   SSOT["templates/testenv/ (SSoT reference)<br/>redpanda.compose.yaml, clickhouse.compose.yaml<br/>+ clickhouse-low-mem.xml, 4GB-tuned"]
   SSOT -.->|copy snippet| C1["dfe-archiver"]
   SSOT -.->|copy snippet| C2["dfe-transform-vector"]
   SSOT -.->|copy snippet| C3["dev laptop / any project"]
+    class SSOT core
+    classDef default fill:#F8FAFC,stroke:#64748B,stroke-width:1px,color:#0F172A
+    classDef core fill:#DCEBF7,stroke:#0072B2,stroke-width:2px,color:#0B2A3F
 ```
+
+*Figure 2. L4 Detail -- Shared templates.* Up: L4 Detail -- Duplicated setup.
 
 - **Reference, not a dependency.** Projects copy the service block into their
   own `docker-compose.dev.yaml` - no `hyperi-ci testenv` command, no

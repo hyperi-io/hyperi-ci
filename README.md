@@ -251,9 +251,9 @@ prerelease and prefix R2 paths. Stable releases require `channel: release`.
 
 ### Graduating to GA
 
-```text
-alpha -> beta -> release
-```
+1. `alpha`
+2. `beta`
+3. `release`
 
 Each step is a one-line change to `release.channel` in `.hyperi-ci.yaml`.
 No code changes, no workflow changes.
@@ -331,10 +331,15 @@ Your Project                          hyperi-ci
 
 ```mermaid
 flowchart LR
+    accTitle: L4 Detail -- Push without a release
+    accDescr: On a push to main with no Release trailer, plan runs quality and test when the range is release-worthy or changed code, and skips everything when it changed only docs.
     P[plan] -->|release-worthy or code changed| Q[quality]
     P -->|release-worthy or code changed| T[test]
     P -->|docs only| S[everything skips]
+    classDef default fill:#F8FAFC,stroke:#64748B,stroke-width:1px,color:#0F172A
 ```
+
+*Figure 1. L4 Detail -- Push without a release.* Up: top of hyperi-ci.
 
 No build, no container, no tag, no registry upload. A merge is
 TESTED, not shipped -- `run-build` is release-only, so nothing compiles and no
@@ -344,22 +349,29 @@ image is produced until you release.
 
 ```mermaid
 flowchart LR
+    accTitle: L4 Detail -- Release run
+    accDescr: On a push carrying the Release trailer, or a dispatch, quality and test feed setup, which predicts the next version. Build stamps it, the container pushes to the registries, and tag-and-publish tags and publishes.
     Q[quality] --> S["setup<br/>(predict next-version)"]
     T[test] --> S
     S --> B["build<br/>(stamp version)"]
     B --> C["container<br/>(push to registries)"]
     C --> TP["tag-and-publish<br/>(semantic-release + run publish)"]
+    classDef default fill:#F8FAFC,stroke:#64748B,stroke-width:1px,color:#0F172A
 ```
+
+*Figure 2. L4 Detail -- Release run.* Up: top of hyperi-ci.
 
 One workflow, one tag, one release.
 
 ## Config
 
-`.hyperi-ci.yaml` in the project root. Cascade (highest wins):
+`.hyperi-ci.yaml` in the project root. The first that sets a key wins:
 
-```text
-CLI flags -> ENV vars (HYPERCI_*) -> .hyperi-ci.yaml -> defaults.yaml -> hardcoded
-```
+1. CLI flags
+2. `HYPERCI_*` environment variables
+3. `.hyperi-ci.yaml`
+4. `defaults.yaml`
+5. hardcoded
 
 ```yaml
 language: rust              # Auto-detected if omitted

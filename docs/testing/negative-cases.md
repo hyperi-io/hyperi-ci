@@ -54,10 +54,12 @@ not skipped - otherwise the fleet reports a gate as proven by nothing.
 
 ```mermaid
 flowchart LR
+    accTitle: L4 Detail -- Negative case run
+    accDescr: The runner clones each fixture and checks the case's patch applies. It applies the patch on the expect-fail branch, opens a draft PR and waits for the pull_request run. The run passes when it failed at the declared stage for the declared reason, and is otherwise leaked, wrong-stage or wrong-reason. The PR is then closed.
     A[read config/fixtures.yaml] --> B[clone the fixture]
     B --> P{"git apply --check"}
     P -->|refused| S[stale-patch]
-    P -->|applies| C["apply .ci-negative/&lt;case&gt;.patch<br/>on expect-fail/&lt;case&gt;"]
+    P -->|applies| C["apply .ci-negative/{case}.patch<br/>on expect-fail/{case}"]
     C --> D[open a draft PR]
     D --> E[wait for the pull_request run]
     E --> F{failed at the<br/>declared stage,<br/>for the declared reason?}
@@ -66,7 +68,14 @@ flowchart LR
     F -->|failed elsewhere| I[wrong-stage]
     F -->|the tool did not fail| J[wrong-reason]
     G & H & I & J --> K[close the PR, delete the branch]
+    class P,F decision
+    class H,I,J,S error
+    classDef default fill:#F8FAFC,stroke:#64748B,stroke-width:1px,color:#0F172A
+    classDef decision fill:#FCF1D6,stroke:#9A6700,stroke-width:1px,color:#3D2A00
+    classDef error fill:#FBE3D6,stroke:#C2410C,stroke-width:1px,color:#4A1A05
 ```
+
+*Figure 1. L4 Detail -- Negative case run.* Up: [L2 Services -- hyperi-ci](../README.md).
 
 `leaked`, `wrong-stage`, `wrong-reason` and `stale-patch` are all RED through `sweep-fleet.py`'s `sweep_verdict`, which is the one place a fleet verdict is decided. A case is INCONCLUSIVE when it could not be read, its run was cancelled, or it declared `pending_release`. Inconclusive is not a pass, because the verdict refuses anything that is not `pass`.
 
