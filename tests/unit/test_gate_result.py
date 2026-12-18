@@ -163,6 +163,8 @@ def test_the_gate_fails_and_says_why(
     assert not verdict.ok
     for needle in needles:
         assert needle in verdict.reason
+    # The log scrubber redacts the value after "pass:" as a credential.
+    assert "pass:" not in verdict.reason.lower()
 
 
 class TestTheDoctrineSkipIsAllowed:
@@ -297,7 +299,8 @@ class TestTheTestTier:
             tier=TierContext(tier="core", will_release=True, full_required=True),
         )
         assert not verdict.ok
-        assert verdict.reason.startswith("Did not pass: test")
+        assert verdict.reason.startswith("Gates failed: test")
+        assert "pass:" not in verdict.reason
 
     def test_a_workflow_without_tiers_reads_as_before(self) -> None:
         verdict = _passing_release(TierContext())

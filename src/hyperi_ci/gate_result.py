@@ -173,7 +173,8 @@ def evaluate(
     every = {**checks, **build}
     broken = sorted(name for name, result in every.items() if result in _FAILED)
     if broken:
-        return GateVerdict(ok=False, reason=f"Did not pass: {', '.join(broken)}.")
+        # Never "pass:" before a value: the log scrubber reads it as a credential.
+        return GateVerdict(ok=False, reason=f"Gates failed: {', '.join(broken)}.")
 
     absent: list[str] = []
     if run_checks:
@@ -184,8 +185,8 @@ def evaluate(
         return GateVerdict(
             ok=False,
             reason=(
-                f"The gate required these on this event and they did not pass: "
-                f"{', '.join(sorted(absent))}. A skipped check is not a "
+                f"The gate required these on this event and they did not "
+                f"succeed: {', '.join(sorted(absent))}. A skipped check is not a "
                 f"passing check."
             ),
         )
