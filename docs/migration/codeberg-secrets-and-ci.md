@@ -23,20 +23,18 @@ Moving the source is trivial. Secrets and CI are the largest part of the rest, a
 flowchart LR
     accTitle: L1 Context -- Secret flow
     accDescr: OpenBao is the source of truth. Today it rotates secrets into GitHub, which exposes them to workflow runs, and it mirrors into Harbor and the ARC runner pods. Forgejo would be a second destination.
-    OB[("OpenBao<br/>source of truth")] -->|"today: rotated into"| GH["GitHub<br/>org + repo + env secrets"]
-    GH -->|exposed to| Run[Workflow runs]
-
-    OB -.->|"tomorrow: second destination"| FJ["Forgejo<br/>org + repo + env secrets"]
-    FJ -.->|exposed to| Run2[Workflow runs]
-
-    OB -->|already mirrors| Harbor[Harbor]
-    OB -->|already mirrors| ARC[ARC runner pods]
-    class OB store
+    ob[("OpenBao")] -->|rotates| gh["GitHub<br/>secrets"]
+    gh --> run1["Workflow runs"]
+    ob -.->|later| fj["Forgejo<br/>secrets"]
+    fj -.-> run2["Workflow runs"]
+    ob -->|mirrors| harbor["Harbor"]
+    ob -->|mirrors| arc["ARC pods"]
+    class ob store
     classDef default fill:#F8FAFC,stroke:#64748B,stroke-width:1px,color:#0F172A
     classDef store fill:#DDF3EC,stroke:#00785A,stroke-width:1px,color:#0B3327
 ```
 
-*Figure 1. L1 Context -- Secret flow.* Up: [L1 Context -- GitHub dependencies](codeberg.md).
+*Figure 1. L1 Context -- Secret flow.* Up: [L4 Detail -- Migration decision](codeberg.md).
 
 We can't copy secrets from GitHub. OpenBao writes them into both CIs during dual-run, and into Codeberg alone after cutover, the same job it already does for ARC and Harbor.
 
@@ -96,29 +94,11 @@ The highest-stakes item. This boundary stops hyperi-ci (public) seeing `R2_SECRE
 
 The release tail mints a short-lived release-bot token with `actions/create-github-app-token`. It pushes tags and the release commit past branch rulesets, and its pushes trigger workflows. `gate-audit.yml`, `fleet-sweep.yml` and `versions-audit.yml` use the same App.
 
-```mermaid
-flowchart LR
-    accTitle: L4 Detail -- App token options
-    accDescr: On GitHub an App private key mints a short-lived token. On Forgejo, option A uses a long-lived PAT rotated quarterly, and option B has a token broker holding machine credentials in OpenBao mint a short-lived token.
-    subgraph GH["GitHub today"]
-        APP["App private key<br/>org secret"] --> Issuer1["create-github-app-token"]
-        Issuer1 --> Tok1[Short-lived token]
-    end
-
-    subgraph FJ["Forgejo option A: PAT only"]
-        PAT["Long-lived PAT<br/>org secret, rotated quarterly"] --> Job1[Job uses PAT directly]
-    end
-
-    subgraph FJ2["Forgejo option B: token broker"]
-        SVC["Token broker<br/>machine creds in OpenBao"] --> Issuer2[Custom action calls broker]
-        Issuer2 --> Tok2[Short-lived token]
-    end
-    class GH,FJ,FJ2 group
-    classDef default fill:#F8FAFC,stroke:#64748B,stroke-width:1px,color:#0F172A
-    classDef group fill:none,stroke:#64748B,stroke-width:1px,stroke-dasharray:2 4
-```
-
-*Figure 2. L4 Detail -- App token options.* Up: L1 Context -- Secret flow.
+| Option | Credential | Token the job gets |
+|---|---|---|
+| GitHub today | App private key, org secret | Short-lived, minted by `create-github-app-token` |
+| Forgejo A: PAT only | Long-lived PAT, org secret, rotated quarterly | The PAT itself |
+| Forgejo B: token broker | Machine credentials in OpenBao | Short-lived, minted by a custom action calling the broker |
 
 Option A is fine for read-only metadata access. Option B keeps short-lived tokens, which publish and registry credentials need. A broker works for GitHub runs too, so it cuts App dependency even if we never move.
 
@@ -147,23 +127,28 @@ This rules out a clean cutover. Once one consumer points at the Codeberg copy, e
 ## The plan
 
 ```mermaid
-flowchart LR
+flowchart TB
     accTitle: L4 Detail -- Secrets migration phases
     accDescr: The secrets move in eight phases: inventory, trace to OpenBao, a SecretBackend abstraction, a token broker, a dual-run canary, a .github and .forgejo generator, repo-by-repo cutover, then rotating every secret and turning the GitHub side off.
-    P0["Phase 0<br/>Inventory every secret and var"]
-    P1["Phase 1<br/>Trace every secret to OpenBao"]
-    P2["Phase 2<br/>SecretBackend abstraction"]
-    P3["Phase 3<br/>Token broker replaces App auth"]
-    P4["Phase 4<br/>Dual-run on a canary repo"]
-    P5["Phase 5<br/>.github and .forgejo generator"]
-    P6["Phase 6<br/>Cutover repo by repo, libraries first"]
-    P7["Phase 7<br/>Rotate all secrets, deactivate GitHub side"]
-
-    P0 --> P1 --> P2 --> P3 --> P4 --> P5 --> P6 --> P7
+    subgraph map["Prepare"]
+        direction LR
+        p0["0 Inventory"] --> p1["1 Trace to<br/>OpenBao"]
+        p1 --> p2["2 Secret<br/>backend"]
+        p2 --> p3["3 Token<br/>broker"]
+    end
+    subgraph cut["Cut over"]
+        direction LR
+        p4["4 Canary<br/>dual-run"] --> p5["5 Workflow<br/>generator"]
+        p5 --> p6["6 Repo<br/>cutover"]
+        p6 --> p7["7 Rotate,<br/>GitHub off"]
+    end
+    map --> cut
+    class map,cut group
     classDef default fill:#F8FAFC,stroke:#64748B,stroke-width:1px,color:#0F172A
+    classDef group fill:none,stroke:#64748B,stroke-width:1px,stroke-dasharray:2 4
 ```
 
-*Figure 3. L4 Detail -- Secrets migration phases.* Up: L1 Context -- Secret flow.
+*Figure 2. L4 Detail -- Secrets migration phases.* Up: L1 Context -- Secret flow.
 
 Phases 0-3 pay off even if we never migrate: less coupling, fewer long-lived credentials. **Do those now:**
 

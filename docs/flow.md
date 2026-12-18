@@ -10,15 +10,17 @@ One signal - `will-release` - gates the whole pipeline.
 flowchart LR
     accTitle: L4 Detail -- Release decision
     accDescr: A push to main or a dispatch reaches the Plan job. With no Release trailer and no dispatch nothing is tagged. With one, semantic-release finds the next version, or the run fails when no commit is release-worthy.
-    A[push to main / workflow_dispatch] --> B[Plan job<br/>predict-version action]
-    B --> C{Release: true trailer<br/>or dispatch?}
-    C -->|no| V[no tag, no release<br/>quality + test on a PR, or a push to main<br/>that is release-worthy or touches code]
-    C -->|yes| D[semantic-release --dry-run]
-    D --> E{release-worthy<br/>commits?}
-    E -->|no| F[hard fail<br/>remove trailer or land fix:]
-    E -->|yes| G[next-version + will-release=true]
-    G --> H[run-checks=true<br/>run-build=true]
+    a["Push or<br/>dispatch"] --> c{"Release?"}
+    c -->|no| v["No tag,<br/>validate only"]
+    c -->|yes| d["Dry run"]
+    d --> e{"Worthy<br/>commits?"}
+    e -->|no| f["Hard fail"]
+    e -->|yes| g["Next version,<br/>build and ship"]
+    class c,e decision
+    class f error
     classDef default fill:#F8FAFC,stroke:#64748B,stroke-width:1px,color:#0F172A
+    classDef decision fill:#FCF1D6,stroke:#9A6700,stroke-width:1px,color:#3D2A00
+    classDef error fill:#FBE3D6,stroke:#C2410C,stroke-width:1px,color:#4A1A05
 ```
 
 *Figure 1. L4 Detail -- Release decision.* Up: [L2 Services -- hyperi-ci](README.md).
@@ -35,18 +37,22 @@ flowchart LR
 flowchart LR
     accTitle: L3 Components -- CI run
     accDescr: Plan gates Quality, Test and the Build matrix, which run in parallel. All three feed the shared release tail, where Container and Prepare both feed Tag and Release, which uploads to the registries.
-    plan[Plan<br/>version + gates] --> quality[Quality]
-    plan --> test[Test]
-    plan --> build[Build matrix<br/>stamps version, uploads dist/]
+    plan["Plan"] --> quality["Quality"]
+    plan --> test["Test"]
+    plan --> build["Build matrix"]
     quality --> rt
     test --> rt
     build --> rt
-    subgraph rt["Release tail - shared _release-tail.yml"]
-      container[Container<br/>build + push GHCR] --> tagpub[Tag & Release<br/>upload only]
-      prepare[Prepare<br/>repo code, no secrets] --> tagpub
+    subgraph rt["Release tail"]
+        container["Container"] --> tagpub["Tag and<br/>Release"]
+        prepare["Prepare"] --> tagpub
     end
-    tagpub --> reg[(registries)]
+    tagpub --> reg[("Registries")]
+    class reg store
+    class rt group
     classDef default fill:#F8FAFC,stroke:#64748B,stroke-width:1px,color:#0F172A
+    classDef store fill:#DDF3EC,stroke:#00785A,stroke-width:1px,color:#0B3327
+    classDef group fill:none,stroke:#64748B,stroke-width:1px,stroke-dasharray:2 4
 ```
 
 *Figure 2. L3 Components -- CI run.* Up: [L2 Services -- hyperi-ci](README.md).
@@ -57,19 +63,26 @@ flowchart LR
 ## 3. Version - one oracle, used everywhere
 
 ```mermaid
-flowchart LR
+flowchart TB
     accTitle: L4 Detail -- Version stamping
     accDescr: Plan predicts the version. Build, Container and Prepare each stamp it. Tag and Release verifies the prepared release, publishes charts, tags HEAD, uploads to the registries and commits the release back.
-    PV["Plan: predict-version"] --> B["Build: stamp, compile"]
-    B --> C["Container: stamp, push image vX"]
-    B --> P["Prepare: stamp, pack, no secrets"]
-    C --> TR["Tag & Release: verify prepared release"]
-    P --> TR
-    TR --> HC["publish-charts"]
-    HC --> TG["tag vX on HEAD"]
-    TG --> UP["upload to registries"]
-    UP --> RC["release-commit: chore(release) vX"]
+    subgraph stamp["Stamp"]
+        direction LR
+        pv["Plan predicts"] --> b["Build stamps"]
+        b --> c["Container<br/>stamps"]
+        b --> p["Prepare<br/>stamps"]
+    end
+    subgraph ship["Ship"]
+        direction LR
+        tr["Verify the<br/>release"] --> hc["Publish<br/>charts"]
+        hc --> tg["Tag HEAD"]
+        tg --> up["Upload"]
+        up --> rc["Commit<br/>back"]
+    end
+    stamp --> ship
+    class stamp,ship group
     classDef default fill:#F8FAFC,stroke:#64748B,stroke-width:1px,color:#0F172A
+    classDef group fill:none,stroke:#64748B,stroke-width:1px,stroke-dasharray:2 4
 ```
 
 *Figure 3. L4 Detail -- Version stamping.* Up: L3 Components -- CI run.
@@ -84,21 +97,22 @@ flowchart LR
 flowchart LR
     accTitle: L3 Components -- Workflow ownership
     accDescr: Each language workflow and its quality and build handlers belong to that language. The predict-version action, the setup-semantic-release composite and the release tail are shared, and the language workflows consume them.
-    subgraph SME["Per-language - owned by the language SME"]
-      W[rust/ts/python/go-ci.yml<br/>toolchain, build matrix]
-      Q[quality.py / build.py<br/>per-tool carve-outs]
-      RC[build.py stamp_manifest<br/>language manifest to stamp]
+    subgraph sme["Per language"]
+        w["Language<br/>workflow"]
+        q["Quality and<br/>build handlers"]
     end
-    subgraph SHARED["Shared - language-agnostic, consumed not owned"]
-      PV[predict-version action]
-      SSR[setup-semantic-release composite]
-      RT[_release-tail.yml]
+    subgraph shared["Shared"]
+        pv["predict-version"]
+        rt["Release tail"]
+        ssr["Release setup"]
     end
-    W --> PV
-    W --> RT
-    RT --> SSR
-    PV --> SSR
+    w --> pv
+    w --> rt
+    rt --> ssr
+    pv --> ssr
+    class sme,shared group
     classDef default fill:#F8FAFC,stroke:#64748B,stroke-width:1px,color:#0F172A
+    classDef group fill:none,stroke:#64748B,stroke-width:1px,stroke-dasharray:2 4
 ```
 
 *Figure 4. L3 Components -- Workflow ownership.* Up: [L2 Services -- hyperi-ci](README.md).
@@ -120,15 +134,13 @@ The legacy `release.target` field (`internal` / `oss` / `both`) and the `publish
 flowchart LR
     accTitle: L4 Detail -- Publish destinations
     accDescr: A release publishes each artefact to its open registry: PyPI, crates.io, npm, GHCR and GitHub Releases. A GA Rust or Go binary also goes to Cloudflare R2, and a pre-GA one to GitHub Releases only.
-    PUB[hyperi-ci run release] --> M["OSS destination map"]
-    M --> PY[pypi.org]
-    M --> CR[crates.io]
-    M --> NPM[npmjs.com]
-    M --> GH[GHCR + GitHub Releases]
-    PUB --> GA{GA Rust/Go binary?}
-    GA -->|yes| R2[GitHub Releases + Cloudflare R2<br/>downloads.hyperi.io]
-    GA -->|pre-GA| GHO[GitHub Releases only]
+    pub["Release"] --> reg["PyPI, crates.io,<br/>npm, GHCR"]
+    pub --> ga{"GA binary?"}
+    ga -->|yes| r2["Releases<br/>and R2"]
+    ga -->|no| gho["Releases<br/>only"]
+    class ga decision
     classDef default fill:#F8FAFC,stroke:#64748B,stroke-width:1px,color:#0F172A
+    classDef decision fill:#FCF1D6,stroke:#9A6700,stroke-width:1px,color:#3D2A00
 ```
 
 *Figure 5. L4 Detail -- Publish destinations.* Up: L3 Components -- CI run.
@@ -193,18 +205,6 @@ If the registry already holds this chart version pinned to another image, as aft
 ## 6. Release channels
 
 There is one branch. `release.channel` in `.hyperi-ci.yaml` graduates a project with a one-line change. It sets prerelease vs GA and the R2 path. It does **not** change destination, and it does **not** pick the Rust build tier: `build.py` never reads it, and the tier follows whether the run releases ([languages/rust.md](languages/rust.md)).
-
-```mermaid
-flowchart LR
-    accTitle: L4 Detail -- Release channels
-    accDescr: Alpha and beta ship as GitHub prereleases to the open registries and a channel path on R2. Release ships GA to the registries, its version path on R2 and latest.
-    A[alpha] --> B[beta] --> R[release]
-    A & B -->|GitHub prerelease| PRE["OSS registries<br/>+ /{project}/{channel}/vX/"]
-    R -->|GA| GA["OSS registries<br/>+ /{project}/vX/ + latest"]
-    classDef default fill:#F8FAFC,stroke:#64748B,stroke-width:1px,color:#0F172A
-```
-
-*Figure 6. L4 Detail -- Release channels.* Up: L4 Detail -- Publish destinations.
 
 | Channel | Release kind | R2 path |
 |---|---|---|

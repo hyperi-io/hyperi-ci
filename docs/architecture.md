@@ -12,23 +12,25 @@ Two sides, one job each:
 - **GitHub Actions side** does orchestration only - job ordering, matrix, caching, secrets, the predict-and-gate, container build, tag, publish.
 
 ```mermaid
-flowchart LR
+flowchart TB
     accTitle: L2 Services -- hyperi-ci split
     accDescr: On the GitHub Actions side a consumer's ci.yml calls a reusable language workflow, which runs uvx hyperi-ci for each stage. In the CLI, cli.py hands to dispatch.py, which calls the language handlers and the shared helpers, and the handlers run the language tools.
-    subgraph GHA["GitHub Actions side"]
-        ci["consumer ci.yml (tiny)"]
-        lang["{lang}-ci.yml (reusable)"]
-        uvx["uvx hyperi-ci run {stage}"]
-        ci -.callable.-> lang --> uvx
+    subgraph gha["GitHub Actions side"]
+        direction LR
+        ci["Consumer ci.yml"] -.->|calls| lang["Language workflow"]
+        lang --> uvx["uvx hyperi-ci<br/>run a stage"]
     end
-    subgraph CLI["hyperi-ci CLI"]
-        cli["cli.py (typer)"] --> dispatch["dispatch.py"]
-        dispatch --> handlers["languages/{lang}/{stage}.py"]
-        dispatch --> helpers["detect, config, common, stamp"]
-        handlers --> tools["ruff/pytest, cargo, eslint/vitest, go"]
+    subgraph cli["hyperi-ci CLI"]
+        direction LR
+        entry["cli.py"] --> dispatch["dispatch.py"]
+        dispatch --> handlers["Language<br/>handlers"]
+        dispatch --> helpers["Shared<br/>helpers"]
+        handlers --> tools["Language tools"]
     end
-    uvx --> cli
+    gha --> cli
+    class gha,cli group
     classDef default fill:#F8FAFC,stroke:#64748B,stroke-width:1px,color:#0F172A
+    classDef group fill:none,stroke:#64748B,stroke-width:1px,stroke-dasharray:2 4
 ```
 
 *Figure 1. L2 Services -- hyperi-ci split.* Up: [L2 Services -- hyperi-ci](README.md).
@@ -43,33 +45,20 @@ Why the split:
 ## Workflow model - two levels, no deeper
 
 ```mermaid
-flowchart TB
+flowchart LR
     accTitle: L3 Components -- Reusable workflow
     accDescr: A consumer's ci.yml calls rust-ci.yml or another language workflow. Its plan job gates quality and test on run-checks and the build matrix on run-build, and all three feed the release tail.
-    subgraph Consumer["Consumer repo (e.g. dfe-loader)"]
-        CC["ci.yml<br/>uses: hyperi-ci/rust-ci.yml@main"]
-    end
-    subgraph HCI["hyperi-ci repo"]
-        L["rust-ci.yml<br/>(or python / ts / go)"]
-        P["job: plan<br/>(predict-version composite)"]
-        Q["job: quality"]
-        T["job: test"]
-        B["job: build (matrix)"]
-        RT["_release-tail.yml<br/>container + tag + publish"]
-    end
-    CC -.callable workflow.-> L
-    L --> P
-    P -. run-checks .-> Q
-    P -. run-checks .-> T
-    P -. run-build .-> B
-    Q --> RT
-    T --> RT
-    B --> RT
-    class P core
-    class Consumer,HCI group
+    cc["Consumer ci.yml"] -.->|calls| l["rust-ci.yml"]
+    l --> p["Plan job"]
+    p -.->|run-checks| q["Quality"]
+    p -.->|run-checks| t["Test"]
+    p -.->|run-build| b["Build matrix"]
+    q --> rt["Release tail"]
+    t --> rt
+    b --> rt
+    class p core
     classDef default fill:#F8FAFC,stroke:#64748B,stroke-width:1px,color:#0F172A
     classDef core fill:#DCEBF7,stroke:#0072B2,stroke-width:2px,color:#0B2A3F
-    classDef group fill:none,stroke:#64748B,stroke-width:1px,stroke-dasharray:2 4
 ```
 
 *Figure 2. L3 Components -- Reusable workflow.* Up: L2 Services -- hyperi-ci split.

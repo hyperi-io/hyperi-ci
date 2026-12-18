@@ -16,9 +16,9 @@ work, and there is no registry-publish step beyond the module proxy.
 flowchart LR
     accTitle: L4 Detail -- Go pipeline
     accDescr: Quality runs vet, golangci-lint, gosec and govulncheck. Test runs go test with race and coverage, build compiles natively per arch, and a release tags for the Go proxy and uploads binaries to GitHub Releases.
-    Q["quality<br/>vet, golangci-lint, gosec, govulncheck"] --> T["test<br/>go test -race -cover"]
-    T --> B["build<br/>go build (native per arch)"]
-    B --> R["tag: go-proxy fetches by tag<br/>+ binaries to GH Releases"]
+    Q["Quality"] --> T["Test, race<br/>and cover"]
+    T --> B["Build<br/>per arch"]
+    B --> R["Tag and<br/>release"]
     classDef default fill:#F8FAFC,stroke:#64748B,stroke-width:1px,color:#0F172A
 ```
 

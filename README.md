@@ -351,11 +351,11 @@ image is produced until you release.
 flowchart LR
     accTitle: L4 Detail -- Release run
     accDescr: On a push carrying the Release trailer, or a dispatch, quality and test feed setup, which predicts the next version. Build stamps it, the container pushes to the registries, and tag-and-publish tags and publishes.
-    Q[quality] --> S["setup<br/>(predict next-version)"]
+    Q[quality] --> S["Setup: next<br/>version"]
     T[test] --> S
-    S --> B["build<br/>(stamp version)"]
-    B --> C["container<br/>(push to registries)"]
-    C --> TP["tag-and-publish<br/>(semantic-release + run publish)"]
+    S --> B["Build:<br/>stamp"]
+    B --> C["Container:<br/>push"]
+    C --> TP["Tag and<br/>publish"]
     classDef default fill:#F8FAFC,stroke:#64748B,stroke-width:1px,color:#0F172A
 ```
 
@@ -415,7 +415,7 @@ release:
 | Python | ruff (lint, format, S rules), ty, pip-audit | pytest | uv build | uv publish (PyPI) |
 | Rust | cargo fmt, clippy, audit, deny, **feature_matrix** | cargo test/nextest | cargo build (per-arch runners) | cargo publish (crates.io) |
 | TypeScript | eslint, oxlint, prettier, Oxfmt, tsc, npm audit | vitest/jest | npm/pnpm build | npm publish (npmjs / GH Packages) |
-| Go _(beta)_ | gofmt, go vet, golangci-lint, gosec | go test -race | go build (cross) | go proxy, gh release |
+| Go *(beta)* | gofmt, go vet, golangci-lint, gosec | go test -race | go build (cross) | go proxy, gh release |
 
 > **Go support is beta** — functional but not battle-tested to the same
 > degree as Rust, Python, and TypeScript. Verify results carefully on
