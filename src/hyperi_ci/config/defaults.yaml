@@ -629,11 +629,12 @@ release:
 # PyPI, crates.io, npm, the OCI image label, GHCR's package page, the GitHub
 # repo blurb.
 #
-# Leave empty. The manifest is the source -- pyproject [project], Cargo.toml
-# [package] (or [workspace.package] for a workspace), package.json -- because
-# cargo publish refuses without it and PyPI and npm render theirs from it, so
-# those files must be correct anyway. Set this only where no manifest field
-# exists (Go) or the registries should differ from the manifest.
+# Empty: the manifest is the source -- pyproject [project], Cargo.toml
+# [package] (or [workspace.package] for a workspace), package.json.
+#
+# Set: the committed hero text, a string or `headline` + optional `subline`.
+# One-line fields take them joined by a space, and `describe --check` fails
+# when the manifest, README or GitHub About differ. docs/description.md.
 description: ""
 
 # Release notifications

@@ -16,12 +16,7 @@ image, because the only caller never passed one.
 
 ## The manifest is the source
 
-Not a new config key. `cargo publish` refuses without `[package] description`,
-and PyPI and npm render theirs from the manifest, so those files must carry it
-and be correct regardless of what this tool does. A separate config key would
-be a fourth place able to disagree with three authoritative ones - the same
-argument that keeps `VERSION` out of the version pipeline
-([versioning.md](versioning.md)).
+Unless `.hyperi-ci.yaml` sets the hero text (below). `cargo publish` refuses without `[package] description`, and PyPI and npm render theirs from the manifest, so those files carry it either way. Where the hero text is set, `describe --check` holds the manifest to it, so the two can't drift apart unnoticed.
 
 | Language | File | Key |
 |---|---|---|
@@ -57,13 +52,25 @@ so rather than shipping a blank label.
 ## Resolution order
 
 ```text
-.hyperi-ci.yaml  description:     the cascade opt-out
+.hyperi-ci.yaml  description:     the committed hero text, where set
   -> manifest top-level           the normal case
   -> GitHub repo description      what docker/metadata-action falls back to
   -> unresolved                   warned, never silently blank
 ```
 
-The config key covers what the manifest cannot: Go, or a repo with no language manifest. It also covers a deliberate divergence between the registries and the manifest. Leave it empty otherwise.
+## Hero text in `.hyperi-ci.yaml`
+
+`description` holds the project's hero text: the one or two sentences a reader scanning a registry or catalogue sees first. Set it and it becomes the committed source that every surface is checked against. Leave it empty and the manifest stays the source.
+
+```yaml
+description:
+  headline: "Fast CI for Rust, Python, Go and TypeScript."
+  subline: "One CLI runs the same gates locally and in CI."
+```
+
+A plain string is accepted too. A one-line destination (the manifest field, the GitHub About, the image label) takes the headline and subline joined by a space. The README carries the same words within its first two paragraphs under the `#` title, on one line or split across two. Any other key, or a mapping with no headline, fails.
+
+Tools outside hyperi-ci read the same key where the repo has a `.hyperi-ci.yaml` that sets it, and keep their own source otherwise.
 
 ## Commands
 
@@ -73,9 +80,7 @@ hyperi-ci describe --source       # ... and which file it came from
 hyperi-ci describe --check        # compare against the GitHub repo blurb
 ```
 
-`--check` reports drift and prints the `gh repo edit` command to fix it. It
-never writes: the repo blurb is a repository setting, so changing it stays a
-human's call.
+`--check` reports drift and prints the `gh repo edit` command to fix it. Where `description` is set it also compares the manifest and the README, and any drift exits 1. An About it can't read is warned and skipped. It never writes: the repo blurb is a repository setting.
 
 ## What consumes it
 
@@ -84,7 +89,7 @@ human's call.
 | crates.io, PyPI, npm | that artefact's own manifest field, untouched by this tool |
 | `org.opencontainers.image.description` | the resolved value, written at build time |
 | GHCR package page | the same value - GHCR reads a multi-arch image's from the index annotation, a single-arch image's from the label |
-| GitHub repo description | checked, not written |
+| GitHub repo description | checked by `describe --check`, never written |
 | Homebrew, apt, AUR, RPM | out of our hands; those live in someone else's repo |
 
 Go is a check-only case throughout: `go.mod` has no description field, and

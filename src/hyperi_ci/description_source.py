@@ -14,8 +14,9 @@ fourth place to disagree.
 
 Resolution order:
 
-1. ``.hyperi-ci.yaml`` ``description``, the opt-out for a project with no
-   manifest field (Go) or a deliberate divergence.
+1. ``.hyperi-ci.yaml`` ``description``, the committed hero text where a project
+   sets it: a string, or a ``headline`` and optional ``subline``. A one-line
+   destination takes them joined by a space.
 2. The manifest's top-level description, chosen by detected language.
 3. The GitHub repo description, which ``docker/metadata-action`` uses by
    default.
@@ -29,13 +30,38 @@ it with ``description.workspace = true``.
 
 import json
 import os
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from pathlib import Path
 
 from hyperi_ci.common import run_cmd
 from hyperi_ci.config import CIConfig
 from hyperi_ci.detect import detect_language
 from hyperi_ci.version_source import load_toml
+
+_HERO_KEYS = frozenset({"headline", "subline"})
+
+
+class HeroConfigError(ValueError):
+    """``description`` in ``.hyperi-ci.yaml`` holds a shape it can't take."""
+
+
+@dataclass(frozen=True, slots=True)
+class Hero:
+    """The hero text ``.hyperi-ci.yaml`` ``description`` declares.
+
+    Attributes:
+        headline: The first sentence.
+        subline: The optional second sentence, empty when there is none.
+    """
+
+    headline: str
+    subline: str = ""
+
+    @property
+    def line(self) -> str:
+        """Return headline and subline joined by a space, for one-line fields."""
+        return f"{self.headline} {self.subline}".rstrip()
 
 
 def _clean(value: object) -> str | None:
@@ -44,6 +70,41 @@ def _clean(value: object) -> str | None:
         return None
     text = " ".join(value.split())
     return text or None
+
+
+def declared_hero(config: CIConfig) -> Hero | None:
+    """Read the hero text from ``.hyperi-ci.yaml`` ``description``.
+
+    Args:
+        config: Merged CI configuration.
+
+    Returns:
+        The hero, or None when the key is unset or empty.
+
+    Raises:
+        HeroConfigError: The value is neither a string nor a mapping of
+            ``headline`` and optional ``subline``, or the mapping has no
+            headline.
+
+    """
+    value = config.setting("description")
+    if value is None or isinstance(value, str):
+        text = _clean(value)
+        return Hero(text) if text else None
+    if not isinstance(value, Mapping):
+        raise HeroConfigError(
+            f"description must be a string or a headline/subline mapping, "
+            f"not {type(value).__name__}"
+        )
+    unknown = sorted(str(key) for key in value if key not in _HERO_KEYS)
+    if unknown:
+        raise HeroConfigError(
+            f"description takes only headline and subline, not {', '.join(unknown)}"
+        )
+    headline = _clean(value.get("headline"))
+    if not headline:
+        raise HeroConfigError("description sets a mapping with no headline")
+    return Hero(headline, _clean(value.get("subline")) or "")
 
 
 def _python_description(path: Path) -> str | None:
@@ -166,6 +227,75 @@ def github_description(
     return _clean(result.stdout.strip())
 
 
+def readme_hero(root: Path | None = None) -> str | None:
+    """Return the prose of the first two paragraphs under the README's title.
+
+    Badge, image and HTML lines are skipped and bold markers dropped, so a
+    headline and subline set on separate lines still read as one text.
+
+    Args:
+        root: Project root. Defaults to cwd.
+
+    Returns:
+        The collapsed text, or None when there is no README.md or no ``#`` title.
+
+    """
+    path = (root or Path.cwd()) / "README.md"
+    if not path.is_file():
+        return None
+    lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    title = next((i for i, line in enumerate(lines) if line.startswith("# ")), None)
+    if title is None:
+        return None
+    paragraphs: list[list[str]] = []
+    for raw in lines[title + 1 :]:
+        line = raw.strip()
+        if line.startswith(("#", "```")):
+            break
+        if not line or line.startswith(("[![", "![", "<")):
+            if paragraphs and paragraphs[-1]:
+                paragraphs.append([])
+            continue
+        if not paragraphs:
+            paragraphs.append([])
+        paragraphs[-1].append(line.replace("**", "").replace("__", ""))
+        if len([p for p in paragraphs if p]) > 2:
+            break
+    prose = [line for para in paragraphs[:2] for line in para]
+    return " ".join(" ".join(prose).split()) or None
+
+
+def hero_drift(
+    hero: Hero, *, root: Path | None = None, about: str | None
+) -> list[tuple[str, str | None]]:
+    """Name each surface whose text differs from the declared hero.
+
+    The manifest and the GitHub About must equal the one-line form. The README
+    must carry it under its title. A surface the project lacks is not drift.
+
+    Args:
+        hero: The declared hero text.
+        root: Project root. Defaults to cwd.
+        about: The GitHub About, or None when it could not be read.
+
+    Returns:
+        ``(surface, found)`` pairs, empty when every surface agrees.
+
+    """
+    base = root or Path.cwd()
+    drift: list[tuple[str, str | None]] = []
+    manifest = manifest_description(base)
+    if manifest and manifest[0] != hero.line:
+        drift.append((manifest[1], manifest[0]))
+    if (base / "README.md").is_file():
+        readme = readme_hero(base)
+        if readme is None or hero.line not in readme:
+            drift.append(("README.md", readme))
+    if about is not None and about != hero.line:
+        drift.append(("GitHub About", about))
+    return drift
+
+
 def resolve_description(
     config: CIConfig | None = None,
     *,
@@ -176,7 +306,7 @@ def resolve_description(
     """Resolve the project description and say where it came from.
 
     Args:
-        config: Merged CI configuration, for the ``description`` opt-out.
+        config: Merged CI configuration, for the declared hero text.
         root: Project root. Defaults to cwd.
         repo: ``owner/name`` for the GitHub fallback.
         allow_github: Set False to skip the network lookup.
@@ -185,11 +315,14 @@ def resolve_description(
         ``(description, source)`` where source is ``.hyperi-ci.yaml``, a
         manifest filename, or ``GitHub``. None when nothing declares one.
 
+    Raises:
+        HeroConfigError: ``description`` holds a shape it can't take.
+
     """
     if config is not None:
-        declared = _clean(config.setting("description"))
-        if declared:
-            return declared, ".hyperi-ci.yaml"
+        hero = declared_hero(config)
+        if hero:
+            return hero.line, ".hyperi-ci.yaml"
 
     from_manifest = manifest_description(root)
     if from_manifest:
