@@ -1178,9 +1178,10 @@ def _install_language_tools(language: str) -> int:
         cmd = [*tool.installer, *tool.args]
 
         # A missing installer raises FileNotFoundError, which `check=False` does
-        # not cover (issue #91). Rust gets here before cargo is installed.
+        # not cover (issue #91). Rust gets here before cargo is installed, which
+        # is routine, so it logs at info and raises no annotation.
         if shutil.which(cmd[0]) is None:
-            logger.warning(
+            logger.info(
                 f"[{tool.name}] {cmd[0]} not on PATH -- skipping; dependent CI "
                 "stages will handle the missing tool"
             )

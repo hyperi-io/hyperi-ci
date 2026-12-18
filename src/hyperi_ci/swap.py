@@ -9,7 +9,8 @@
 A free GitHub-hosted runner has 15.6 GiB and no way to ask for more, and a
 rustc past it is killed. Swap turns that into a slower build. Paid runners are
 never touched: the workflow sets ``HYPERCI_RUNNER_MODE`` to ``free`` only in
-free mode.
+free mode. A public repo its override sends to ARC still runs free, so swap also
+needs ``RUNNER_ENVIRONMENT=github-hosted``: a pod can't ``swapon``.
 """
 
 import os
@@ -21,6 +22,7 @@ from hyperi_ci.common import info, is_linux, run_cmd, sudo_prefix, warn
 from hyperi_ci.memory import GIB
 
 MODE_ENV = "HYPERCI_RUNNER_MODE"
+HOST_ENV = "RUNNER_ENVIRONMENT"
 SWAP_FILE = "hyperi-ci.swap"
 PROC_SWAPS = Path("/proc/swaps")
 
@@ -97,7 +99,8 @@ def ensure_free_runner_swap(
     """
     env = os.environ if environ is None else environ
     temp = env.get("RUNNER_TEMP")
-    if env.get(MODE_ENV) != "free" or not temp or not is_linux():
+    hosted = env.get(HOST_ENV) == "github-hosted"
+    if env.get(MODE_ENV) != "free" or not hosted or not temp or not is_linux():
         return None
     path = Path(temp) / SWAP_FILE
     existing = swap_total_bytes(proc_swaps)

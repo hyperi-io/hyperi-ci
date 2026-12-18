@@ -12,7 +12,7 @@ _HEADER = "Filename\t\t\t\tType\t\tSize\t\tUsed\t\tPriority\n"
 _LINUX_ONLY = pytest.mark.skipif(
     not sys.platform.startswith("linux"), reason="swap is only added on Linux"
 )
-_FREE = {"HYPERCI_RUNNER_MODE": "free"}
+_FREE = {"HYPERCI_RUNNER_MODE": "free", "RUNNER_ENVIRONMENT": "github-hosted"}
 
 
 def _proc_swaps(tmp_path: Path, *rows: str) -> Path:
@@ -82,6 +82,8 @@ def test_swap_commands_create_lock_down_format_and_enable(monkeypatch):
         {"HYPERCI_RUNNER_MODE": "", "RUNNER_TEMP": "/t"},
         {"HYPERCI_RUNNER_MODE": "arc", "RUNNER_TEMP": "/t"},
         {"HYPERCI_RUNNER_MODE": "free"},
+        {**_FREE, "RUNNER_ENVIRONMENT": "self-hosted", "RUNNER_TEMP": "/t"},
+        {"HYPERCI_RUNNER_MODE": "free", "RUNNER_TEMP": "/t"},
     ],
 )
 def test_nothing_is_touched_off_a_free_runner(tmp_path, environ):
@@ -100,7 +102,7 @@ def test_a_free_runner_off_linux_is_not_touched(tmp_path, monkeypatch):
 def test_an_active_swap_file_is_not_added_twice(tmp_path):
     path = tmp_path / swap.SWAP_FILE
     table = _proc_swaps(tmp_path, f"{path} file 1048576 0 -2")
-    environ = {"HYPERCI_RUNNER_MODE": "free", "RUNNER_TEMP": str(tmp_path)}
+    environ = {**_FREE, "RUNNER_TEMP": str(tmp_path)}
     got = swap.ensure_free_runner_swap(16 * GIB, environ, proc_swaps=table)
     assert got == GIB
     assert not path.exists()
@@ -114,7 +116,7 @@ def test_a_failed_command_warns_and_builds_without_extra_swap(tmp_path, monkeypa
         swap, "swap_commands", lambda path, gib: [["false-not-a-binary", str(path)]]
     )
     table = _proc_swaps(tmp_path, "/mnt/swapfile file 4194304 0 -2")
-    environ = {"HYPERCI_RUNNER_MODE": "free", "RUNNER_TEMP": str(tmp_path)}
+    environ = {**_FREE, "RUNNER_TEMP": str(tmp_path)}
     got = swap.ensure_free_runner_swap(15 * GIB, environ, proc_swaps=table)
     assert got == 4 * GIB
 
@@ -122,7 +124,7 @@ def test_a_failed_command_warns_and_builds_without_extra_swap(tmp_path, monkeypa
 @_LINUX_ONLY
 def test_enough_swap_already_adds_nothing(tmp_path):
     table = _proc_swaps(tmp_path, "/mnt/swapfile file 33554432 0 -2")
-    environ = {"HYPERCI_RUNNER_MODE": "free", "RUNNER_TEMP": str(tmp_path)}
+    environ = {**_FREE, "RUNNER_TEMP": str(tmp_path)}
     got = swap.ensure_free_runner_swap(15 * GIB, environ, proc_swaps=table)
     assert got == 32 * GIB
     assert not (tmp_path / swap.SWAP_FILE).exists()
