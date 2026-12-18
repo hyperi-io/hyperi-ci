@@ -19,20 +19,24 @@ files it names and signed to ``SHA256SUMS.asc`` beside it. The caller publishes
 both with its tarballs.
 """
 
+import base64
 import functools
 import gzip
+import hashlib
+import io
 import os
 import platform
 import re
 import shutil
 import tarfile
 import tempfile
+import zlib
 from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
-from hyperi_ci.common import download_to_file, error, info, run_cmd, success
+from hyperi_ci.common import download_to_file, error, info, run_cmd, success, warn
 from hyperi_ci.config import load_org_config
 from hyperi_ci.native_deps import apt_install, ensure_aws_cli
 from hyperi_ci.native_tools import sha256_file
@@ -42,6 +46,15 @@ from hyperi_ci.versions import tool_field, tool_sha256, tool_version
 
 _REPO_TOOLS = ["apt-utils", "createrepo-c", "rpm", "gnupg"]
 _ALPINE_CDN = "https://dl-cdn.alpinelinux.org/alpine"
+# Alpine's x86_64 index signing key, as alpinelinux.org/keys and aports publish it.
+ALPINE_KEY = (
+    Path(__file__).resolve().parent
+    / "config"
+    / "alpine-keys"
+    / "alpine-devel@lists.alpinelinux.org-6165ee59.rsa.pub"
+)
+# The digest each apk signature type names: .SIGN.RSA.<key> is RSA over SHA-1.
+_APK_SIGN_DIGESTS = {"RSA": "sha1", "RSA256": "sha256", "RSA512": "sha512"}
 
 # Every signature this module makes hashes with SHA-512, the strongest apk verifies.
 SIGNING_DIGEST = "sha512"
@@ -261,23 +274,144 @@ def gpg_signer(private_key: Path) -> Generator[Signer]:
         shutil.rmtree(home, ignore_errors=True)
 
 
-def fetch_apk_tool(dest: Path) -> Path:
-    """Fetch Alpine's static apk at the pinned version and digest.
+def gzip_members(data: bytes) -> list[bytes]:
+    """Split concatenated gzip streams, the layout of an apk index or package.
 
     Raises:
-        RepoError: Not an x86_64 runner, the download failed, or the digest
-            does not match the pin.
+        RepoError: ``data`` is not whole gzip streams.
+
+    """
+    members: list[bytes] = []
+    while data:
+        stream = zlib.decompressobj(zlib.MAX_WBITS | 16)
+        try:
+            stream.decompress(data)
+        except zlib.error as exc:
+            raise RepoError(f"not a gzip stream: {exc}") from exc
+        if not stream.eof:
+            raise RepoError("a gzip stream is cut short")
+        size = len(data) - len(stream.unused_data)
+        members.append(data[:size])
+        data = stream.unused_data
+    return members
+
+
+def _tar_members(member: bytes) -> dict[str, bytes]:
+    files: dict[str, bytes] = {}
+    with tarfile.open(fileobj=io.BytesIO(gzip.decompress(member))) as tar:
+        for entry in tar:
+            source = tar.extractfile(entry)
+            if source is not None:
+                files[entry.name] = source.read()
+    return files
+
+
+def apk_index_entry(
+    index: bytes, name: str, arch: str, key: Path, scratch: Path
+) -> dict[str, str]:
+    """Return the entry an Alpine APKINDEX lists for ``name``, once ``key`` signed it.
+
+    Raises:
+        RepoError: The index is unsigned, signed by another key, its signature
+            does not verify, or it lists no ``name`` for ``arch``.
+
+    """
+    signature, *signed = gzip_members(index)
+    signatures = _tar_members(signature)
+    sign_type = next(
+        (
+            kind
+            for kind in _APK_SIGN_DIGESTS
+            if f".SIGN.{kind}.{key.name}" in signatures
+        ),
+        None,
+    )
+    if sign_type is None:
+        raise RepoError(f"the index carries no signature by {key.name}")
+    (scratch / "index.sig").write_bytes(signatures[f".SIGN.{sign_type}.{key.name}"])
+    (scratch / "index.signed").write_bytes(b"".join(signed))
+    _out(
+        ["openssl", "dgst", f"-{_APK_SIGN_DIGESTS[sign_type]}", "-verify", str(key)]
+        + ["-signature", str(scratch / "index.sig"), str(scratch / "index.signed")]
+    )
+    text = _tar_members(b"".join(signed)).get("APKINDEX", b"").decode("utf-8")
+    for entry in parse_apkindex(text):
+        if entry.get("P") == name and entry.get("A") == arch:
+            return entry
+    raise RepoError(f"the signed index lists no {name} for {arch}")
+
+
+def check_apk_package(package: bytes, checksum: str) -> None:
+    """Check ``package`` against an index entry's ``C:`` checksum, as apk does.
+
+    ``C:Q1<base64>`` is the SHA-1 of the package's control stream, and the
+    ``datahash`` in that stream's .PKGINFO is the sha256 of the data after it.
+
+    Raises:
+        RepoError: Either hash does not match.
+
+    """
+    members = gzip_members(package)
+    if len(members) < 3:
+        raise RepoError("the package is not signature, control and data streams")
+    control, data = members[1], b"".join(members[2:])
+    # SHA-1 is the hash apk's Q1 checksum names, so no other hash can check it.
+    digest = hashlib.sha1(control).digest()  # noqa: S324
+    if checksum != f"Q1{base64.b64encode(digest).decode()}":
+        raise RepoError("the package control stream does not match the index")
+    pkginfo = _tar_members(control).get(".PKGINFO", b"").decode("utf-8")
+    datahash = next(
+        (
+            line.partition("=")[2].strip()
+            for line in pkginfo.splitlines()
+            if line.startswith("datahash")
+        ),
+        "",
+    )
+    if hashlib.sha256(data).hexdigest() != datahash:
+        raise RepoError("the package data does not match its control datahash")
+
+
+def _fetch_current_apk(name: str, base: str, package: Path) -> str:
+    index = package.with_name("APKINDEX.tar.gz")
+    if not download_to_file("APKINDEX", f"{base}/APKINDEX.tar.gz", index):
+        raise RepoError(f"could not download {base}/APKINDEX.tar.gz")
+    entry = apk_index_entry(
+        index.read_bytes(), name, "x86_64", ALPINE_KEY, package.parent
+    )
+    url = f"{base}/{name}-{entry['V']}.apk"
+    if not download_to_file(name, url, package):
+        raise RepoError(f"could not download {url}")
+    check_apk_package(package.read_bytes(), entry.get("C", ""))
+    warn(
+        f"{name} {tool_version(name)} is gone from the Alpine CDN, so {entry['V']}"
+        " was fetched and checked against Alpine's signed index. Bump the pin in"
+        " versions.yaml."
+    )
+    return url
+
+
+def fetch_apk_tool(dest: Path) -> Path:
+    """Fetch Alpine's static apk, the pinned version first.
+
+    Alpine keeps only the newest revision of a package per branch, so a pin
+    gone from the CDN falls back to the revision the branch's signed APKINDEX
+    lists, checked by :func:`apk_index_entry` and :func:`check_apk_package`.
+
+    Raises:
+        RepoError: Not an x86_64 runner, a download failed, the pinned package
+            does not match its sha256, or the fallback does not verify.
 
     """
     if platform.machine() != "x86_64":
         raise RepoError(f"apk.static is pinned for x86_64, not {platform.machine()}")
     name = "apk-tools-static"
-    branch = tool_field(name, "alpine")
-    url = f"{_ALPINE_CDN}/{branch}/main/x86_64/{name}-{tool_version(name)}.apk"
+    base = f"{_ALPINE_CDN}/{tool_field(name, 'alpine')}/main/x86_64"
+    url = f"{base}/{name}-{tool_version(name)}.apk"
     package = dest / f"{name}.apk"
     if not download_to_file(name, url, package):
-        raise RepoError(f"could not download {url}")
-    if sha256_file(package) != tool_sha256(name, "x86_64"):
+        url = _fetch_current_apk(name, base, package)
+    elif sha256_file(package) != tool_sha256(name, "x86_64"):
         raise RepoError(f"{url} does not match the pinned sha256")
     tool = dest / "apk.static"
     with tarfile.open(package) as tar:
