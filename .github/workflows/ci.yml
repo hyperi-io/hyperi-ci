@@ -248,7 +248,7 @@ jobs:
         if: matrix.os == 'linux'
         uses: ./.github/actions/setup-osv-scanner
 
-      - name: Install lychee + alint (real-binary tests, Linux only)
+      - name: Install the real-binary test tools (Linux only)
         # The quality stage's own pinned installers fetch Linux assets only.
         if: matrix.os == 'linux'
         run: uv run --no-sources python scripts/install-test-tools.py
