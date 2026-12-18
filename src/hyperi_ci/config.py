@@ -70,9 +70,9 @@ class OrgConfig:
     mirror_renovate_config: str = (
         "https://raw.githubusercontent.com/hyperi-io/renovate-config/HEAD/default.json"
     )
-    openbao_addr: str = "https://bao.devex.hyperi.io:8200"
+    openbao_addr: str = ""
     openbao_jwt_mount: str = "github-actions"
-    openbao_audience: str = "https://bao.devex.hyperi.io"
+    openbao_audience: str = ""
 
     @property
     def r2_endpoint(self) -> str:
@@ -301,9 +301,12 @@ def load_org_config(*, reload: bool = False) -> OrgConfig:
         mirror_renovate_config=mirror.get(
             "renovate_config", fallback.mirror_renovate_config
         ),
-        openbao_addr=openbao.get("addr", fallback.openbao_addr),
+        # The address is internal, so it comes from an org variable, not this file.
+        openbao_addr=os.environ.get("HYPERCI_OPENBAO_ADDR")
+        or openbao.get("addr", fallback.openbao_addr),
         openbao_jwt_mount=openbao.get("jwt_mount", fallback.openbao_jwt_mount),
-        openbao_audience=openbao.get("audience", fallback.openbao_audience),
+        openbao_audience=os.environ.get("HYPERCI_OPENBAO_AUDIENCE")
+        or openbao.get("audience", fallback.openbao_audience),
     )
     return _org_cache
 

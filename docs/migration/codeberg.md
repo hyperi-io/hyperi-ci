@@ -112,7 +112,7 @@ Forgejo has no App construct. Options:
 
 ### Container registry
 
-GHCR pushes use the job's `GITHUB_TOKEN`. Codeberg's registry needs a user PAT and has limited room for large images. We already run Harbor at `harbor.devex.hyperi.io:8443` for ARC runner images, so moving all OCI traffic there is the answer. It is independent of the source host, and worth doing anyway.
+GHCR pushes use the job's `GITHUB_TOKEN`. Codeberg's registry needs a user PAT and has limited room for large images. We already run Harbor for ARC runner images, so moving all OCI traffic there is the answer. It is independent of the source host, and worth doing anyway.
 
 ### Releases + binary distribution
 

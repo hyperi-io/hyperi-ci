@@ -16,32 +16,13 @@ env -C /projects/hyperi-infra \
 ```
 
 Takes ~25-30 min. Builds both `arc-runner:latest` and `arc-runner-debian:latest`,
-pushes to `harbor.devex.hyperi.io:8443`. New scale-set pods pick up the new image
+pushes to our Harbor registry. New scale-set pods pick up the new image
 automatically on next job spawn (`imagePullPolicy: Always`) - no Helm redeploy
 needed for image-only changes.
 
 ### Is the build still going, or did it fail?
 
-The playbook runs on infra, so a lost terminal tells you nothing. These three
-answer it without one:
-
-```bash
-ssh ubuntu@infra.devex.hyperi.io 'pgrep -af "docker build"'
-```
-
-A matching line means a build is in flight. Ubuntu builds first, then Debian.
-Empty output means it finished, OR the playbook errored -- that is the whole
-reason for the second check rather than reading silence as success.
-
-```bash
-scripts/bao-admin kv get -field=admin_password kv/services/harbor
-curl -u "admin:$PASSWORD" \
-  'https://harbor.devex.hyperi.io:8443/api/v2.0/projects/library/repositories/arc-runner/artifacts?page_size=2'
-```
-
-Compare `.push_time` against when the rebuild started; repeat for
-`arc-runner-debian`. No build running AND no fresh push means it errored, so
-re-run the playbook.
+The playbook runs on the infra host, so a lost terminal tells you nothing. Two checks answer it, and hyperi-infra's ARC runbook has the commands. A `docker build` still running on the infra host means a build is in flight, Ubuntu first, then Debian. Otherwise compare the newest `arc-runner` and `arc-runner-debian` push times in Harbor against when the rebuild started. No build running and no fresh push means it errored, so re-run the playbook.
 
 ### When the build fails
 
@@ -64,8 +45,9 @@ ansible-playbook -i ansible/inventories/prod/inventory.yml \
 
 ### Verify healthy
 
+From a cluster node (hyperi-infra's ARC runbook names it):
+
 ```bash
-ssh ubuntu@k8s-1.devex.hyperi.io
 sudo kubectl -n arc-runners get pods
 sudo kubectl -n arc-system get pods \
   -l app.kubernetes.io/component=runner-scale-set-listener
