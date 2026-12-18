@@ -12,7 +12,9 @@ the runner image bakes deps via PyPI, CI jobs on vanilla runners install
 on-demand via `pip install hyperi-ci`.
 
 ```mermaid
-flowchart TB
+flowchart LR
+    accTitle: L2 Services -- Native dependency install
+    accDescr: hyperi-ci ships the toolchain and native-dependency YAML and the driver that reads them. hyperi-infra's runner image bake installs all of it unconditionally. A CI job on a vanilla GitHub runner installs hyperi-ci and only what the project's manifest triggers.
     subgraph HCI["hyperi-ci (this repo) - published to PyPI"]
         TC["config/toolchains/*.yaml<br/>(default LLVM)"]
         ND["config/native-deps/*.yaml<br/>(per-language)"]
@@ -20,14 +22,19 @@ flowchart TB
     end
     subgraph INFRA["hyperi-infra - runner image bake"]
         DF["containers/arc-runner-native/Dockerfile"]
-        IMG["arc-runner-native image → Harbor<br/>harbor.devex.hyperi.io:8443"]
+        IMG["arc-runner-native image<br/>pushed to Harbor"]
     end
     subgraph CIJOB["CI job on vanilla GH runner"]
         AUTO["hyperi-ci install-* (conditional)<br/>installs only what the project manifest triggers"]
     end
     HCI -->|"hyperi-ci install-all<br/>(unconditional bake)"| DF --> IMG
     HCI -->|"pip install hyperi-ci"| AUTO
+    class HCI,INFRA,CIJOB group
+    classDef default fill:#F8FAFC,stroke:#64748B,stroke-width:1px,color:#0F172A
+    classDef group fill:none,stroke:#64748B,stroke-width:1px,stroke-dasharray:2 4
 ```
+
+*Figure 1. L2 Services -- Native dependency install.* Up: [L2 Services -- hyperi-ci](../README.md).
 
 `scalo` is a runtime dep of hyperi-ci (logger, config cascade) - bumping scalo
 means bumping hyperi-ci at its next release.

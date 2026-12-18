@@ -20,7 +20,9 @@ Codeberg (<https://codeberg.org>) is a non-profit host in Germany running Forgej
 Source code is the smallest part. Every edge below is in scope for a real migration:
 
 ```mermaid
-graph LR
+flowchart LR
+    accTitle: L1 Context -- GitHub dependencies
+    accDescr: Source repos, the reusable workflows, the ARC runners, the GitHub App, the GHCR registry, the Releases API, org secrets, the gh CLI, semantic-release, issues and rulesets, and the audit log all depend on GitHub.
     Source[Source Repos] --> GH[GitHub]
     Actions["Reusable Workflows<br/>rust-ci.yml, python-ci.yml, ..."] --> GH
     ARC["ARC Runners<br/>self-hosted in K8s"] --> GH
@@ -32,7 +34,10 @@ graph LR
     Sem["semantic-release<br/>tags via git"] --> GH
     Issues[Issues + PRs + Rulesets] --> GH
     Audit[Audit log + SSO + SAML] --> GH
+    classDef default fill:#F8FAFC,stroke:#64748B,stroke-width:1px,color:#0F172A
 ```
+
+*Figure 1. L1 Context -- GitHub dependencies.* Up: top of hyperi-ci.
 
 Migration cost is the sum of replacing every one of those edges, not `git remote set-url`.
 
@@ -122,7 +127,9 @@ The central config is tagger-only. It loads commit-analyzer, release-notes-gener
 ## Cost-benefit
 
 ```mermaid
-graph TD
+flowchart LR
+    accTitle: L4 Detail -- Migration decision
+    accDescr: A GitHub policy change, a compliance or sovereignty need, or a geopolitical risk forces a phased migration. A cost spike is negotiated first and then evaluated. An ideological or hygiene reason keeps the status quo.
     Driver[Migration Driver] --> P{Forcing function?}
     P -->|GitHub policy change| Force1["Forced: accept the cost"]
     P -->|Compliance or sovereignty| Force2["Forced: accept the cost"]
@@ -135,7 +142,12 @@ graph TD
     Force3 --> Phased
     Cost --> Phased
     Stay --> Status[Status quo]
+    class P decision
+    classDef default fill:#F8FAFC,stroke:#64748B,stroke-width:1px,color:#0F172A
+    classDef decision fill:#FCF1D6,stroke:#9A6700,stroke-width:1px,color:#3D2A00
 ```
+
+*Figure 2. L4 Detail -- Migration decision.* Up: L1 Context -- GitHub dependencies.
 
 Only forced scenarios pencil out. No productivity, cost or capability case makes a Codeberg-hosted DFE cheaper to run than the current pipeline.
 
@@ -145,6 +157,8 @@ If a forcing function appeared, the path with least breakage:
 
 ```mermaid
 flowchart LR
+    accTitle: L4 Detail -- Migration phases
+    accDescr: Phase 0 push-mirrors to Codeberg, phase 1 moves one canary repo, phase 2 gives hyperi-ci a Forgejo backend, phase 3 moves images to Harbor, phase 4 replaces the GitHub App, phase 5 cuts repos over and phase 6 demotes GitHub to a mirror.
     P0["Phase 0<br/>Push-mirror to Codeberg<br/>read-only, source only"] --> P1
     P1["Phase 1<br/>One canary repo<br/>full Forgejo Actions parity"] --> P2
     P2["Phase 2<br/>hyperi-ci<br/>Forgejo backend"] --> P3
@@ -152,7 +166,10 @@ flowchart LR
     P4["Phase 4<br/>GitHub App replacement"] --> P5
     P5["Phase 5<br/>Repo-by-repo cutover<br/>libraries, then DFE binaries"] --> P6
     P6["Phase 6<br/>GitHub demoted to mirror<br/>then archived"]
+    classDef default fill:#F8FAFC,stroke:#64748B,stroke-width:1px,color:#0F172A
 ```
+
+*Figure 3. L4 Detail -- Migration phases.* Up: L4 Detail -- Migration decision.
 
 Doing Phase 2 and Phase 3 before any cutover means no single repo move is a hero project.
 

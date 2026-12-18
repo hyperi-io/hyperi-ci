@@ -63,8 +63,11 @@ reason) is still allowed - the carve-out only stops Renovate *imposing* one.
 ## Flow
 
 ```mermaid
-flowchart TD
+flowchart TB
+    accTitle: L3 Components -- Dependency pinning
+    accDescr: Before a change lands, hyperi-ci deps lists every dependency surface, floor and lock drift, and what Renovate never sees, so you fix it first. In CI, update-versions.py applies versions.yaml to the workflow pins and gates on drift. After the fact, the forge raises a PR for each update past a 7-day cooldown and a human merges it.
     subgraph PREV["PREVENTATIVE — your machine, before the change lands"]
+      direction LR
       DEPS["hyperi-ci deps"] --> SURF["enumerate every surface<br/>found / inert / absent"]
       DEPS --> DRIFT["floor vs lock drift<br/>per dependency group"]
       DEPS --> GAPS["what Renovate never sees"]
@@ -73,17 +76,26 @@ flowchart TD
       GAPS --> YOU
     end
     subgraph SCRIPT["ENFORCEMENT -- hyperi-ci tool + runtime pins, in CI"]
+      direction LR
       V["src/hyperi_ci/config/versions.yaml<br/>tools + runtimes"] --> H["update-versions.py --apply<br/>--check gates CI"]
       H --> W["composite + workflow defaults<br/># hyperi-ci:pin markers"]
       L["--stable / --auto-update"] -->|newest release 7+ days old| V
     end
     subgraph REN["REMEDIATION — the forge, after the fact"]
+      direction LR
       D["detect updates<br/>incl. every uses: ref"] --> DD{"cooldown ≥7d<br/>+ timestamp"}
       DD -->|met| PR["raise PR"]
       PR --> HUMAN["human merges"]
     end
     GAPS -.->|names what REN cannot reach| REN
+    class PREV,SCRIPT,REN group
+    class DD decision
+    classDef default fill:#F8FAFC,stroke:#64748B,stroke-width:1px,color:#0F172A
+    classDef decision fill:#FCF1D6,stroke:#9A6700,stroke-width:1px,color:#3D2A00
+    classDef group fill:none,stroke:#64748B,stroke-width:1px,stroke-dasharray:2 4
 ```
+
+*Figure 1. L3 Components -- Dependency pinning.* Up: [L2 Services -- hyperi-ci](../README.md).
 
 ## `hyperi-ci deps` - the preventative half
 

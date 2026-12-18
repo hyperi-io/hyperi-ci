@@ -30,12 +30,14 @@ cost of moving CI from GitHub Actions to Buildkite, one day, bounded to the glue
 
 ```mermaid
 flowchart TB
+    accTitle: L2 Services -- hyperi-ci
+    accDescr: A consumer's ci.yml calls a hyperi-ci language workflow. Its plan job gates quality, test and build, which hand to the release tail, and every job runs the hyperi-ci CLI, which dispatches to the language handlers and their tools.
     subgraph Consumer["Consumer repo"]
-        CI["ci.yml (tiny)<br/>uses: hyperi-ci/&lt;lang&gt;-ci.yml@main"]
+        CI["ci.yml (tiny)<br/>uses: hyperi-ci/lang-ci.yml@main"]
     end
 
     subgraph HCI["hyperi-ci repo - GitHub Actions side"]
-        L["&lt;lang&gt;-ci.yml<br/>(rust / python / ts / go)"]
+        L["lang-ci.yml<br/>(rust / python / ts / go)"]
         P["job: plan<br/>predict-version"]
         Q["job: quality"]
         T["job: test"]
@@ -46,7 +48,7 @@ flowchart TB
 
     subgraph CLI["hyperi-ci CLI - the work"]
         D["detect, config, dispatch"]
-        H["languages/&lt;lang&gt;/{quality,test,build,release}.py"]
+        H["languages/lang/{quality,test,build,release}.py"]
         Tools["ruff/pytest, cargo, eslint/vitest, go"]
     end
 
@@ -56,12 +58,14 @@ flowchart TB
     RT -.uses.-> COMP
     Q & T & B & RT --> D --> H --> Tools
 
-    style P fill:#fef3c7,color:#000
-    style RT fill:#dbeafe,color:#000
-    style COMP fill:#fee2e2,color:#000
+    class P core
+    class Consumer,HCI,CLI group
+    classDef default fill:#F8FAFC,stroke:#64748B,stroke-width:1px,color:#0F172A
+    classDef core fill:#DCEBF7,stroke:#0072B2,stroke-width:2px,color:#0B2A3F
+    classDef group fill:none,stroke:#64748B,stroke-width:1px,stroke-dasharray:2 4
 ```
 
-Solid arrows are run-order / data flow. Dashed arrows are "calls / uses".
+*Figure 1. L2 Services -- hyperi-ci.* Up: top of hyperi-ci.
 
 ---
 

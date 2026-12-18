@@ -13,6 +13,8 @@
 
 ```mermaid
 flowchart LR
+    accTitle: L4 Detail -- Release from HEAD
+    accDescr: hyperi-ci release or the Run workflow button dispatches the workflow. Plan predicts the version, and Tag and Release tags HEAD through semantic-release, or directly for a forced bump, then publishes to the registries.
     CLI["hyperi-ci release"] -->|"gh workflow run, from-head=true"| WD["workflow_dispatch"]
     BUTTON["Actions UI: Run workflow"] --> WD
     WD --> PLAN["plan: predict-version"]
@@ -20,7 +22,10 @@ flowchart LR
     TAIL -->|"bump=auto: semantic-release"| TAG["tag HEAD"]
     TAIL -->|"forced bump: tag-head"| TAG
     TAG --> PUB["publish to registries"]
+    classDef default fill:#F8FAFC,stroke:#64748B,stroke-width:1px,color:#0F172A
 ```
+
+*Figure 1. L4 Detail -- Release from HEAD.* Up: [L3 Components -- CI run](flow.md).
 
 | Command | What it dispatches | Use it to |
 |---|---|---|

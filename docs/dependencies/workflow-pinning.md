@@ -19,6 +19,8 @@ pin is skin-deep: the *cost* of pinning without the *benefit*.
 
 ```mermaid
 flowchart LR
+    accTitle: L4 Detail -- Pinned caller, floating internals
+    accDescr: A consumer pins rust-ci.yml to a SHA, but rust-ci.yml calls the release tail and the composites at main. An interface change on main then fails every pinned consumer's workflow graph at once, with no jobs and no logs.
     subgraph C["Consumer repo"]
         CP["ci.yml<br/>rust-ci.yml@<b>sha</b> (pinned)"]
     end
@@ -31,8 +33,14 @@ flowchart LR
     RC -->|"@main — floats"| SR
     RC -->|"@main — floats"| CMP
     SR -.->|"interface regresses on main"| BREAK["graph fails to compile<br/>0 jobs, no logs<br/>(all pinned consumers, at once)"]
-    style BREAK fill:#fee2e2,color:#000
+    class BREAK error
+    class C,M group
+    classDef default fill:#F8FAFC,stroke:#64748B,stroke-width:1px,color:#0F172A
+    classDef error fill:#FBE3D6,stroke:#C2410C,stroke-width:1px,color:#4A1A05
+    classDef group fill:none,stroke:#64748B,stroke-width:1px,stroke-dasharray:2 4
 ```
+
+*Figure 1. L4 Detail -- Pinned caller, floating internals.* Up: [L2 Services -- hyperi-ci](../README.md).
 
 Same root cause as the old tag-orphaning bug: **coupling correctness to a
 mutable git ref** (there, "tags reachable from HEAD"; here, "`@main` siblings").
@@ -44,6 +52,8 @@ graph, a seamless dev loop.
 
 ```mermaid
 flowchart TB
+    accTitle: L4 Detail -- Pinning options
+    accDescr: Three goals: keep semantic-release, a frozen workflow graph and a seamless dev loop. Gate-only, the choice, keeps semantic-release and the dev loop. A v2 major tag keeps semantic-release and mostly freezes the graph. A-decouple freezes the graph and keeps the dev loop but needs a bespoke checker.
     KSR["keep<br/>semantic-release"]
     FG["frozen<br/>graph"]
     SDL["seamless<br/>dev loop"]
@@ -53,9 +63,12 @@ flowchart TB
     KSR --- GO --- SDL
     KSR --- V2 --- FG
     FG --- AD --- SDL
-    style GO fill:#dcfce7,color:#000
-    style AD fill:#fee2e2,color:#000
+    class GO core
+    classDef default fill:#F8FAFC,stroke:#64748B,stroke-width:1px,color:#0F172A
+    classDef core fill:#DCEBF7,stroke:#0072B2,stroke-width:2px,color:#0B2A3F
 ```
+
+*Figure 2. L4 Detail -- Pinning options.* Up: L4 Detail -- Pinned caller, floating internals.
 
 | Option | keep semantic-release | frozen graph | seamless dev loop | cost |
 |---|---|---|---|---|
@@ -98,7 +111,9 @@ working tree against the **last release tag** and fails on a backward-incompatib
 delta:
 
 ```mermaid
-flowchart TD
+flowchart LR
+    accTitle: L4 Detail -- Interface gate
+    accDescr: The gate diffs each workflow and composite interface in the working tree against the last release tag. A removed input, output or secret, a new required input, an optional input made required, or a removed pipeline file fails CI. An additive change or a listed retirement passes.
     T["git describe --tags<br/>(last release)"] --> CMP{"diff each<br/>interface"}
     WT["working tree<br/>workflows + composites"] --> CMP
     CMP -->|"removed input/output/secret"| FAIL
@@ -108,9 +123,14 @@ flowchart TD
     CMP -->|"additive only (new optional, relaxed)"| PASS["✓ pass"]
     CMP -->|"removal listed in<br/>config/retired-interfaces.yaml"| PASS
     FAIL["✗ fail CI — break never reaches a consumer"]
-    style FAIL fill:#fee2e2,color:#000
-    style PASS fill:#dcfce7,color:#000
+    class FAIL error
+    class CMP decision
+    classDef default fill:#F8FAFC,stroke:#64748B,stroke-width:1px,color:#0F172A
+    classDef decision fill:#FCF1D6,stroke:#9A6700,stroke-width:1px,color:#3D2A00
+    classDef error fill:#FBE3D6,stroke:#C2410C,stroke-width:1px,color:#4A1A05
 ```
+
+*Figure 3. L4 Detail -- Interface gate.* Up: L4 Detail -- Pinning options.
 
 Additive changes (new optional input, relaxed required) pass. Tested in
 `tests/unit/test_workflow_interfaces.py`. To make a deliberate major break, cut

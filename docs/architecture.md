@@ -12,21 +12,26 @@ Two sides, one job each:
 - **GitHub Actions side** does orchestration only - job ordering, matrix, caching, secrets, the predict-and-gate, container build, tag, publish.
 
 ```mermaid
-flowchart TB
+flowchart LR
+    accTitle: L2 Services -- hyperi-ci split
+    accDescr: On the GitHub Actions side a consumer's ci.yml calls a reusable language workflow, which runs uvx hyperi-ci for each stage. In the CLI, cli.py hands to dispatch.py, which calls the language handlers and the shared helpers, and the handlers run the language tools.
     subgraph GHA["GitHub Actions side"]
         ci["consumer ci.yml (tiny)"]
-        lang["&lt;lang&gt;-ci.yml (reusable)"]
-        uvx["uvx hyperi-ci run &lt;stage&gt;"]
+        lang["{lang}-ci.yml (reusable)"]
+        uvx["uvx hyperi-ci run {stage}"]
         ci -.callable.-> lang --> uvx
     end
     subgraph CLI["hyperi-ci CLI"]
         cli["cli.py (typer)"] --> dispatch["dispatch.py"]
-        dispatch --> handlers["languages/&lt;lang&gt;/&lt;stage&gt;.py"]
+        dispatch --> handlers["languages/{lang}/{stage}.py"]
         dispatch --> helpers["detect, config, common, stamp"]
         handlers --> tools["ruff/pytest, cargo, eslint/vitest, go"]
     end
     uvx --> cli
+    classDef default fill:#F8FAFC,stroke:#64748B,stroke-width:1px,color:#0F172A
 ```
+
+*Figure 1. L2 Services -- hyperi-ci split.* Up: [L2 Services -- hyperi-ci](README.md).
 
 Why the split:
 
@@ -39,6 +44,8 @@ Why the split:
 
 ```mermaid
 flowchart TB
+    accTitle: L3 Components -- Reusable workflow
+    accDescr: A consumer's ci.yml calls rust-ci.yml or another language workflow. Its plan job gates quality and test on run-checks and the build matrix on run-build, and all three feed the release tail.
     subgraph Consumer["Consumer repo (e.g. dfe-loader)"]
         CC["ci.yml<br/>uses: hyperi-ci/rust-ci.yml@main"]
     end
@@ -58,9 +65,14 @@ flowchart TB
     Q --> RT
     T --> RT
     B --> RT
-    style P fill:#fef3c7,color:#000
-    style RT fill:#dbeafe,color:#000
+    class P core
+    class Consumer,HCI group
+    classDef default fill:#F8FAFC,stroke:#64748B,stroke-width:1px,color:#0F172A
+    classDef core fill:#DCEBF7,stroke:#0072B2,stroke-width:2px,color:#0B2A3F
+    classDef group fill:none,stroke:#64748B,stroke-width:1px,stroke-dasharray:2 4
 ```
+
+*Figure 2. L3 Components -- Reusable workflow.* Up: L2 Services -- hyperi-ci split.
 
 A repo with no language pipeline calls `iac-ci.yml@main` instead: one job running `hyperi-ci lint-iac .`, with no plan, build, release or secrets ([quality-gate-tools.md](quality-gate-tools.md#where-lint-iac-runs)).
 
@@ -109,8 +121,13 @@ Highest wins:
 
 ```mermaid
 flowchart LR
+    accTitle: L4 Detail -- Config cascade
+    accDescr: Configuration resolves from CLI flags, then HYPERCI_ environment variables, then .hyperi-ci.yaml, then the shipped defaults.yaml, then values hard-coded in the CLI. The first that sets a key wins.
     A["CLI flags"] --> B["HYPERCI_* env"] --> C[".hyperi-ci.yaml"] --> D["src/hyperi_ci/config/defaults.yaml"] --> E["hardcoded"]
+    classDef default fill:#F8FAFC,stroke:#64748B,stroke-width:1px,color:#0F172A
 ```
+
+*Figure 3. L4 Detail -- Config cascade.* Up: L2 Services -- hyperi-ci split.
 
 `load_config()` in `config.py` builds it from the bottom up: shipped defaults, then the project file, then `HYPERCI_*` variables. A variable maps to a key path by splitting on `_`, so `HYPERCI_QUALITY_PYTHON_RUFF` sets `quality.python.ruff`. CLI flags such as `check --strict` work by exporting a `HYPERCI_*` variable.
 
