@@ -3,6 +3,12 @@
 Rendered by CI and committed back at the end of a release -- do not edit by
 hand. Release notes also appear on the GitHub Releases page, one per tag.
 
+## [2.17.58](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.57...v2.17.58) (2026-12-18)
+
+### Bug Fixes
+
+* stop routine CI noise on ARC pods and non-Linux builds ([952e25e](https://github.com/hyperi-io/hyperi-ci/commit/952e25e37c8207647c468fdffb1d81b0f15ed36a))
+
 ## [2.17.57](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.56...v2.17.57) (2026-12-18)
 
 ### Bug Fixes
