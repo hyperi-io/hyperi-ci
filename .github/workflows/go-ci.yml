@@ -255,6 +255,11 @@ jobs:
         if: steps.predict.outputs.run-checks == 'true'
         env:
           GH_TOKEN: ${{ steps.mirror-token.outputs.token }}
+          # Lets `mirror ensure` name why the token is missing.
+          HYPERCI_APP_CLIENT_ID: ${{ vars.CI_TOOLS_APP_CLIENT_ID }}
+          HYPERCI_APP_KEY_PASSED: ${{ secrets.CI_TOOLS_APP_PRIVATE_KEY != '' }}
+          HYPERCI_MIRROR_MINT: ${{ steps.mirror-token.outcome }}
+          HYPERCI_FORK_PR: ${{ github.event.pull_request.head.repo.fork == true }}
         run: ${{ env.HYPERCI_INSTALL }} mirror ensure
 
       - name: Generate build matrix

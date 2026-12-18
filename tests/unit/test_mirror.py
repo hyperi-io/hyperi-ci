@@ -21,6 +21,7 @@ from hyperi_ci.mirror import (
     parse_pins,
     parse_ref,
     renovate_patterns,
+    token_problem,
 )
 
 KAFKA = "sha256:77e3df9054047a88b520d0cc46e16696d3b22022e1d580aeccd2632df6532837"
@@ -259,3 +260,63 @@ def test_pin_refs() -> None:
         Pin("prom/prometheus", "v3").source == "docker://docker.io/prom/prometheus:v3"
     )
     assert pin.mirrored(prefix) == "ghcr.io/hyperi-io/mirror/library/alpine:3.24.2"
+
+
+_APP = {"HYPERCI_APP_CLIENT_ID": "Iv23x", "HYPERCI_FORK_PR": "false"}
+
+
+@pytest.mark.parametrize(
+    ("env", "names"),
+    [
+        (
+            {
+                **_APP,
+                "HYPERCI_APP_KEY_PASSED": "false",
+                "HYPERCI_MIRROR_MINT": "failure",
+            },
+            "secrets: inherit",
+        ),
+        (
+            {
+                **_APP,
+                "HYPERCI_APP_KEY_PASSED": "true",
+                "HYPERCI_MIRROR_MINT": "failure",
+            },
+            "not installed",
+        ),
+        (
+            {
+                **_APP,
+                "HYPERCI_APP_KEY_PASSED": "true",
+                "HYPERCI_MIRROR_MINT": "success",
+            },
+            None,
+        ),
+        ({**_APP, "HYPERCI_FORK_PR": "true", "HYPERCI_APP_KEY_PASSED": "false"}, None),
+        ({"HYPERCI_APP_CLIENT_ID": "", "HYPERCI_APP_KEY_PASSED": "false"}, None),
+        (
+            {
+                **_APP,
+                "HYPERCI_APP_KEY_PASSED": "true",
+                "HYPERCI_MIRROR_MINT": "skipped",
+            },
+            None,
+        ),
+        ({}, None),
+    ],
+    ids=[
+        "key-not-passed",
+        "mint-failed",
+        "minted",
+        "fork-pr",
+        "no-app",
+        "mint-skipped",
+        "local",
+    ],
+)
+def test_token_problem_names_the_cause(env: dict[str, str], names: str | None) -> None:
+    problem = token_problem(env)
+    if names is None:
+        assert problem is None
+    else:
+        assert problem is not None and names in problem

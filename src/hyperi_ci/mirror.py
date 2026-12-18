@@ -23,7 +23,7 @@ import time
 import urllib.error
 import urllib.request
 import uuid
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
@@ -424,6 +424,37 @@ def _missing(pins: Iterable[Pin], prefix: str) -> list[Pin]:
     return missing
 
 
+def token_problem(env: Mapping[str, str]) -> str | None:
+    """Say why the workflow could not mint the dispatch token, or None.
+
+    The mint step runs with ``continue-on-error``, so without this a caller that
+    never passed the App key loses the mirror with nothing on the run to say so.
+
+    Args:
+        env: The step environment the workflow sets.
+
+    Returns:
+        A one-line cause, or None on a fork PR, in an org with no CI tools App,
+        or when the token was minted.
+
+    """
+    if env.get("HYPERCI_FORK_PR") == "true" or not env.get("HYPERCI_APP_CLIENT_ID"):
+        return None
+    if env.get("HYPERCI_APP_KEY_PASSED") == "false":
+        return (
+            "CI_TOOLS_APP_PRIVATE_KEY did not reach this workflow, so the image "
+            "mirror can't be dispatched. Add `secrets: inherit` to the caller's "
+            "job that uses the hyperi-ci workflow."
+        )
+    if env.get("HYPERCI_MIRROR_MINT") == "failure":
+        return (
+            "minting the CI tools App token failed, so the image mirror can't be "
+            "dispatched. The 'Mint a token to dispatch the image mirror' step's "
+            "log has the cause: usually the App is not installed on this repo."
+        )
+    return None
+
+
 def ensure(root: Path, org: OrgConfig, *, timeout: int, strict: bool = False) -> int:
     """Have the mirror serve every Docker Hub pin under ``root``.
 
@@ -435,6 +466,9 @@ def ensure(root: Path, org: OrgConfig, *, timeout: int, strict: bool = False) ->
     Returns:
         0, or 1 under ``strict`` when a pin is still missing.
     """
+    problem = token_problem(os.environ)
+    if problem:
+        warn(f"::warning title=CI tools App token::{problem}")
     prefix = org.mirror_prefix
     pins = sorted(scan_tree(root, load_patterns(org)))
     missing = _missing(pins, prefix)
