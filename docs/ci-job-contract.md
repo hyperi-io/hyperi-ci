@@ -47,29 +47,29 @@ On a `pull_request` the line a squash merge would land is validated too, and a b
 | Output | True when | Effect |
 |---|---|---|
 | `will-release` | push to **main** with a `Release: true` trailer, OR a `workflow_dispatch` carrying `tag`, OR `from-head: true` dispatched on main | The release signal. A trailer on a non-main ref is ignored with a `::warning::`. Dispatch-ref rules: [releasing.md](releasing.md#which-ref-a-from-head-dispatch-releases-from). A `schedule` run is never a release |
-| `run-checks` | `will-release`, OR a **release-worthy push to main** (a `feat:` / `fix:` / `perf:` in the pushed range), OR a **push to main that changed any file outside docs** whatever its commit type, OR `pull_request`, `merge_group`, `workflow_dispatch` or `schedule`. An unresolvable range runs them | Run quality + test. A merge is TESTED, never shipped |
+| `run-checks` | `will-release`, OR a **release-worthy push to main** (a `feat:` / `fix:` / `perf:` in the pushed range), OR a **push to main or `pull_request` that changed any file outside docs** whatever its commit type, OR `merge_group`, `workflow_dispatch` or `schedule`. An unresolvable range runs them | Run quality + test. A merge is TESTED, never shipped |
 | `test-tier` | `full` on `schedule`, when the `test-tier` input is `full`, when the project's `test.tier` is `full`, or on `will-release` with `full-required-for-release`; else `core` | The tier the Test job runs. Nothing lowers it. An unknown value fails Plan |
 | `full-required-for-release` | the project sets `test.full.required_for_release: true` | A release runs `full`, and the Gate fails a release handed any other tier. Off by default |
-| `run-build` | `will-release`, OR `workflow_dispatch`, OR `pull_request` with the `branch-build` opt-in | Run build + container (the release tail stays `will-release`-only) |
+| `run-build` | `will-release`, OR `workflow_dispatch`, OR a `pull_request` that changed any file outside docs, with the `branch-build` opt-in | Run build + container (the release tail stays `will-release`-only) |
 | `run-arm64-check` | a **release-worthy push to main** on a Rust project that ships `aarch64-unknown-linux-gnu` and has not set `build.rust.arm64_on_main: false` | Build an arm64-ONLY matrix. Only `rust-ci.yml` reads it, and the release tail does not run |
 | `next-version` | `will-release` | The version this run releases: the semantic-release dry-run, the forced version on a forced dispatch, or the tag's own version on a `tag` dispatch |
 | `python-version` | always | A pegged `.python-version`, else the `requires-python` FLOOR, else the `versions.yaml` default ([languages/python.md](languages/python.md)) |
 | `build-matrix` | always | Both arches whenever `run-build` is true. `run-arm64-check` alone yields only the arm64 leg. `build.rust.targets` limits the legs to the listed targets |
 | `os-build-matrix`, `os-test-include`, `has-os-legs` | always | The Windows and macOS legs `build.rust.targets` lists, each on its GitHub-hosted runner. `build-os` builds them when `run-build` is true, and the Test job adds one leg per runner. Empty when none is listed |
 
-There are two run gates because a PR needs quality + test but no build, and a push to main that changed only docs needs neither.
+There are two run gates because a PR needs quality + test but no build, and a push to main or a PR that changed only docs needs neither.
 
-## What a skipped check means on main
+## What a skipped check means
 
-A `chore:`, `ci:` or `test:` merge is not release-worthy, and it can still edit code. So a push to main skips quality and test only when every file the pushed range changed is harmless (issue #96):
+A `chore:`, `ci:` or `test:` merge is not release-worthy, and it can still edit code. So a push to main, or a pull request, skips quality and test only when every file it changed is harmless (issue #96):
 
 - a doc: `.md`, `.markdown`, `.rst`, `.adoc`, or anything under `docs/`
 - an image: `.png`, `.jpg`, `.jpeg`, `.gif`, `.svg`
 - repo metadata, by exact name: `.gitignore`, `.gitattributes`, `.editorconfig`, `VERSION`, `LICENSE`, `LICENSE.md`, `LICENSE.txt`, `LICENCE*`, `COPYING`, `CHANGELOG`, `CHANGELOG.md`, `CHANGELOG.rst`
 
-Anything else runs them, workflows and config files included. A source suffix (`.py`, `.rs`, `.go`, `.ts` and the rest) is never harmless, so `docs/conf.py` and `LICENSE_check.py` run them. A rename counts its old path too, so moving code into `docs/` still runs them. The range comes from the push payload, as for release-worthiness. Doubt runs the checks: a range that cannot be resolved, a push that created the branch, and a push that added no commits (a rewind or a re-run).
+Anything else runs them, workflows and config files included. A source suffix (`.py`, `.rs`, `.go`, `.ts` and the rest) is never harmless, so `docs/conf.py` and `LICENSE_check.py` run them. A rename counts its old path too, so moving code into `docs/` still runs them. A push's range comes from its payload, as for release-worthiness. A PR's comes from its base and head shas, diffed from their merge base so later base-branch commits are not counted. A merge queue entry always runs them. Doubt runs the checks: a range that cannot be resolved, a push that created the branch, and a push that added no commits (a rewind or a re-run).
 
-The skip is a `::notice::`, never a warning, and it names the files: `quality and test did NOT run on this merge to main: only docs and repo metadata changed: README.md, docs/guide.md`. Logic: `hyperi_ci.commit_range.touches_code`, loaded by path through `touched_files.py`.
+The skip is a `::notice::`, never a warning, and it names the files: `quality and test did NOT run on this merge to main: only docs and repo metadata changed: README.md, docs/guide.md`, and the same on a PR. A skipped Quality and Test still pass a required check, and the Gate job reports the skip. Logic: `hyperi_ci.commit_range.touches_code`, loaded by path through `touched_files.py`.
 
 `run-arm64-check` stays keyed on release-worthiness. A `chore:` that edits code is checked, and still compiles nothing.
 
@@ -95,7 +95,9 @@ flowchart LR
     P --> WP{will-release?}
     WP -->|true| RB["run-build=true<br/>run-checks=true"]
     WP -->|false| PR{pull_request?}
-    PR -->|true| RC["run-checks=true<br/>run-build=false"]
+    PR -->|true| PC{changed any file<br/>outside docs?}
+    PC -->|true| RC["run-checks=true<br/>run-build=false"]
+    PC -->|false| SK
     PR -->|false| RW{release-worthy<br/>push to main?}
     RW -->|true| RCA["run-checks=true<br/>run-build=false<br/>run-arm64-check=true<br/>arm64 leg only"]
     RW -->|false| CC{changed any file<br/>outside docs?}
@@ -116,6 +118,7 @@ flowchart LR
 | `feat:`/`fix:` to main, no `Release:` trailer | yes | yes | yes | yes | arm64 only, Rust | no | no |
 | `feat:`/`fix:` to main + `Release: true` | yes | yes | yes | yes | yes | yes | yes |
 | Pull request | yes | yes advisory | yes | yes | no | no | no |
+| Pull request, docs only | yes | yes advisory | no | no | no | no | no |
 | Pull request + `branch-build` opt-in | yes | yes advisory | yes | yes | yes | yes validate / dev push | no |
 | `workflow_dispatch` with `tag` / `from-head` (release) | yes | no | yes | yes | yes | yes | yes |
 | `workflow_dispatch`, bare (validate-only) | yes | no | yes | yes | yes | yes validate | no |

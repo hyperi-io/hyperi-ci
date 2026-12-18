@@ -1518,3 +1518,79 @@ class TestAChoreMergeThatEditsCode:
             "did NOT run on this merge to main: only docs and repo metadata "
             "changed: GUIDE.md." in log
         )
+
+
+class TestADocsOnlyPullRequest:
+    """A PR that changed only docs checks and builds nothing, as main does."""
+
+    @staticmethod
+    def _pr(repo: Path, files: dict[str, str]) -> dict[str, str]:
+        def git(*args: str) -> str:
+            return subprocess.run(
+                ["git", *args],
+                cwd=repo,
+                check=True,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+            ).stdout.strip()
+
+        base = git("rev-parse", "HEAD")
+        git("checkout", "-q", "-b", "feature")
+        for name, body in files.items():
+            (repo / name).write_text(body, encoding="utf-8")
+            git("add", name)
+        git("commit", "-q", "-m", "docs: the guide")
+        head = git("rev-parse", "HEAD")
+        event = repo / ".event.json"
+        event.write_text(
+            f'{{"pull_request": {{"base": {{"sha": "{base}"}}, '
+            f'"head": {{"sha": "{head}"}}}}}}',
+            encoding="utf-8",
+        )
+        probe, _ = _run_step(
+            "worthy",
+            {"github.event_name": "pull_request", "github.ref": "refs/pull/1/merge"},
+            repo,
+            env={"GITHUB_EVENT_NAME": "pull_request", "GITHUB_EVENT_PATH": str(event)},
+        )
+        return probe
+
+    @pytest.mark.parametrize(
+        ("files", "branch_build", "checks", "build"),
+        [
+            ({"GUIDE.md": "x\n"}, "", "false", "false"),
+            ({"GUIDE.md": "x\n"}, "true", "false", "false"),
+            ({"GUIDE.md": "x\n", "app.py": "x = 1\n"}, "", "true", "false"),
+            ({"GUIDE.md": "x\n", "app.py": "x = 1\n"}, "true", "true", "true"),
+        ],
+        ids=["docs", "docs-branch-build", "code", "code-branch-build"],
+    )
+    def test_the_pr_gate_follows_what_it_changed(
+        self,
+        released_head: Path,
+        files: dict[str, str],
+        branch_build: str,
+        checks: str,
+        build: str,
+    ) -> None:
+        probe = self._pr(released_head, files)
+        assert "release-worthy" not in probe
+        outputs, log = _run_step(
+            "derive",
+            {
+                "steps.gate.outputs.will-publish": "false",
+                "github.event_name": "pull_request",
+                "inputs.branch-build": branch_build,
+                "github.ref": "refs/pull/1/merge",
+                "steps.worthy.outputs.release-worthy": "",
+                "steps.worthy.outputs.code-changed": probe["code-changed"],
+                "steps.worthy.outputs.touched": probe["touched"],
+                _VERSION_CHAIN: "",
+            },
+            released_head,
+        )
+        assert (outputs["run-checks"], outputs["run-build"]) == (checks, build)
+        if checks == "false":
+            assert "did NOT run on this pull request: only docs" in log

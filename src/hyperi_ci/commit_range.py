@@ -305,6 +305,20 @@ def _name_some(paths: list[str]) -> str:
     return f"{shown} and {extra} more" if extra > 0 else shown
 
 
+def _pr_diff_range() -> str | None:
+    """Return ``base...head`` for a pull_request event, else None.
+
+    The three-dot form diffs from the merge base, so commits that landed on the
+    base branch after the PR opened are not counted as the PR's own changes.
+    """
+    if os.environ.get("GITHUB_EVENT_NAME") != "pull_request":
+        return None
+    pr = event_payload().get("pull_request") or {}
+    base = str((pr.get("base") or {}).get("sha", ""))
+    head = str((pr.get("head") or {}).get("sha", ""))
+    return f"{base}...{head}" if base and head else None
+
+
 def touches_code() -> tuple[bool, str]:
     """Return ``(touched, reason)``: did this CI event change anything but docs?
 
@@ -326,7 +340,7 @@ def touches_code() -> tuple[bool, str]:
     if not commits:
         return True, "the pushed range adds no commits, a rewind or a re-run"
 
-    paths = changed_paths(git_range)
+    paths = changed_paths(_pr_diff_range() or git_range)
     if paths is None:
         return (
             True,
