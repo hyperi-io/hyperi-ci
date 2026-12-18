@@ -5,6 +5,7 @@
 # License:   BUSL-1.1 - HYPERI PTY LIMITED
 # Copyright: (c) 2026 HYPERI PTY LIMITED
 
+import base64
 import gzip
 import hashlib
 import io
@@ -13,13 +14,18 @@ from pathlib import Path
 
 import pytest
 
+from hyperi_ci.common import run_cmd
 from hyperi_ci.linux_repo import (
+    ALPINE_KEY,
     Package,
     RepoError,
     Target,
+    apk_index_entry,
     apk_signature_segment,
     apt_suite,
+    check_apk_package,
     check_sums,
+    gzip_members,
     parse_apkindex,
     prune,
     publish,
@@ -103,6 +109,166 @@ def test_signature_segment_pads_a_short_signature() -> None:
     assert len(segment) == 1024
     assert segment[512:515] == b"sig"
     assert segment[515:] == b"\0" * 509
+
+
+def _tar_gz(files: dict[str, bytes], *, end: bool = True) -> bytes:
+    raw = io.BytesIO()
+    with tarfile.open(fileobj=raw, mode="w", format=tarfile.USTAR_FORMAT) as tar:
+        for name, body in files.items():
+            member = tarfile.TarInfo(name)
+            member.size = len(body)
+            tar.addfile(member, io.BytesIO(body))
+    data = raw.getvalue()
+    # apk's signature and control streams stop before the end-of-archive blocks.
+    if not end:
+        data = data[: -2 * tarfile.BLOCKSIZE].rstrip(b"\0")
+        data += b"\0" * (-len(data) % tarfile.BLOCKSIZE)
+    return gzip.compress(data, mtime=0)
+
+
+def test_gzip_members_splits_concatenated_streams() -> None:
+    members = [gzip.compress(b"one"), gzip.compress(b""), gzip.compress(b"three")]
+
+    assert gzip_members(b"".join(members)) == members
+    assert gzip_members(b"") == []
+
+
+@pytest.mark.parametrize(
+    "data", [b"not gzip", gzip.compress(b"cut short")[:-6]], ids=["junk", "cut"]
+)
+def test_gzip_members_rejects_bad_data(data: bytes) -> None:
+    with pytest.raises(RepoError):
+        gzip_members(data)
+
+
+def _apk(data: bytes, *, datahash: str | None = None) -> tuple[bytes, str]:
+    """Return an apk-shaped package around ``data`` and its index ``C:`` value."""
+    datahash = datahash or hashlib.sha256(data).hexdigest()
+    pkginfo = f"pkgname = app\npkgver = 1.0-r0\ndatahash = {datahash}\n".encode()
+    control = _tar_gz({".PKGINFO": pkginfo}, end=False)
+    signature = _tar_gz({".SIGN.RSA.k.rsa.pub": b"sig"}, end=False)
+    checksum = base64.b64encode(hashlib.sha1(control).digest()).decode()  # noqa: S324
+    return signature + control + data, f"Q1{checksum}"
+
+
+DATA = gzip.compress(b"sbin/apk.static body")
+
+
+@pytest.mark.parametrize(
+    ("package", "checksum", "fault"),
+    [
+        (_apk(DATA)[0], _apk(DATA)[1], None),
+        (_apk(DATA)[0], "Q1AAAAAAAAAAAAAAAAAAAAAAAAAAA=", "control stream"),
+        (_apk(DATA)[0][: -len(DATA)] + gzip.compress(b"x"), _apk(DATA)[1], "data"),
+        (_apk(DATA, datahash="0" * 64)[0], _apk(DATA, datahash="0" * 64)[1], "data"),
+        (gzip.compress(b"a") + gzip.compress(b"b"), "Q1", "not signature"),
+    ],
+    ids=["good", "wrong-checksum", "swapped-data", "wrong-datahash", "two-streams"],
+)
+def test_check_apk_package(package: bytes, checksum: str, fault: str | None) -> None:
+    if fault is None:
+        check_apk_package(package, checksum)
+        return
+    with pytest.raises(RepoError, match=fault):
+        check_apk_package(package, checksum)
+
+
+@pytest.fixture(scope="module")
+def alpine_like_key(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, Path]:
+    """Return a private key and its public key, named the way Alpine names keys."""
+    directory = tmp_path_factory.mktemp("apk-key")
+    private = directory / "private.pem"
+    public = directory / "test@example.org-1.rsa.pub"
+    run_cmd(["openssl", "genrsa", "-out", str(private), "2048"], capture=True)
+    run_cmd(
+        ["openssl", "rsa", "-in", str(private), "-pubout", "-out", str(public)],
+        capture=True,
+    )
+    return private, public
+
+
+def _signed_index(
+    private: Path, key_name: str, apkindex: str, kind: str, scratch: Path
+) -> bytes:
+    body = _tar_gz({"DESCRIPTION": b"v3.24", "APKINDEX": apkindex.encode()})
+    (scratch / "body").write_bytes(body)
+    digest = {"RSA": "sha1", "RSA512": "sha512"}[kind]
+    run_cmd(
+        ["openssl", "dgst", f"-{digest}", "-sign", str(private)]
+        + ["-out", str(scratch / "sig"), str(scratch / "body")],
+        capture=True,
+    )
+    signature = (scratch / "sig").read_bytes()
+    return _tar_gz({f".SIGN.{kind}.{key_name}": signature}, end=False) + body
+
+
+INDEX = (
+    "C:Q1abc=\nP:apk-tools-static\nV:3.0.13-r0\nA:x86_64\n\nP:other\nV:1\nA:x86_64\n"
+)
+
+
+@pytest.mark.parametrize("kind", ["RSA", "RSA512"])
+def test_apk_index_entry_reads_a_signed_index(
+    alpine_like_key: tuple[Path, Path], tmp_path: Path, kind: str
+) -> None:
+    private, public = alpine_like_key
+    index = _signed_index(private, public.name, INDEX, kind, tmp_path)
+
+    entry = apk_index_entry(index, "apk-tools-static", "x86_64", public, tmp_path)
+
+    assert entry == {
+        "C": "Q1abc=",
+        "P": "apk-tools-static",
+        "V": "3.0.13-r0",
+        "A": "x86_64",
+    }
+
+
+@pytest.mark.parametrize(
+    ("signer", "name", "arch", "fault"),
+    [
+        ("other@example.org-2.rsa.pub", "apk-tools-static", "x86_64", "no signature"),
+        (None, "missing", "x86_64", "lists no missing"),
+        (None, "apk-tools-static", "aarch64", "lists no apk-tools-static"),
+    ],
+    ids=["other-key", "missing-name", "other-arch"],
+)
+def test_apk_index_entry_refuses(
+    alpine_like_key: tuple[Path, Path],
+    tmp_path: Path,
+    signer: str | None,
+    name: str,
+    arch: str,
+    fault: str,
+) -> None:
+    private, public = alpine_like_key
+    index = _signed_index(private, signer or public.name, INDEX, "RSA", tmp_path)
+
+    with pytest.raises(RepoError, match=fault):
+        apk_index_entry(index, name, arch, public, tmp_path)
+
+
+def test_apk_index_entry_refuses_a_tampered_index(
+    alpine_like_key: tuple[Path, Path], tmp_path: Path
+) -> None:
+    private, public = alpine_like_key
+    signature, _ = gzip_members(
+        _signed_index(private, public.name, INDEX, "RSA", tmp_path)
+    )
+    forged = _tar_gz(
+        {"DESCRIPTION": b"v3.24", "APKINDEX": INDEX.replace("13", "99").encode()}
+    )
+
+    with pytest.raises(RepoError, match="openssl"):
+        apk_index_entry(
+            signature + forged, "apk-tools-static", "x86_64", public, tmp_path
+        )
+
+
+def test_alpine_key_ships_as_a_public_key() -> None:
+    assert ALPINE_KEY.read_text(encoding="utf-8").startswith(
+        "-----BEGIN PUBLIC KEY-----"
+    )
 
 
 PRIMARY = "sec:u:255:22:AAAA:1:::u:::scSC:::{serial}:::ed25519:::0:\nfpr:::::::::PRIMARYFPR:\n"

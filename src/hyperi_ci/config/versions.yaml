@@ -323,8 +323,8 @@ tools:
     sha256:
       x86_64: aca691abfbfbbe00d482e0ed2249eec3091b65e96a0ce92947fb5b254d48b16d
       aarch64: cd59b90fce5fa84c4189648fec33404ec5491791eebdb812df5e7fca8336408d
-  # Alpine's static apk, run by linux_repo.py to build APKINDEX. It comes from the
-  # Alpine CDN branch `alpine` names, so bumps are by hand, digest included.
+  # Alpine's static apk for linux_repo.py, from the `alpine` branch. A revision
+  # Alpine dropped falls back to the one its signed APKINDEX lists.
   apk-tools-static:
     version: 3.0.12-r0
     alpine: v3.24
