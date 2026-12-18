@@ -450,6 +450,19 @@ jobs:
       - name: Setup osv-scanner
         uses: hyperi-io/hyperi-ci/.github/actions/setup-osv-scanner@main
 
+      # markdownlint and the mermaid grammar check need node, which a vanilla ARC pod lacks.
+      - name: Check for node
+        id: node_probe
+        shell: bash
+        run: |
+          if command -v node >/dev/null; then echo "found=true" >> "$GITHUB_OUTPUT"; else echo "found=false" >> "$GITHUB_OUTPUT"; fi
+      - name: Set up Node.js
+        if: ${{ steps.node_probe.outputs.found != 'true' }}
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          # hyperi-ci:pin runtimes.node
+          node-version: "24"
+
       - name: Deepen history for secret scan
         # gitleaks scans the branch git log, which a depth-1 checkout cuts to HEAD,
         # so deepen to cover the pushed range. The checkout keeps no credential, so

@@ -691,30 +691,29 @@ class TestValidateProfile:
         assert any("workload_cmd" in w for w in warned)
 
     @pytest.mark.parametrize(
-        ("target", "features", "allocator", "warns"),
+        ("target", "features", "allocator"),
         [
-            ("x86_64-pc-windows-msvc", {"jemalloc", "mimalloc"}, "mimalloc", True),
-            ("x86_64-pc-windows-msvc", {"jemalloc"}, "system", True),
-            ("x86_64-pc-windows-msvc", set(), "system", True),
-            ("aarch64-apple-darwin", {"jemalloc", "mimalloc"}, "mimalloc", True),
-            ("x86_64-apple-darwin", {"jemalloc"}, "system", True),
-            ("x86_64-unknown-linux-gnu", {"jemalloc"}, "jemalloc", False),
-            ("aarch64-unknown-linux-musl", {"jemalloc"}, "jemalloc", False),
-            (None, {"jemalloc"}, "jemalloc", False),
+            ("x86_64-pc-windows-msvc", {"jemalloc", "mimalloc"}, "mimalloc"),
+            ("x86_64-pc-windows-msvc", {"jemalloc"}, "system"),
+            ("x86_64-pc-windows-msvc", set(), "system"),
+            ("aarch64-apple-darwin", {"jemalloc", "mimalloc"}, "mimalloc"),
+            ("x86_64-apple-darwin", {"jemalloc"}, "system"),
+            ("x86_64-unknown-linux-gnu", {"jemalloc"}, "jemalloc"),
+            ("aarch64-unknown-linux-musl", {"jemalloc"}, "jemalloc"),
+            (None, {"jemalloc"}, "jemalloc"),
         ],
     )
-    def test_jemalloc_is_linux_only(
+    def test_jemalloc_is_linux_only_and_the_fallback_does_not_warn(
         self,
         warned: list[str],
         target: str | None,
         features: set[str],
         allocator: str,
-        warns: bool,
     ) -> None:
         p = OptimizationProfile(channel="release", allocator="jemalloc")
         validated = validate_profile(p, cargo_features=features, target=target)
         assert validated.allocator == allocator
-        assert any("jemalloc is Linux-only" in w for w in warned) is warns
+        assert not any("jemalloc is Linux-only" in w for w in warned)
 
     @pytest.mark.parametrize(
         "target",
