@@ -3,6 +3,18 @@
 Rendered by CI and committed back at the end of a release -- do not edit by
 hand. Release notes also appear on the GitHub Releases page, one per tag.
 
+## [2.17.59](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.58...v2.17.59) (2026-12-18)
+
+### Bug Fixes
+
+* **ci:** install the IaC tools for the Linux test leg ([ec97d48](https://github.com/hyperi-io/hyperi-ci/commit/ec97d48fcd108f1fcadb2ee8b0ecc48a918660a7))
+* **ci:** warn when the CI tools App key is missing ([a511295](https://github.com/hyperi-io/hyperi-ci/commit/a511295a94216a74872f01135e516eed6c39bc87))
+* **describe:** take the hero text from .hyperi-ci.yaml description ([d3ebaec](https://github.com/hyperi-io/hyperi-ci/commit/d3ebaec8ada064c46822eb26249c34ddf399c2d1))
+* **docs:** bring the docs diagrams to the diagram standard ([1b99b1a](https://github.com/hyperi-io/hyperi-ci/commit/1b99b1abc2070824bd4b38f03664fafc8d6520c7))
+* **docs:** redraw the docs diagrams to fit the page ([47b1270](https://github.com/hyperi-io/hyperi-ci/commit/47b1270b4233b75348950d90a40d042c24aadf3a))
+* **gate:** stop the log scrubber redacting the failed gates ([2344934](https://github.com/hyperi-io/hyperi-ci/commit/2344934e11d616a6e8385f3f56a7363c266f1003))
+* **quality:** mark the apk Q1 SHA-1 check for semgrep ([d0e380c](https://github.com/hyperi-io/hyperi-ci/commit/d0e380c474682ece75572139d88573d82b1e03b8))
+
 ## [2.17.58](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.57...v2.17.58) (2026-12-18)
 
 ### Bug Fixes
