@@ -1,28 +1,12 @@
 # ARC runner operations
 
-The commands that rebuild the runner image, redeploy the scale sets, and carry a dep-install change out to the fleet.
+Where the runner image is rebuilt, why a build fails, and how a dep-install change reaches the fleet.
 
 What the image contains and the YAML that drives it are [runner-image.md](runner-image.md). Runner selection and the build cache are [runners.md](runners.md).
 
 ## Operations (hyperi-infra)
 
-### Build + push runner images (one step)
-
-```bash
-env -C /projects/hyperi-infra \
-  ansible-playbook -i ansible/inventories/prod/inventory.yml \
-  ansible/playbooks/k8s-arc-runners.yml --tags image \
-  -e harbor_admin_password=$(scripts/bao-admin kv get -field=admin_password kv/services/harbor)
-```
-
-Takes ~25-30 min. Builds both `arc-runner:latest` and `arc-runner-debian:latest`,
-pushes to our Harbor registry. New scale-set pods pick up the new image
-automatically on next job spawn (`imagePullPolicy: Always`) - no Helm redeploy
-needed for image-only changes.
-
-### Is the build still going, or did it fail?
-
-The playbook runs on the infra host, so a lost terminal tells you nothing. Two checks answer it, and hyperi-infra's ARC runbook has the commands. A `docker build` still running on the infra host means a build is in flight, Ubuntu first, then Debian. Otherwise compare the newest `arc-runner` and `arc-runner-debian` push times in Harbor against when the rebuild started. No build running and no fresh push means it errored, so re-run the playbook.
+hyperi-infra builds and deploys the runner images. A run of its ARC Runner Images workflow (`arc-runner-images.yml`) builds `arc-runner-vanilla`, `-native`, `-debian` and `-dind` and pushes them to Harbor. Its runbook covers starting a rebuild, checking it landed and checking the fleet runs it: [Is a rebuild running, did it land, is the fleet on it](https://github.com/hyperi-io/hyperi-infra/blob/main/docs/ARC-RUNNER-IMAGES-RUNBOOK.md#is-a-rebuild-running-did-it-land-is-the-fleet-on-it).
 
 ### When the build fails
 
@@ -35,25 +19,6 @@ The playbook runs on the infra host, so a lost terminal tells you nothing. Two c
 - **A pin bump that does not take** -- Docker layer caching. Bump
   `'hyperi-ci>=X.Y'` to an exact version and rebuild that layer with
   `--no-cache`.
-
-### Redeploy runner scale sets (Helm-values changes)
-
-```bash
-ansible-playbook -i ansible/inventories/prod/inventory.yml \
-  ansible/playbooks/k8s-arc-runners.yml --tags deploy
-```
-
-### Verify healthy
-
-From a cluster node (hyperi-infra's ARC runbook names it):
-
-```bash
-sudo kubectl -n arc-runners get pods
-sudo kubectl -n arc-system get pods \
-  -l app.kubernetes.io/component=runner-scale-set-listener
-```
-
-Scale-to-zero when idle - an empty `arc-runners` namespace is normal.
 
 ### Verify a YAML change without a full rebuild
 
@@ -94,10 +59,7 @@ Step by step:
 1. **hyperi-ci**: branch, edit `src/hyperi_ci/config/*.yaml` or `native_deps.py`.
 2. **hyperi-ci**: open PR, merge to main. A merge alone cuts no tag.
 3. **hyperi-ci**: `hyperi-ci release` dispatches a from-head release: CI tags `vX.Y.Z` and publishes to PyPI ([releasing.md](../releasing.md)).
-4. **hyperi-infra**: to force a Docker cache-miss, bump the `'hyperi-ci>=X.Y'`
-   pin in BOTH `containers/arc-runner/Dockerfile` and
-   `containers/arc-runner-debian/Dockerfile`, then commit and rebuild the image
-   (see Operations above).
+4. **hyperi-infra**: rebuild the runner images with the ARC Runner Images workflow, which installs the new release (see Operations above).
 5. **canary**: `dfe-receiver` runs first. New pods pull `:latest`
    (`imagePullPolicy: Always`), so the next job uses the new image. Watch the
    BOLT flow specifically - cargo-pgo exercises most of the new surface.
