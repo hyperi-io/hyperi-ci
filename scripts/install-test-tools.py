@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 # Project:   HyperI CI
 # File:      scripts/install-test-tools.py
-# Purpose:   Put lychee and alint on PATH for the real-binary unit tests
+# Purpose:   Put the real-binary unit tests' tools on PATH
 #
 # License:   BUSL-1.1 - HYPERI PTY LIMITED
 # Copyright: (c) 2026 HYPERI PTY LIMITED
-"""Install lychee and alint on a Linux CI runner for hyperi-ci's own tests.
+"""Install the tools hyperi-ci's own real-binary tests need on a Linux CI runner.
 
 Uses the quality stage's own pinned installer, so the tests run the exact
 binaries the stage would. A directory it installed into is appended to
@@ -14,8 +14,8 @@ where it is, so the order of PATH for those steps does not change. Linux
 assets only.
 
 Usage:  uv run --no-sources python scripts/install-test-tools.py
-Exit 1 when lychee fails to install. A failed alint install is a warning and
-the real-alint tests skip, because alint is a non-blocking advisory.
+Exit 1 when lychee fails to install. Any other failed install is a warning
+and that tool's real-binary tests skip.
 """
 
 import os
@@ -26,14 +26,14 @@ from hyperi_ci.common import error, info, warn
 from hyperi_ci.native_tools import ci_binary, install_root
 
 # Tools whose absence only skips their real-binary tests.
-OPTIONAL = frozenset({"alint"})
+OPTIONAL = frozenset({"alint", "kubeconform", "kube-linter", "tofu"})
 
 
 def main() -> int:
-    """Install both tools. Returns an exit code."""
+    """Install every tool. Returns an exit code."""
     cache = install_root().resolve()
     bin_dirs: list[str] = []
-    for name in ("lychee", "alint"):
+    for name in ("lychee", *sorted(OPTIONAL)):
         exe = ci_binary(name)
         if exe is None and name in OPTIONAL:
             warn(f"::warning::{name} install failed, so its real-binary tests skip")
