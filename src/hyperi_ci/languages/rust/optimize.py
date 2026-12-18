@@ -362,7 +362,7 @@ def validate_profile(
 
     if allocator == "jemalloc" and target and not _is_linux_target(target):
         allocator = "mimalloc" if "mimalloc" in cargo_features else "system"
-        warn(f"jemalloc is Linux-only -- using the {allocator} allocator on {target}")
+        info(f"jemalloc is Linux-only -- using the {allocator} allocator on {target}")
 
     if allocator in ("jemalloc", "mimalloc") and allocator not in cargo_features:
         warn(
