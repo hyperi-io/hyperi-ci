@@ -31,7 +31,7 @@ Each `<lang>-ci.yml` is a `workflow_call` reusable workflow with the same jobs, 
 
 It is fatal on the push that reaches main and on a `merge_group`. On a PR it is advisory for branch commits, which a squash may throw away. Feature-branch pushes skip it.
 
-Logic: `hyperi_ci.quality.commit_validation.run`. A local `hyperi-ci check` runs the same validation over `origin/main..HEAD`.
+Logic: `hyperi_ci.quality.commit_validation.run`. A local `hyperi-ci check` runs the same validation over the branch's own commits. They start at whichever is nearest HEAD: a remote's `HEAD`, `main` or `master`, or the last `v*` tag. The remote's name doesn't matter.
 
 Validating what LANDS works whatever the merge method. A team merging through the GitHub UI never runs `hyperi-ci push`, so the local bump guard never fires and this check is its only one. The cost is that it is after the fact: a bad message is already on main, and the fix is a follow-up commit.
 

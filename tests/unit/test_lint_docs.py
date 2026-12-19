@@ -384,11 +384,12 @@ class TestDocsTouched:
     def test_disabled_runs_nothing(self, tmp_path: Path) -> None:
         assert docs_touched.run(_config(docs_touched="disabled"), root=tmp_path) == 0
 
-    def test_the_pr_base_ref_is_preferred(self, monkeypatch) -> None:
+    def test_the_pr_base_ref_is_preferred(self, monkeypatch, tmp_path: Path) -> None:
         monkeypatch.setenv("GITHUB_BASE_REF", "develop")
-        assert docs_touched.base_ref() == "origin/develop"
+        assert docs_touched.base_ref(tmp_path) == "origin/develop"
         monkeypatch.delenv("GITHUB_BASE_REF")
-        assert docs_touched.base_ref() == "origin/HEAD"
+        # No git repo at tmp_path, so no local base resolves.
+        assert docs_touched.base_ref(tmp_path) == "origin/HEAD"
 
 
 class TestOrchestrator:

@@ -310,7 +310,7 @@ def run(
       PR under GitHub's default ``COMMIT_OR_PR_TITLE``, that commit's message.
     - ``merge_group``: fatal; the queue's squash commit is what main becomes.
 
-    ``local=True`` runs outside CI over ``origin/main..HEAD``, fatal, as the
+    ``local=True`` runs outside CI over ``<local_base>..HEAD``, fatal, as the
     ``hyperi-ci check`` pre-push backstop. Without it, outside CI is a no-op.
     """
     if not local and not is_ci():
