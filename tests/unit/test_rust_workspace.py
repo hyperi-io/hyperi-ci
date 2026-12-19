@@ -614,6 +614,102 @@ class TestClippyBenchFeatures:
         )
 
 
+def _bench_metadata(defaults: list[str]) -> dict[str, Any]:
+    return {
+        "packages": [{"id": "core#1", "name": "core"}, {"id": "app#1", "name": "app"}],
+        "workspace_members": ["core#1", "app#1"],
+        "workspace_default_members": defaults,
+    }
+
+
+class TestClippyBenchCrates:
+    """A gungraun package that default-members leaves out gets its own pass."""
+
+    @pytest.mark.parametrize(
+        ("linux", "manifest", "metadata", "linted"),
+        [
+            pytest.param(
+                True,
+                "[workspace]\n",
+                _bench_metadata(["core#1"]),
+                True,
+                id="virtual-default-members-skip-it",
+            ),
+            pytest.param(
+                True,
+                "[package]\nname = 'core'\n[workspace]\ndefault-members = ['.']\n",
+                _bench_metadata(["core#1"]),
+                True,
+                id="root-package-default-members-skip-it",
+            ),
+            pytest.param(
+                True,
+                "[workspace]\n",
+                _bench_metadata(["core#1", "app#1"]),
+                False,
+                id="in-default-scope",
+            ),
+            pytest.param(
+                True,
+                "[package]\nname = 'core'\n[workspace]\n",
+                _bench_metadata(["core#1"]),
+                False,
+                id="workspace-flag-covers-it",
+            ),
+            pytest.param(
+                False,
+                "[workspace]\n",
+                _bench_metadata(["core#1"]),
+                False,
+                id="off-linux",
+            ),
+            pytest.param(True, "[workspace]\n", None, False, id="no-metadata"),
+        ],
+    )
+    def test_bench_crate_pass(
+        self,
+        tools: _Tools,
+        monkeypatch: pytest.MonkeyPatch,
+        linux: bool,
+        manifest: str,
+        metadata: dict[str, Any] | None,
+        linted: bool,
+    ) -> None:
+        monkeypatch.setattr(f"{QUALITY}.is_linux", lambda: linux)
+        monkeypatch.setattr(f"{QUALITY}.cargo_metadata", lambda *_a: metadata)
+        _write_manifest(Path.cwd(), manifest)
+        raw = {"quality": {"rust": {"package": "disabled"}}, "bench": _BENCH}
+        rust_quality.run_clippy(CIConfig(_raw=raw), {"RUST_FEATURES": "default"})
+        tests_pass = " ".join(tools.commands["clippy tests (default)"])
+        if not linted:
+            assert "clippy bench crates" not in tools.commands
+            return
+        cmd = tools.commands["clippy bench crates"]
+        assert cmd[: cmd.index("--")] == [
+            "cargo",
+            "clippy",
+            "--all-targets",
+            "-p",
+            "app",
+            "--features",
+            "app/bench-internals,app/transport-kafka",
+        ]
+        assert "app/" not in tests_pass
+
+    def test_disabled_clippy_lints_no_bench_crate(
+        self, tools: _Tools, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(f"{QUALITY}.is_linux", lambda: True)
+        monkeypatch.setattr(
+            f"{QUALITY}.cargo_metadata", lambda *_a: _bench_metadata(["core#1"])
+        )
+        _write_manifest(Path.cwd(), "[workspace]\n")
+        rust = {"package": "disabled", "clippy": "disabled"}
+        raw = {"quality": {"rust": rust}, "bench": _BENCH}
+        rust_quality.run_clippy(CIConfig(_raw=raw), {"RUST_FEATURES": "default"})
+        assert "clippy bench crates" not in tools.commands
+
+
 class TestFeatureMatrixScope:
     """A scope the repo already chose is never doubled or widened."""
 
