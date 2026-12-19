@@ -15,10 +15,10 @@ on-demand via `pip install hyperi-ci`.
 flowchart LR
     accTitle: L2 Services -- Native dependency install
     accDescr: hyperi-ci ships the toolchain and native-dependency YAML and the driver that reads them. hyperi-infra's runner image bake installs all of it unconditionally. A CI job on a vanilla GitHub runner installs hyperi-ci and only what the project's manifest triggers.
-    subgraph HCI["hyperi-ci (this repo) - published to PyPI"]
-        TC["config/toolchains/*.yaml<br/>(default LLVM)"]
+    subgraph HCI["hyperi-ci, on PyPI"]
+        TC["Toolchain<br/>YAML"]
         ND["Native deps<br/>YAML"]
-        DRV["native_deps.py (driver)"]
+        DRV["native_deps.py<br/>driver"]
     end
     subgraph INFRA["hyperi-infra - runner image bake"]
         DF["Runner<br/>Dockerfile"]
@@ -27,8 +27,8 @@ flowchart LR
     subgraph CIJOB["CI job on vanilla GH runner"]
         AUTO["install-* for<br/>what it needs"]
     end
-    HCI -->|"hyperi-ci install-all<br/>(unconditional bake)"| DF --> IMG
-    HCI -->|"pip install hyperi-ci"| AUTO
+    HCI -->|"install-all"| DF --> IMG
+    HCI -->|"pip install"| AUTO
     class HCI,INFRA,CIJOB group
     classDef default fill:#F8FAFC,stroke:#64748B,stroke-width:1px,color:#0F172A
     classDef group fill:none,stroke:#64748B,stroke-width:1px,stroke-dasharray:2 4
