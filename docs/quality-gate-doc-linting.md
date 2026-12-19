@@ -44,6 +44,8 @@ kubeconform fails on a schema-invalid manifest. droast, kube-linter and checkov
 are advisory by default and never fail the build (checkov can be escalated to
 `blocking` per repo once its findings are tuned).
 
+diagram-check renders each diagram in a headless browser, which merrow fetches itself, on a CI push to main or a release. That catches a diagram too wide or tall for the page, at about 4 seconds a diagram. A pull request and a local `hyperi-ci check` check the source alone (`--no-render`). Locally, `uvx --from 'merrow[render]' merrow diagram lint <page>` renders.
+
 ## How findings surface (the layered stack)
 
 Every tool parses its output into one shared surface (`quality/findings.py`):
@@ -111,23 +113,11 @@ quality:
 
 No, by design - the failure surface is deliberately narrow:
 
-- **No Dockerfile, no k8s, no `.tf` -> nothing runs.** hadolint/droast auto-detect
-  Dockerfiles and info-skip a repo with none. The k8s/IaC tools only run when you
-  explicitly call `lint-iac`. A plain Rust/Python library sees zero change.
-- **The k8s/IaC tools never run in the normal quality stage.** kubeconform,
-  kube-linter, checkov, tofu and ansible-lint are *only* reachable through the
-  `lint-iac` verb. Bumping hyperi-ci does not add them to any language project's
-  CI - a gitops repo has to opt in by calling the verb.
-- **The one gate that auto-runs (hadolint) fails on ERROR severity only.** Routine
-  Dockerfile noise (DL3008 unpinned apt, DL4006 pipefail, base-image pinning) is
-  warning-tier and is surfaced, not failed. Only a genuine defect - chiefly a
-  broken `RUN` shell caught by embedded ShellCheck - fails the build.
-- **A missing tool never breaks the local loop.** `hyperi-ci check` warn-skips a
-  linter that is not installed; in CI hadolint auto-installs, and if that install
-  itself fails the stage does not crash (it reports and, for a blocking gate,
-  fails rather than falsely pass).
-- **Everything is opt-out** per repo: `quality.hadolint: disabled` (or `warn`),
-  and the same for each tool.
+- A repo with no Dockerfile, k8s or `.tf` runs nothing new. hadolint and droast skip a repo with no Dockerfile, and the k8s and IaC tools run only when you call `lint-iac`.
+- kubeconform, kube-linter, checkov, tofu and ansible-lint never run in the quality stage. A gitops repo opts in by calling `lint-iac`.
+- hadolint, the one gate that runs by itself, fails on ERROR severity only. Routine Dockerfile warnings (DL3008 unpinned apt, DL4006 pipefail, base-image pinning) show but don't fail. A broken `RUN` shell caught by embedded ShellCheck fails the build.
+- A missing tool never breaks the local loop. `hyperi-ci check` warn-skips a linter that is not installed. In CI hadolint installs itself, and a failed install reports, failing a blocking gate rather than passing it.
+- Each tool can be turned off per repo: `quality.hadolint: disabled` (or `warn`), and the same for the others.
 
 **The one real behaviour change:** a project that *has* a Dockerfile whose hadolint
 finds an **error-severity** issue will newly fail CI where it previously had no
