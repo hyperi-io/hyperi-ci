@@ -1,7 +1,6 @@
 # hyperi-ci
 
-One CLI for all your CI. Python, Rust, TypeScript, Go — same tool locally
-and in GitHub Actions. No bash scripts, no composite actions, no submodules.
+General-purpose CI that detects your language and sets up the gates itself. The same CLI runs locally and in GitHub Actions, and is the standard CI across HyperI.
 
 ## What's New in v2.0
 
