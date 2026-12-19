@@ -3,6 +3,12 @@
 Rendered by CI and committed back at the end of a release -- do not edit by
 hand. Release notes also appear on the GitHub Releases page, one per tag.
 
+## [2.17.64](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.63...v2.17.64) (2026-12-19)
+
+### Bug Fixes
+
+* **init:** keep a tuned config on --force, add --only ([00a893c](https://github.com/hyperi-io/hyperi-ci/commit/00a893c63232bf660bdbd1c52c788279ed4f1461))
+
 ## [2.17.63](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.62...v2.17.63) (2026-12-19)
 
 ### Bug Fixes
