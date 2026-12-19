@@ -3,6 +3,12 @@
 Rendered by CI and committed back at the end of a release -- do not edit by
 hand. Release notes also appear on the GitHub Releases page, one per tag.
 
+## [2.17.61](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.60...v2.17.61) (2026-12-19)
+
+### Bug Fixes
+
+* **docs:** lint diagrams with merrow 0.1.14 ([e8cd4ca](https://github.com/hyperi-io/hyperi-ci/commit/e8cd4ca3b169ff2cd6750e326c152f3eabffed04))
+
 ## [2.17.60](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.59...v2.17.60) (2026-12-19)
 
 ### Bug Fixes
