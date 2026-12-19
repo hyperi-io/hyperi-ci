@@ -3,6 +3,14 @@
 Rendered by CI and committed back at the end of a release -- do not edit by
 hand. Release notes also appear on the GitHub Releases page, one per tag.
 
+## [2.17.63](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.62...v2.17.63) (2026-12-19)
+
+### Bug Fixes
+
+* **ci:** skip quality and test on a docs-only pull request ([d90e8ca](https://github.com/hyperi-io/hyperi-ci/commit/d90e8cae26b59c873aab85267f8b17fe86119821)), closes [#96](https://github.com/hyperi-io/hyperi-ci/issues/96)
+* **quality:** render diagrams on main pushes and releases ([2b343b2](https://github.com/hyperi-io/hyperi-ci/commit/2b343b2953eb30c6386af524a30a3bf3d952842d))
+* **rust:** floor builds by default when Cargo.lock has scalo ([58425ee](https://github.com/hyperi-io/hyperi-ci/commit/58425ee5e9048db427f12f9cb5c14436bba4c09f))
+
 ## [2.17.62](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.61...v2.17.62) (2026-12-19)
 
 ### Bug Fixes
