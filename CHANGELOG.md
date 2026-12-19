@@ -3,6 +3,12 @@
 Rendered by CI and committed back at the end of a release -- do not edit by
 hand. Release notes also appear on the GitHub Releases page, one per tag.
 
+## [2.17.62](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.61...v2.17.62) (2026-12-19)
+
+### Bug Fixes
+
+* **check:** validate only the branch's own commits locally ([b32abdb](https://github.com/hyperi-io/hyperi-ci/commit/b32abdb49d74dec37e7dda51e74943d2a90291cd))
+
 ## [2.17.61](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.60...v2.17.61) (2026-12-19)
 
 ### Bug Fixes
