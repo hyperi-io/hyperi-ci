@@ -20,6 +20,7 @@ tag-rewrite damage.
 
 import json
 import tomllib
+from collections.abc import Sequence
 from itertools import chain
 from pathlib import Path
 from typing import Any
@@ -476,24 +477,49 @@ def _write_file(path: Path, content: str, *, force: bool) -> bool:
     return True
 
 
+def _package_json(project_dir: Path) -> dict[str, Any]:
+    try:
+        data = json.loads((project_dir / "package.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _manifest_name(project_dir: Path, language: str) -> str:
+    """Return the package name the language's manifest declares, else ""."""
+    if language == "rust":
+        package = _load_toml(project_dir / "Cargo.toml").get("package", {})
+        return str(package.get("name", ""))
+    if language == "python":
+        project = _load_toml(project_dir / "pyproject.toml").get("project", {})
+        return str(project.get("name", ""))
+    if language == "typescript":
+        return str(_package_json(project_dir).get("name", ""))
+    return ""
+
+
+def _project_name(project_dir: Path, language: str) -> str:
+    """Return the GitHub repo name, else the manifest's name, else the directory's.
+
+    A worktree's directory is named for the branch, not the project.
+    """
+    slug = repo_slug(project_dir)
+    if slug:
+        return slug.split("/", 1)[1]
+    return _manifest_name(project_dir, language) or project_dir.name
+
+
 def _library_package(project_dir: Path, language: str) -> tuple[bool, str]:
     """Return whether the repo ships a library, and its registry package name."""
+    name = _manifest_name(project_dir, language)
     if language == "rust":
-        manifest = _load_toml(project_dir / "Cargo.toml")
-        name = str(manifest.get("package", {}).get("name", ""))
         return crate_only(project_dir), name
     if language == "python":
         project = _load_toml(project_dir / "pyproject.toml").get("project", {})
-        return not project.get("scripts"), str(project.get("name", ""))
+        return not project.get("scripts"), name
     if language == "typescript":
-        try:
-            data = json.loads(
-                (project_dir / "package.json").read_text(encoding="utf-8")
-            )
-        except (OSError, ValueError):
-            return False, ""
-        library = "bin" not in data and not data.get("private")
-        return library, str(data.get("name", ""))
+        data = _package_json(project_dir)
+        return bool(data) and "bin" not in data and not data.get("private"), name
     return False, ""
 
 
@@ -526,6 +552,12 @@ def _refresh_badges(project_dir: Path, language: str) -> bool:
         owner, repo, public, language, library, package if library else ""
     )
     text = readme.read_text(encoding="utf-8")
+    if badges.unmarked_row(text):
+        warn(
+            f"  Skipped README badges (a badge row sits outside the markers: "
+            f"wrap it in {badges.START} and {badges.END} to let init manage it)"
+        )
+        return False
     updated = badges.refresh(text, badges.render(facts))
     if updated == text:
         info("  Skipped README badges (already current)")
@@ -586,6 +618,24 @@ def _add_schedule(project_dir: Path) -> int:
     return 0
 
 
+CONFIG = ".hyperi-ci.yaml"
+MAKEFILE = "Makefile"
+WORKFLOW = ".github/workflows/ci.yml"
+CONTRIBUTING = "CONTRIBUTING.md"
+README = "README.md"
+COMMIT_HOOK = ".githooks/commit-msg"
+PRE_PUSH_HOOK = ".githooks/pre-push"
+OUTPUTS = (
+    CONFIG,
+    MAKEFILE,
+    WORKFLOW,
+    CONTRIBUTING,
+    README,
+    COMMIT_HOOK,
+    PRE_PUSH_HOOK,
+)
+
+
 def init_project(
     project_dir: Path,
     *,
@@ -593,25 +643,40 @@ def init_project(
     force: bool = False,
     seed_tag: bool = True,
     schedule_only: bool = False,
+    only: Sequence[str] = (),
 ) -> int:
     """Initialise a consumer project for hyperi-ci.
 
     Args:
         project_dir: Project root directory.
         language: Override detected language.
-        force: Overwrite existing files.
+        force: Overwrite existing files, except a .hyperi-ci.yaml, which holds
+            the repo's own settings.
         seed_tag: Create the repo's first v* tag when it has none.
         schedule_only: Add the nightly schedule to the existing ci.yml and
             write nothing else.
+        only: Rewrite just these outputs (paths from :data:`OUTPUTS`), whether
+            or not they exist, and nothing else.
 
     Returns:
         Exit code (0 = success).
 
     """
     project_dir = project_dir.resolve()
-    project_name = project_dir.name
     if schedule_only:
         return _add_schedule(project_dir)
+
+    named = {name.removeprefix("./") for name in only}
+    unknown = sorted(named - set(OUTPUTS))
+    if unknown:
+        error(f"--only takes {', '.join(OUTPUTS)}, not {', '.join(unknown)}")
+        return 1
+
+    def wanted(name: str) -> bool:
+        return not named or name in named
+
+    def overwrite(name: str) -> bool:
+        return name in named or (force and name != CONFIG)
 
     detected = language or detect_language(project_dir)
     if not detected:
@@ -619,6 +684,7 @@ def init_project(
         info("Use --language: python, rust, typescript, golang")
         return 1
 
+    project_name = _project_name(project_dir, detected)
     license_id = detect_license(project_dir)
     submodules = _detect_submodules(project_dir)
     info(f"Initialising {project_name} as {detected} project (license: {license_id})")
@@ -639,23 +705,26 @@ def init_project(
         submodules=submodules,
         channel=channel,
     )
-    config_path = project_dir / ".hyperi-ci.yaml"
-    if _write_file(config_path, config_content, force=force):
+    config_path = project_dir / CONFIG
+    if not wanted(CONFIG):
+        pass
+    elif force and config_path.exists() and not overwrite(CONFIG):
+        info(f"  Kept {CONFIG} (the repo's own settings: --only {CONFIG} resets it)")
+    elif _write_file(config_path, config_content, force=overwrite(CONFIG)):
         files_written += 1
 
-    if _makefile_has_ci_targets(project_dir) and not force:
+    if not wanted(MAKEFILE):
+        pass
+    elif _makefile_has_ci_targets(project_dir) and not overwrite(MAKEFILE):
         info("  Skipped Makefile (already has CI targets)")
     else:
         makefile_content = _render_makefile(project_name, license_id=license_id)
-        makefile_path = project_dir / "Makefile"
         if _write_file(
-            makefile_path,
-            makefile_content,
-            force=force,
+            project_dir / MAKEFILE, makefile_content, force=overwrite(MAKEFILE)
         ):
             files_written += 1
 
-    if workflow_file:
+    if workflow_file and wanted(WORKFLOW):
         workflow_content = _render_workflow(
             project_name,
             workflow_file,
@@ -663,11 +732,8 @@ def init_project(
             submodules=submodules,
             cron=project_cron(project_dir),
         )
-        workflow_path = project_dir / ".github" / "workflows" / "ci.yml"
         if _write_file(
-            workflow_path,
-            workflow_content,
-            force=force,
+            project_dir / WORKFLOW, workflow_content, force=overwrite(WORKFLOW)
         ):
             files_written += 1
 
@@ -676,8 +742,10 @@ def init_project(
     if _has_releaserc(project_dir):
         info("  Existing semantic-release config is ignored at CI time: delete it")
 
-    contributing_path = project_dir / "CONTRIBUTING.md"
-    if not contributing_path.exists() or force:
+    contributing_path = project_dir / CONTRIBUTING
+    if not wanted(CONTRIBUTING):
+        pass
+    elif not contributing_path.exists() or overwrite(CONTRIBUTING):
         existing = (
             contributing_path.read_text(encoding="utf-8")
             if contributing_path.exists()
@@ -690,16 +758,20 @@ def init_project(
             contributing_content = None
         if contributing_content is None:
             info("  Skipped CONTRIBUTING.md (a fork keeps its upstream's)")
-        elif _write_file(contributing_path, contributing_content, force=force):
+        elif _write_file(
+            contributing_path, contributing_content, force=overwrite(CONTRIBUTING)
+        ):
             files_written += 1
     else:
         info("  Skipped CONTRIBUTING.md (already exists)")
 
-    if _refresh_badges(project_dir, detected):
+    if wanted(README) and _refresh_badges(project_dir, detected):
         files_written += 1
 
-    hook_path = project_dir / ".githooks" / "commit-msg"
-    if not hook_path.exists() or force:
+    hook_path = project_dir / COMMIT_HOOK
+    if not wanted(COMMIT_HOOK):
+        pass
+    elif not hook_path.exists() or overwrite(COMMIT_HOOK):
         hook_path.parent.mkdir(parents=True, exist_ok=True)
         hook_path.write_text(
             "#!/usr/bin/env bash\n"
@@ -725,8 +797,10 @@ def init_project(
     else:
         info("  Skipped .githooks/commit-msg (already exists)")
 
-    pre_push_path = project_dir / ".githooks" / "pre-push"
-    if not pre_push_path.exists() or force:
+    pre_push_path = project_dir / PRE_PUSH_HOOK
+    if not wanted(PRE_PUSH_HOOK):
+        pass
+    elif not pre_push_path.exists() or overwrite(PRE_PUSH_HOOK):
         pre_push_path.parent.mkdir(parents=True, exist_ok=True)
         pre_push_path.write_text(
             "#!/usr/bin/env bash\n"
@@ -761,7 +835,7 @@ def init_project(
     else:
         success(f"Initialised {files_written} file(s)")
 
-    if seed_tag:
+    if seed_tag and not named:
         # The version pipeline reads git tags only (issue #85). No-op once any
         # v* tag exists, and a bare directory declines.
         _seed_tag(project_dir=project_dir)

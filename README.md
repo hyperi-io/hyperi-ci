@@ -76,6 +76,8 @@ and `.githooks/commit-msg`. Commit and push. No `.releaserc` is scaffolded -
 version bumps follow semantic-release's own default rules (a repo commits a
 `.releaserc.json` only for a genuine exception).
 
+Re-running `init` skips what exists. `--force` rewrites the templates but keeps `.hyperi-ci.yaml`, and `--only CONTRIBUTING.md` (repeatable) rewrites just the files it names.
+
 ## Daily Workflow
 
 ```bash
@@ -471,14 +473,16 @@ Which runs build which arches: [docs/runtime/runners.md](docs/runtime/runners.md
 
 ## Design Principles
 
-1. **Version-first** — predict version up front, stamp before build. No catch-up rebuild.
-2. **Tag-on-publish** — git tags exist iff the artefact is in the registry.
-3. **No silent skips** — fail loud on broken handoffs (missing artefacts, missing handlers, etc.).
-4. **No bash** — all CI logic is Python. `subprocess.run()` with list args.
-5. **Semantic release** — push to main with `Release: true` triggers a single-run release.
-6. **uv for everything** — venv, sync, lock, tool install, build.
-7. **Cross-platform** — Linux (CI) and macOS (dev).
-8. **Self-hosting** — hyperi-ci uses itself for its own CI.
+| Principle | What it means |
+|---|---|
+| Version-first | Predict the version up front and stamp it before the build. No catch-up rebuild. |
+| Tag-on-publish | A git tag exists iff the artefact is in the registry. |
+| No silent skips | A missing artefact or handler fails the run. |
+| No bash | All CI logic is Python, `subprocess.run()` with list args. |
+| Semantic release | A push to main with `Release: true` runs a single-run release. |
+| uv for everything | venv, sync, lock, tool install, build. |
+| Cross-platform | Linux (CI) and macOS (dev). |
+| Self-hosting | hyperi-ci runs its own CI. |
 
 ## Contributing
 

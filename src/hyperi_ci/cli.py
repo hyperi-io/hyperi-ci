@@ -672,9 +672,18 @@ def init(
     force: Annotated[
         bool,
         typer.Option(
-            "--force", "-f", help="Overwrite existing files (init-specific semantic)"
+            "--force",
+            "-f",
+            help="Overwrite existing files, keeping .hyperi-ci.yaml (init-specific)",
         ),
     ] = False,
+    only: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--only",
+            help="Rewrite just this output, e.g. CONTRIBUTING.md (repeatable)",
+        ),
+    ] = None,
     seed_tag: Annotated[
         bool,
         typer.Option(
@@ -702,7 +711,9 @@ def init(
     `--schedule-only` adds that trigger to a ci.yml already in place.
 
     `--force` here overwrites existing files, unlike `push --force`, which
-    skips pre-push checks.
+    skips pre-push checks. It keeps an existing `.hyperi-ci.yaml`, which holds
+    the repo's own settings. `--only <file>` rewrites just the named outputs
+    and seeds no tag, so `--only CONTRIBUTING.md` takes a new template alone.
     """
     from hyperi_ci.init import init_project
 
@@ -713,6 +724,7 @@ def init(
         force=force,
         seed_tag=seed_tag,
         schedule_only=schedule_only,
+        only=only or (),
     )
     raise typer.Exit(rc)
 
