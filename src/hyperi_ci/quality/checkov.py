@@ -25,7 +25,7 @@ from hyperi_ci.config import CIConfig
 from hyperi_ci.languages.quality_common import resolve_tool_cmd, resolve_tool_mode
 from hyperi_ci.quality import findings as fdg
 from hyperi_ci.tools import missing_tool_notice
-from hyperi_ci.versions import tool_version
+from hyperi_ci.versions import tool_field, tool_version
 
 _DEFAULT_FRAMEWORKS = ["kubernetes", "helm", "kustomize", "terraform"]
 # Regexes for --skip-path: worktree copies and scratch.
@@ -37,7 +37,10 @@ _FAILURE_LINES = 8
 def _base_cmd() -> list[str] | None:
     """Return the pinned checkov invocation (uvx, else PATH), or None."""
     cmd = resolve_tool_cmd(
-        ["checkov"], via="uvx", spec=f"checkov=={tool_version('checkov')}"
+        ["checkov"],
+        via="uvx",
+        spec=f"checkov=={tool_version('checkov')}",
+        python=tool_field("checkov", "python"),
     )
     return cmd if shutil.which(cmd[0]) else None
 
