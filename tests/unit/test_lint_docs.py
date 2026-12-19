@@ -821,6 +821,36 @@ class TestDiagramCheck:
         config = CIConfig(_raw={"quality": {"diagram_check": mode}})
         assert diagram_check.run([page], config, root=tmp_path) == rc
 
+    @pytest.mark.parametrize(
+        ("pyproject", "lint_dir", "own"),
+        [
+            ('[project]\nname = "merrow"\n', "", True),
+            ('[project]\nname = "merrow"\n', "docs", True),
+            ('[project]\nname = "scalo"\n', "", False),
+            ("not = [toml", "", False),
+            (None, "", False),
+        ],
+        ids=["merrow-root", "merrow-docs-dir", "other-project", "bad-toml", "none"],
+    )
+    def test_the_merrow_repo_runs_its_own_merrow(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        pyproject: str | None,
+        lint_dir: str,
+        own: bool,
+    ) -> None:
+        if pyproject is not None:
+            (tmp_path / "pyproject.toml").write_text(pyproject, encoding="utf-8")
+        root = tmp_path / lint_dir
+        root.mkdir(exist_ok=True)
+        monkeypatch.setattr(diagram_check.shutil, "which", lambda _name: "/bin/uv")
+        cmd = diagram_check._merrow_cmd(root)
+        if own:
+            assert cmd == ["uv", "run", "--project", str(tmp_path), "merrow"]
+        else:
+            assert "--project" not in cmd
+
     def test_it_skips_pages_without_mermaid(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
