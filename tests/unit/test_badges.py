@@ -7,7 +7,15 @@
 
 import pytest
 
-from hyperi_ci.badges import END, START, RepoFacts, badges, refresh, render
+from hyperi_ci.badges import (
+    END,
+    START,
+    RepoFacts,
+    badges,
+    refresh,
+    render,
+    unmarked_row,
+)
 
 
 def _alts(facts: RepoFacts) -> list[str]:
@@ -84,3 +92,20 @@ def test_a_refresh_is_stable() -> None:
     once = refresh("# T\n\nBody.\n", render(facts))
     assert refresh(once, render(facts)) == once
     assert once.count(START) == 1
+
+
+@pytest.mark.parametrize(
+    ("readme", "expected"),
+    [
+        pytest.param("# T\n\n[![CI](a)](b) [![V](c)](d)\n", True, id="hand-written"),
+        pytest.param(f"# T\n\n{START}\n[![CI](a)](b)\n{END}\n", False, id="marked"),
+        pytest.param("# T\n\n## Use\n\n[![CI](a)](b)\n", False, id="in-a-section"),
+        pytest.param("# T\n\n![diagram](x.svg)\n", False, id="plain-image"),
+        pytest.param("", False, id="empty"),
+    ],
+)
+def test_unmarked_row_finds_a_hand_written_badge_row(
+    readme: str, expected: bool
+) -> None:
+    """init leaves a hand-written row alone rather than stacking a second above it."""
+    assert unmarked_row(readme) is expected

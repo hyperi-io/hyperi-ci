@@ -414,13 +414,69 @@ class TestInitProject:
         assert rc == 0
         assert (tmp_path / ".hyperi-ci.yaml").read_text() == existing
 
-    def test_overwrites_with_force(self, tmp_path: Path) -> None:
+    def test_force_overwrites_templates_and_keeps_the_config(
+        self, tmp_path: Path
+    ) -> None:
+        """A tuned .hyperi-ci.yaml reset to defaults can flip the release channel."""
         (tmp_path / "pyproject.toml").write_text("[project]\n")
-        (tmp_path / ".hyperi-ci.yaml").write_text("old content")
-        rc = init_project(tmp_path, force=True)
+        (tmp_path / ".hyperi-ci.yaml").write_text("release:\n  channel: beta\n")
+        (tmp_path / "Makefile").write_text("old\n")
+        rc = init_project(tmp_path, force=True, seed_tag=False)
         assert rc == 0
-        content = (tmp_path / ".hyperi-ci.yaml").read_text()
-        assert "language: python" in content
+        assert (tmp_path / ".hyperi-ci.yaml").read_text() == (
+            "release:\n  channel: beta\n"
+        )
+        assert "hyperi-ci run quality" in (tmp_path / "Makefile").read_text()
+
+    def test_only_rewrites_the_named_outputs(self, tmp_path: Path) -> None:
+        (tmp_path / "pyproject.toml").write_text("[project]\n")
+        (tmp_path / ".hyperi-ci.yaml").write_text("old\n")
+        (tmp_path / "Makefile").write_text("quality:\n\told\n")
+        rc = init_project(tmp_path, only=["./.hyperi-ci.yaml"], seed_tag=False)
+        assert rc == 0
+        assert "language: python" in (tmp_path / ".hyperi-ci.yaml").read_text()
+        assert (tmp_path / "Makefile").read_text() == "quality:\n\told\n"
+        assert not (tmp_path / ".github").exists()
+        assert not (tmp_path / ".githooks").exists()
+
+    @pytest.mark.parametrize("name", ["ci.yml", "LICENSE", ""])
+    def test_only_rejects_an_unknown_output(self, tmp_path: Path, name: str) -> None:
+        (tmp_path / "pyproject.toml").write_text("[project]\n")
+        assert init_project(tmp_path, only=[name]) == 1
+        assert not (tmp_path / ".hyperi-ci.yaml").exists()
+
+    @pytest.mark.parametrize(
+        ("manifest", "body", "expected"),
+        [
+            ("pyproject.toml", '[project]\nname = "agent"\n', "agent"),
+            ("Cargo.toml", '[package]\nname = "grippo"\n', "grippo"),
+            ("pyproject.toml", "[project]\n", None),
+            ("pyproject.toml", "not toml [", None),
+        ],
+    )
+    def test_project_name_comes_from_the_manifest_before_the_directory(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        manifest: str,
+        body: str,
+        expected: str | None,
+    ) -> None:
+        """A worktree's directory carries the branch name, not the project's."""
+        monkeypatch.delenv("GITHUB_REPOSITORY", raising=False)
+        (tmp_path / manifest).write_text(body)
+        init_project(tmp_path, seed_tag=False)
+        header = (tmp_path / "Makefile").read_text().splitlines()[0]
+        assert header == f"# Project:   {expected or tmp_path.name}"
+
+    def test_project_name_comes_from_the_remote_first(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("GITHUB_REPOSITORY", "hyperi-io/hyperi-agent")
+        (tmp_path / "pyproject.toml").write_text('[project]\nname = "agent"\n')
+        init_project(tmp_path, seed_tag=False)
+        header = (tmp_path / "Makefile").read_text().splitlines()[0]
+        assert header == "# Project:   hyperi-agent"
 
     def test_language_override(self, tmp_path: Path) -> None:
         rc = init_project(tmp_path, language="rust")

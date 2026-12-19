@@ -117,6 +117,18 @@ def render(facts: RepoFacts) -> str:
     return f"{START}\n{' '.join(badges(facts))}\n{END}"
 
 
+def unmarked_row(readme: str) -> bool:
+    """Return True when a badge line sits before the first ``## `` heading, unmarked."""
+    if _BLOCK.search(readme):
+        return False
+    for line in readme.splitlines():
+        if line.startswith("## "):
+            return False
+        if line.lstrip().startswith("[!["):
+            return True
+    return False
+
+
 def refresh(readme: str, block: str) -> str:
     """Put ``block`` into ``readme``.
 
