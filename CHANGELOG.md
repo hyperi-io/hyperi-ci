@@ -3,6 +3,12 @@
 Rendered by CI and committed back at the end of a release -- do not edit by
 hand. Release notes also appear on the GitHub Releases page, one per tag.
 
+## [2.17.65](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.64...v2.17.65) (2026-12-19)
+
+### Bug Fixes
+
+* **quality:** flag a commit-msg hook pinned to an old Python ([b6e061a](https://github.com/hyperi-io/hyperi-ci/commit/b6e061a28a9b9fbdaf0e0378f88e877e374ae404))
+
 ## [2.17.64](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.63...v2.17.64) (2026-12-19)
 
 ### Bug Fixes
