@@ -13,7 +13,7 @@ between running and not, and the mode skips the ``--strict`` upgrade.
 import os
 from pathlib import Path
 
-from hyperi_ci.commit_range import DOC_SUFFIXES, SOURCE_SUFFIXES
+from hyperi_ci.commit_range import DOC_SUFFIXES, SOURCE_SUFFIXES, local_base
 from hyperi_ci.common import info, run_cmd, success
 from hyperi_ci.config import CIConfig
 from hyperi_ci.quality import findings as fdg
@@ -40,10 +40,16 @@ def classify(paths: list[str]) -> tuple[list[str], list[str]]:
     return source, docs
 
 
-def base_ref() -> str:
-    """Return the ref to diff against: the PR's base branch, else ``origin/HEAD``."""
+def base_ref(root: Path | None = None) -> str:
+    """Return the ref to diff against.
+
+    The PR's base branch, else :func:`hyperi_ci.commit_range.local_base`, else
+    ``origin/HEAD``.
+    """
     pr_base = os.environ.get("GITHUB_BASE_REF", "").strip()
-    return f"origin/{pr_base}" if pr_base else "origin/HEAD"
+    if pr_base:
+        return f"origin/{pr_base}"
+    return local_base(root) or "origin/HEAD"
 
 
 def changed_files(root: Path, base: str) -> list[str] | None:
@@ -77,7 +83,7 @@ def run(
         return 0
 
     root = Path(root or Path.cwd())
-    base = base_ref()
+    base = base_ref(root)
     paths = changed_files(root, base)
     if paths is None:
         info(f"  docs-touched: no comparison against {base} available - skipping")

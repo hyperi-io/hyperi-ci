@@ -178,7 +178,8 @@ def resolve_range(
     2. ``pull_request`` -> ``<base sha>..HEAD``.
     3. ``merge_group`` -> ``base_sha..head_sha`` from the payload, which is the
        squash commit the queue will fast-forward main to.
-    4. Local / unknown contexts: ``origin/main..HEAD``, then ``HEAD~20..HEAD``.
+    4. Local / unknown contexts: ``<base>..HEAD`` from :func:`local_base`,
+       then ``HEAD~20..HEAD``.
 
     A resolved-but-empty range returns ``(range, [], True)`` without falling
     through.
@@ -221,12 +222,49 @@ def resolve_range(
             # As for push: a fallback range would validate the wrong set.
             return None, [], False
 
-    for git_range in ("origin/main..HEAD", "HEAD~20..HEAD"):
+    base = local_base()
+    fallbacks = [f"{base}..HEAD"] if base else []
+    for git_range in [*fallbacks, "HEAD~20..HEAD"]:
         rc, commits = git_log([*walk, git_range])
         if rc == 0:
             return git_range, commits, True
 
     return None, [], False
+
+
+def local_base(root: Path | None = None) -> str | None:
+    """Return the ref nearest HEAD that marks where this branch's own work starts.
+
+    The candidates are every remote's ``HEAD``, ``main`` and ``master``,
+    whatever the remote is called, and the last ``v*`` tag, which exists only
+    once its commit shipped. The pick has the fewest commits up to HEAD.
+
+    Args:
+        root: Repository to ask. Defaults to the current directory.
+
+    Returns:
+        The ref, or None when no candidate resolves.
+    """
+    cwd = root if root is not None else Path.cwd()
+    refs = git_out(
+        [
+            "for-each-ref",
+            "--format=%(refname:short)",
+            "refs/remotes/*/HEAD",
+            "refs/remotes/*/main",
+            "refs/remotes/*/master",
+        ],
+        cwd,
+    ).splitlines()
+    tag = last_version_tag(cwd=cwd)
+    if tag:
+        refs.append(tag)
+    best: tuple[int, str] | None = None
+    for ref in refs:
+        count = git_out(["rev-list", "--count", f"{ref}..HEAD"], cwd)
+        if count.isdigit() and (best is None or int(count) < best[0]):
+            best = (int(count), ref)
+    return best[1] if best else None
 
 
 def is_release_worthy(project_dir: Path | None = None) -> tuple[bool, str]:

@@ -350,7 +350,7 @@ def stage_quality(language: str, config: CIConfig, *, local: bool = False) -> in
         return docs_rc
 
     # In CI the `commit-check` job validates messages and blocked words. A LOCAL
-    # `hyperi-ci check` has no such job, so it checks origin/main..HEAD here.
+    # `hyperi-ci check` has no such job, so it checks the branch's commits here.
     if local:
         with group("Commit message validation"):
             rc = commit_validation.run(config, local=True)
