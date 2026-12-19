@@ -455,13 +455,14 @@ build:
     # CARGO_TARGET_<TRIPLE>_RUSTFLAGS after the runner's own flags. maturin
     # wheels stay baseline. A cargo config setting another target-cpu for the
     # triple keeps it. An app needs scalo::require_cpu_floor!() in main, or an
-    # older CPU dies on SIGILL instead of a clear exit. A crate with no scalo
-    # dependency sets enabled: false or prints the refusal line itself. `check` runs each
-    # packaged floor binary under qemu-x86_64: blocking, warn or disabled.
-    # A binary for any x86_64 host sets enabled: false.
+    # older CPU dies on SIGILL instead of a clear exit. `enabled: auto` floors
+    # only a repo whose Cargo.lock links scalo. `true` floors every repo, and
+    # then a crate without scalo prints the refusal line itself. `false` builds
+    # for any x86_64 host. `check` runs each packaged floor binary under
+    # qemu-x86_64: blocking, warn or disabled.
     # docs/languages/rust.md#cpu-floor
     cpu_floor:
-      enabled: true
+      enabled: auto
       rustflags: ["-C", "target-cpu=x86-64-v3", "-C", "target-feature=+pclmulqdq"]
       targets: [x86_64-unknown-linux-gnu, x86_64-unknown-linux-musl]
       check: blocking

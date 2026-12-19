@@ -163,9 +163,9 @@ Leaving it out, or passing 0, keeps 135. A GitHub-hosted runner stops a job at 3
 
 ## CPU floor
 
-`build.rust.cpu_floor`, on by default, builds x86_64 Linux at `-C target-cpu=x86-64-v3 -C target-feature=+pclmulqdq` in every Rust stage. That's AVX2, BMI2, FMA and carry-less multiply, the SIMD paths sonic-rs picks at compile time. The binary then needs Intel Haswell (2013) or AMD Excavator (2015) and later, EPYC 7001 (2017) on servers. A VM needs a CPU type that passes AVX2 through: `host`, `x86-64-v3`, or VMware EVC at Haswell or later, never the default `kvm64` or `qemu64`.
+`build.rust.cpu_floor` builds x86_64 Linux at `-C target-cpu=x86-64-v3 -C target-feature=+pclmulqdq` in every Rust stage. That's AVX2, BMI2, FMA and carry-less multiply, the SIMD paths sonic-rs picks at compile time. The binary then needs Intel Haswell (2013) or AMD Excavator (2015) and later, EPYC 7001 (2017) on servers. A VM needs a CPU type that passes AVX2 through: `host`, `x86-64-v3`, or VMware EVC at Haswell or later, never the default `kvm64` or `qemu64`.
 
-A binary that must run on any x86_64 host opts out:
+The default, `enabled: auto`, turns it on only where `Cargo.lock` has a `scalo` package, because scalo's guard prints the refusal the check expects. A crate without scalo builds for any x86_64 CPU with no config. `enabled: true` floors every repo, and `enabled: false` turns it off for a scalo app too:
 
 ```yaml
 build:
@@ -179,7 +179,7 @@ build:
 - `RUSTFLAGS` or `CARGO_ENCODED_RUSTFLAGS` in the environment turns off every target rustflag, the floor included, with a warning.
 - maturin wheels stay baseline. No manylinux tag can say x86-64-v3, so pip would install a floor wheel on an older CPU.
 - Each floored binary puts `scalo::require_cpu_floor!();` at item level in its `main.rs` (scalo 2.14.48 or later). Without it an older CPU dies on SIGILL with no message. With it the binary prints the floor and exits 1.
-- A crate with no scalo dependency (its `Cargo.lock` has no `scalo` package) can't use the macro. It sets `enabled: false` to build for any x86_64 CPU, or `check: warn`, or prints the refusal line below and exits 1 on its own. The check's error names these options for such a crate.
+- A crate with no scalo dependency can't use the macro, so `auto` leaves it unfloored. One that sets `enabled: true` prints the refusal line below and exits 1 on its own, or sets `check: warn`. The check's error names these options for such a crate.
 
 ## CPU floor check
 
