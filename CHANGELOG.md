@@ -3,6 +3,12 @@
 Rendered by CI and committed back at the end of a release -- do not edit by
 hand. Release notes also appear on the GitHub Releases page, one per tag.
 
+## [2.17.66](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.65...v2.17.66) (2026-12-19)
+
+### Bug Fixes
+
+* **rust:** lint bench crates that default-members leaves out ([312ce19](https://github.com/hyperi-io/hyperi-ci/commit/312ce19dad0952e69a0e3cf00b0870bd003ecc97))
+
 ## [2.17.65](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.64...v2.17.65) (2026-12-19)
 
 ### Bug Fixes
