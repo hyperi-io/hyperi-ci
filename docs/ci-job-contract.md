@@ -91,23 +91,20 @@ Main plus an explicit release remains the ONLY path to PyPI, crates.io, R2 and G
 
 ```mermaid
 flowchart LR
-    E["GitHub event"] --> P["plan"]
-    P --> WP{will-release?}
-    WP -->|true| RB["run-build=true<br/>run-checks=true"]
-    WP -->|false| PR{pull_request?}
-    PR -->|true| PC{changed any file<br/>outside docs?}
-    PC -->|true| RC["run-checks=true<br/>run-build=false"]
-    PC -->|false| SK
-    PR -->|false| RW{release-worthy<br/>push to main?}
-    RW -->|true| RCA["run-checks=true<br/>run-build=false<br/>run-arm64-check=true<br/>arm64 leg only"]
-    RW -->|false| CC{changed any file<br/>outside docs?}
-    CC -->|true| RC
-    CC -->|false| SK["everything skips<br/>(plan only)"]
-    style RB fill:#dcfce7,color:#000
-    style RC fill:#fef3c7,color:#000
-    style RCA fill:#fef3c7,color:#000
-    style SK fill:#fee2e2,color:#000
+    accTitle: L4 Detail -- Run gates
+    accDescr: The plan job sets the run gates for each event. A release runs checks and build. A release-worthy push to main runs checks and the arm64 leg. Any other push or pull request runs checks when it changed code, and only the plan job when it changed docs alone.
+    w{"Release?"} -->|yes| rb["Checks and build"]
+    w -->|no| rw{"Worthy push<br/>to main?"}
+    rw -->|yes| ra["Checks and arm64 leg"]
+    rw -->|no| cc{"Code<br/>changed?"}
+    cc -->|yes| rc["Checks only"]
+    cc -->|no| sk["Plan only"]
+    class w,rw,cc decision
+    classDef default fill:#F8FAFC,stroke:#64748B,stroke-width:1px,color:#0F172A
+    classDef decision fill:#FCF1D6,stroke:#9A6700,stroke-width:1px,color:#3D2A00
 ```
+
+*Figure 1. L4 Detail -- Run gates.* Up: [L2 Services -- hyperi-ci](README.md).
 
 ## What runs when
 
