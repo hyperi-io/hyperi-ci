@@ -104,7 +104,7 @@ def test_config_target_cpu_reads_cargo_home(repo: Path) -> None:
 @pytest.mark.parametrize(
     ("config", "extra_env", "repo_cpu", "expected"),
     [
-        (CIConfig(_raw={}), {}, None, {GNU: FLOOR, MUSL: FLOOR}),
+        (CIConfig(_raw={}), {}, None, {}),
         (_config(enabled=False), {}, None, {}),
         (_config(), {}, None, {GNU: FLOOR, MUSL: FLOOR}),
         (_config(), {"RUSTFLAGS": "-C opt-level=3"}, None, {}),
@@ -126,7 +126,7 @@ def test_config_target_cpu_reads_cargo_home(repo: Path) -> None:
         (_config(targets="gnu"), {}, None, {GNU: FLOOR, MUSL: FLOOR}),
     ],
     ids=[
-        "shipped-on",
+        "shipped-auto-no-lock",
         "off",
         "on",
         "rustflags-env",
@@ -153,6 +153,48 @@ def test_floor_for(
             f'[target.{GNU}]\nrustflags = ["-C", "target-cpu={repo_cpu}"]\n',
         )
     assert floor_for(config, _environ(repo, **extra_env), repo) == expected
+
+
+_SCALO_LOCK = 'version = 4\n\n[[package]]\nname = "scalo"\nversion = "2.40.0"\n'
+_OTHER_LOCK = 'version = 4\n\n[[package]]\nname = "scalo-macros"\nversion = "1.0.0"\n'
+
+
+@pytest.mark.parametrize(
+    ("enabled", "lock", "expected"),
+    [
+        ("auto", _SCALO_LOCK, {GNU: FLOOR, MUSL: FLOOR}),
+        ("auto", _OTHER_LOCK, {}),
+        ("auto", "not = [toml", {}),
+        ("auto", None, {}),
+        (True, _OTHER_LOCK, {GNU: FLOOR, MUSL: FLOOR}),
+        (False, _SCALO_LOCK, {}),
+        ("yes", _SCALO_LOCK, {}),
+    ],
+    ids=[
+        "auto-links-scalo",
+        "auto-without-scalo",
+        "auto-bad-lock",
+        "auto-no-lock",
+        "true-floors-without-scalo",
+        "false-wins-over-scalo",
+        "unknown-value-is-off",
+    ],
+)
+def test_auto_floors_only_a_scalo_build(
+    repo: Path, enabled: object, lock: str | None, expected: dict[str, str]
+) -> None:
+    if lock is not None:
+        _write(repo / "Cargo.lock", lock)
+    config = _config(enabled=enabled)
+    assert floor_for(config, _environ(repo), repo) == expected
+
+
+def test_the_shipped_default_is_auto(repo: Path) -> None:
+    _write(repo / "Cargo.lock", _SCALO_LOCK)
+    assert floor_for(CIConfig(_raw={}), _environ(repo), repo) == {
+        GNU: FLOOR,
+        MUSL: FLOOR,
+    }
 
 
 @pytest.mark.parametrize("runner", [None, MOLD], ids=["no-runner-value", "arc-mold"])
@@ -361,7 +403,7 @@ def test_floor_problems_without_scalo_names_the_config(
     problems = cpu_floor.floor_problems(str(qemu), tmp_path / "app", scalo=False)
     assert len(problems) == 1
     assert "scalo::" not in problems[0]
-    assert "build.rust.cpu_floor.enabled: false" in problems[0]
+    assert "build.rust.cpu_floor.enabled: auto" in problems[0]
     assert "build.rust.cpu_floor.check: warn" in problems[0]
 
 

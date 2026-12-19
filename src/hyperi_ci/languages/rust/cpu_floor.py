@@ -37,6 +37,7 @@ from hyperi_ci.languages.rust._jobs import cargo_config_files
 from hyperi_ci.native_deps import apt_install
 
 _KEY = "build.rust.cpu_floor"
+_AUTO = "auto"
 _CHECK_MODES = ("blocking", "warn", "disabled")
 
 # Every scalo::require_cpu_floor!() refusal prints this line, which scalo keeps stable.
@@ -185,11 +186,17 @@ def floor_for(
     Returns:
         Empty when the floor is off, or when ``RUSTFLAGS`` or
         ``CARGO_ENCODED_RUSTFLAGS`` is set, since cargo then reads no target
-        rustflags at all.
+        rustflags at all. ``enabled: auto`` is off unless Cargo.lock links scalo,
+        the only crate whose guard prints the refusal the check expects.
 
     """
-    if config.setting(f"{_KEY}.enabled") is not True:
-        info(f"cpu floor: off, {_KEY}.enabled is not true")
+    enabled = config.setting(f"{_KEY}.enabled")
+    if enabled == _AUTO and not links_scalo(cwd):
+        info(f"cpu floor: off, {_KEY}.enabled is auto and Cargo.lock has no scalo")
+        _warn_floor_off_on_raised_userland()
+        return {}
+    if enabled is not True and enabled != _AUTO:
+        info(f"cpu floor: off, {_KEY}.enabled is {enabled!r}")
         _warn_floor_off_on_raised_userland()
         return {}
     for name in ("CARGO_ENCODED_RUSTFLAGS", "RUSTFLAGS"):
@@ -519,7 +526,7 @@ def _guard_hint(scalo: bool) -> str:
         )
     return (
         f"It has no scalo dependency, so nothing prints that line. Set {_KEY}.enabled: "
-        f"false to build for any x86_64 CPU, or {_KEY}.check: warn to keep the floor "
+        f"auto to build for any x86_64 CPU, or {_KEY}.check: warn to keep the floor "
         "unchecked, or have main print the line and exit 1 on a CPU below the floor"
     )
 
