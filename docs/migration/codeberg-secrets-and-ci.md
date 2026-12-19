@@ -86,9 +86,9 @@ Forgejo keeps adding org-level access controls. Re-check the missing "selected r
 
 The highest-stakes item. This boundary stops hyperi-ci (public) seeing `R2_SECRET_ACCESS_KEY` on a fork PR, and Forgejo has no org-tier equivalent. We need all three of these:
 
-- **Move each "private only" org secret down to the repos that need it**, driven from `secrets-access.yaml`. More keys to rotate, but a leak reaches only those repos.
-- **Per-project tokens scoped by the registry**, so a leak reaches one project's namespace. Not yet applied everywhere.
-- **Publish jobs only on protected branches and tags**, behind Forgejo environment rules, so a fork PR job never runs with the secret attached.
+- Move each "private only" org secret down to the repos that need it, driven from `secrets-access.yaml`. More keys to rotate, but a leak reaches only those repos.
+- Per-project tokens scoped by the registry, so a leak reaches one project's namespace. Not yet applied everywhere.
+- Publish jobs only on protected branches and tags, behind Forgejo environment rules, so a fork PR job never runs with the secret attached.
 
 ### 2. GitHub App replacement
 
@@ -129,7 +129,7 @@ This rules out a clean cutover. Once one consumer points at the Codeberg copy, e
 ```mermaid
 flowchart TB
     accTitle: L4 Detail -- Secrets migration phases
-    accDescr: The secrets move in eight phases: inventory, trace to OpenBao, a SecretBackend abstraction, a token broker, a dual-run canary, a .github and .forgejo generator, repo-by-repo cutover, then rotating every secret and turning the GitHub side off.
+    accDescr: The secrets move in eight phases. They are inventory, trace to OpenBao, a SecretBackend abstraction, a token broker, a dual-run canary, a .github and .forgejo generator, repo-by-repo cutover, then rotating every secret and turning the GitHub side off.
     subgraph map["Prepare"]
         direction LR
         p0["0 Inventory"] --> p1["1 Trace to<br/>OpenBao"]

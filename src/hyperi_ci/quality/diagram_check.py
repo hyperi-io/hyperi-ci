@@ -7,14 +7,16 @@
 """Mermaid diagrams against the HyperI diagram standard, ``warn`` by default.
 
 The rules live in merrow, run through uvx at the versions.yaml pin with
-``merrow diagram lint --no-render --json``, which needs no browser. A
-``quality.ignore`` entry with ``tool: diagram-check`` names a page to leave out.
+``merrow diagram lint --no-render --json``, which needs no browser. Inside the
+merrow repo it runs that checkout's merrow, so a rule change checks its own docs.
+A ``quality.ignore`` entry with ``tool: diagram-check`` names a page to leave out.
 """
 
 import json
 import re
 import shutil
 import subprocess
+import tomllib
 from pathlib import Path
 
 from hyperi_ci.common import info
@@ -55,6 +57,30 @@ def parse(output: str, root: Path) -> list[fdg.Finding]:
     return found
 
 
+def _own_merrow(root: Path) -> Path | None:
+    """Return the merrow checkout ``root`` sits in, else None."""
+    for directory in (root, *root.resolve().parents):
+        pyproject = directory / "pyproject.toml"
+        if not pyproject.is_file():
+            continue
+        try:
+            data = tomllib.loads(pyproject.read_text(encoding="utf-8"))
+        except (OSError, tomllib.TOMLDecodeError):
+            return None
+        return directory if data.get("project", {}).get("name") == "merrow" else None
+    return None
+
+
+def _merrow_cmd(root: Path) -> list[str]:
+    """Return the merrow to run: the checkout's own in merrow, else the pin."""
+    own = _own_merrow(root)
+    if own is not None and shutil.which("uv"):
+        return ["uv", "run", "--project", str(own), "merrow"]
+    return resolve_tool_cmd(
+        ["merrow"], via="uvx", spec=f"merrow=={tool_version('merrow')}"
+    )
+
+
 def run(
     files: list[Path],
     config: CIConfig,
@@ -79,9 +105,7 @@ def run(
     if not pages:
         info("  diagram-check: no mermaid diagrams - skipping")
         return 0
-    cmd = resolve_tool_cmd(
-        ["merrow"], via="uvx", spec=f"merrow=={tool_version('merrow')}"
-    )
+    cmd = _merrow_cmd(root)
     if cmd == ["merrow"] and not shutil.which("merrow"):
         return missing_tool("merrow", mode)
 

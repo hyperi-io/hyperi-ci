@@ -133,7 +133,7 @@ The legacy `release.target` field (`internal` / `oss` / `both`) and the `publish
 ```mermaid
 flowchart LR
     accTitle: L4 Detail -- Publish destinations
-    accDescr: A release publishes each artefact to its open registry: PyPI, crates.io, npm, GHCR and GitHub Releases. A GA Rust or Go binary also goes to Cloudflare R2, and a pre-GA one to GitHub Releases only.
+    accDescr: A release publishes each artefact to its open registry, which is PyPI, crates.io, npm, GHCR or GitHub Releases. A GA Rust or Go binary also goes to Cloudflare R2, and a pre-GA one to GitHub Releases only.
     pub["Release"] --> reg["PyPI, crates.io,<br/>npm, GHCR"]
     pub --> ga{"GA binary?"}
     ga -->|yes| r2["Releases<br/>and R2"]
