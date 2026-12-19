@@ -10,6 +10,7 @@ import pytest
 
 from hyperi_ci import common
 from hyperi_ci.quality import deprecated_files as dep
+from hyperi_ci.versions import runtime_version
 
 
 def test_table_loads_and_lists_releaserc_yaml() -> None:
@@ -129,3 +130,56 @@ def test_releaserc_is_live_when_a_workflow_runs_its_own_release(
         "jobs:\n  r:\n    steps:\n" + workflow, encoding="utf-8"
     )
     assert (".releaserc.json" in dep.scan(tmp_path)) is warned
+
+
+_FLOOR = runtime_version("python")
+
+
+@pytest.mark.parametrize(
+    ("uvx_line", "expected"),
+    [
+        pytest.param(f"uvx --python {_FLOOR} hyperi-ci check-commit", None, id="floor"),
+        pytest.param("uvx --python 3.14 hyperi-ci check-commit", "3.14", id="old-pin"),
+        pytest.param("uvx --python=3.13 hyperi-ci check-commit", "3.13", id="equals"),
+        pytest.param("uvx hyperi-ci check-commit", "none", id="unpinned"),
+        pytest.param("hyperi-ci check-commit", None, id="no-uvx"),
+    ],
+)
+def test_stale_commit_hook_names_an_old_uvx_pin(
+    tmp_path: Path, uvx_line: str, expected: str | None
+) -> None:
+    """An old pin resolves an old hyperi-ci, which checks commits by old rules."""
+    hook = tmp_path / ".githooks" / "commit-msg"
+    hook.parent.mkdir()
+    hook.write_text(
+        "elif command -v uvx >/dev/null 2>&1; then\n"
+        f'    {uvx_line} "$1"\n'
+        'echo "hyperi-ci not found"\n',
+        encoding="utf-8",
+    )
+    assert dep.stale_commit_hook(tmp_path) == expected
+
+
+def test_no_commit_hook_is_not_stale(tmp_path: Path) -> None:
+    assert dep.stale_commit_hook(tmp_path) is None
+
+
+def test_scan_flags_a_stale_commit_hook(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    said: list[str] = []
+    hook = tmp_path / ".githooks" / "commit-msg"
+    hook.parent.mkdir()
+    hook.write_text('uvx --python 3.14 hyperi-ci check-commit "$1"\n')
+    monkeypatch.setattr(common, "is_github_actions", lambda: False)
+    monkeypatch.setattr(common, "warn", said.append)
+    assert dep.scan(tmp_path) == [".githooks/commit-msg"]
+    assert "init --only .githooks/commit-msg" in said[0]
+
+
+def test_the_hook_init_writes_is_not_stale(tmp_path: Path) -> None:
+    from hyperi_ci.init import init_project
+
+    (tmp_path / "pyproject.toml").write_text("[project]\n")
+    init_project(tmp_path, only=[dep.COMMIT_HOOK])
+    assert dep.stale_commit_hook(tmp_path) is None
