@@ -6,9 +6,9 @@
 # Copyright: (c) 2026 HYPERI PTY LIMITED
 """The README badge row ``init`` writes and refreshes.
 
-One row of flat shields, at most six, in a fixed order: CI status, version,
-licence, toolchain floor and docs.rs for a library, then OpenSSF Scorecard on
-a public repo. A private repo gets the CI status badge alone, because a
+One row of flat shields in a fixed order: CI status, version, licence, then
+toolchain floor and docs.rs for a library. A private repo gets the CI status
+badge alone, because a
 shields.io badge reads the repo's public metadata and shows nothing useful
 for a private one. The row sits between :data:`START` and :data:`END`, so a
 refresh replaces it and touches nothing else in the README.
@@ -19,7 +19,6 @@ from dataclasses import dataclass
 
 START = "<!-- BADGES:START -->"
 END = "<!-- BADGES:END -->"
-_CAP = 6
 _SHIELDS = "https://img.shields.io"
 _BLOCK = re.compile(re.escape(START) + r".*?" + re.escape(END), re.DOTALL)
 _H1 = re.compile(r"^# .*$", re.MULTILINE)
@@ -59,7 +58,7 @@ def _badge(alt: str, image: str, link: str) -> str:
 
 
 def badges(facts: RepoFacts) -> list[str]:
-    """Return the badges for ``facts``, in order, at most six."""
+    """Return the badges for ``facts``, in order."""
     slug = f"{facts.owner}/{facts.repo}"
     home = f"https://github.com/{slug}"
     row = [
@@ -110,16 +109,6 @@ def badges(facts: RepoFacts) -> list[str]:
                 f"{home}/blob/main/pyproject.toml",
             )
         )
-    row.append(
-        _badge(
-            "OpenSSF Scorecard",
-            f"https://api.scorecard.dev/projects/github.com/{slug}/badge",
-            f"https://scorecard.dev/viewer/?uri=github.com/{slug}",
-        )
-    )
-    # Scorecard outranks docs.rs at the cap: drop from the end of the middle.
-    while len(row) > _CAP:
-        row.pop(-2)
     return row
 
 
