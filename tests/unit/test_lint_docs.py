@@ -852,6 +852,55 @@ class TestDiagramCheck:
         else:
             assert "--project" not in cmd
 
+    @pytest.mark.parametrize(
+        ("env", "render"),
+        [
+            ({"GITHUB_EVENT_NAME": "push", "GITHUB_REF": "refs/heads/main"}, True),
+            ({"GITHUB_EVENT_NAME": "workflow_dispatch"}, True),
+            ({"GITHUB_EVENT_NAME": "push", "HYPERCI_RELEASE_MODE": "true"}, True),
+            ({"GITHUB_EVENT_NAME": "pull_request", "GITHUB_REF": "refs/pull/9"}, False),
+            ({"GITHUB_EVENT_NAME": "push", "GITHUB_REF": "refs/heads/fix/x"}, False),
+            (
+                {"GITHUB_EVENT_NAME": "merge_group", "GITHUB_REF": "refs/heads/main"},
+                False,
+            ),
+            ({}, False),
+        ],
+        ids=[
+            "main-push",
+            "dispatch",
+            "release-flag",
+            "pr",
+            "branch-push",
+            "queue",
+            "bare",
+        ],
+    )
+    def test_only_a_main_push_or_release_renders(
+        self, env: dict[str, str], render: bool
+    ) -> None:
+        assert diagram_check.renders({"GITHUB_ACTIONS": "true", **env}) is render
+
+    def test_a_local_run_never_renders(self) -> None:
+        local = {"GITHUB_EVENT_NAME": "push", "GITHUB_REF": "refs/heads/main"}
+        assert diagram_check.renders(local) is False
+
+    @pytest.mark.parametrize("own", [True, False], ids=["merrow-repo", "pinned"])
+    def test_a_render_brings_the_render_extra(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, own: bool
+    ) -> None:
+        if own:
+            (tmp_path / "pyproject.toml").write_text(
+                '[project]\nname = "merrow"\n', encoding="utf-8"
+            )
+        monkeypatch.setattr(diagram_check.shutil, "which", lambda _name: "/bin/uv")
+        cmd = diagram_check._merrow_cmd(tmp_path, render=True)
+        assert (
+            ("--extra" in cmd and "render" in cmd)
+            if own
+            else any("merrow[render]==" in part for part in cmd)
+        )
+
     def test_it_skips_pages_without_mermaid(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

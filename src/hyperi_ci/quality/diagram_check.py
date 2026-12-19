@@ -7,16 +7,21 @@
 """Mermaid diagrams against the HyperI diagram standard, ``warn`` by default.
 
 The rules live in merrow, run through uvx at the versions.yaml pin with
-``merrow diagram lint --no-render --json``, which needs no browser. Inside the
-merrow repo it runs that checkout's merrow, so a rule change checks its own docs.
-A ``quality.ignore`` entry with ``tool: diagram-check`` names a page to leave out.
+``merrow diagram lint --json``. A CI run on a main push or a release renders
+each diagram in a headless browser, so width and height are checked. Everything
+else, PRs and local runs included, passes ``--no-render`` and needs no browser.
+Inside the merrow repo it runs that checkout's merrow, so a rule change checks
+its own docs. A ``quality.ignore`` entry with ``tool: diagram-check`` names a
+page to leave out.
 """
 
 import json
+import os
 import re
 import shutil
 import subprocess
 import tomllib
+from collections.abc import Mapping
 from pathlib import Path
 
 from hyperi_ci.common import info
@@ -24,6 +29,7 @@ from hyperi_ci.config import CIConfig
 from hyperi_ci.languages.quality_common import resolve_tool_cmd, resolve_tool_mode
 from hyperi_ci.quality import findings as fdg
 from hyperi_ci.quality.ignores import for_tool, load_ignores
+from hyperi_ci.release_mode import is_release_mode
 from hyperi_ci.tools import missing_tool
 from hyperi_ci.versions import tool_version
 
@@ -71,13 +77,32 @@ def _own_merrow(root: Path) -> Path | None:
     return None
 
 
-def _merrow_cmd(root: Path) -> list[str]:
-    """Return the merrow to run: the checkout's own in merrow, else the pin."""
+def renders(env: Mapping[str, str] | None = None) -> bool:
+    """Return True for a CI run on a main push or a release, the runs that render.
+
+    A PR stays source-only, so the render's minutes are spent once a change lands.
+    """
+    e = os.environ if env is None else env
+    if e.get("GITHUB_ACTIONS") != "true":
+        return False
+    if is_release_mode(env=e):
+        return True
+    main_push = e.get("GITHUB_REF") == "refs/heads/main"
+    return e.get("GITHUB_EVENT_NAME") == "push" and main_push
+
+
+def _merrow_cmd(root: Path, *, render: bool = False) -> list[str]:
+    """Return the merrow to run: the checkout's own in merrow, else the pin.
+
+    ``render`` adds merrow's ``render`` extra, which brings the browser driver.
+    """
     own = _own_merrow(root)
     if own is not None and shutil.which("uv"):
-        return ["uv", "run", "--project", str(own), "merrow"]
+        extra = ["--extra", "render"] if render else []
+        return ["uv", "run", "--project", str(own), *extra, "merrow"]
+    name = "merrow[render]" if render else "merrow"
     return resolve_tool_cmd(
-        ["merrow"], via="uvx", spec=f"merrow=={tool_version('merrow')}"
+        ["merrow"], via="uvx", spec=f"{name}=={tool_version('merrow')}"
     )
 
 
@@ -88,7 +113,7 @@ def run(
     root: Path | None = None,
     sarif_path: str | Path | None = None,
 ) -> int:
-    """Run merrow's source pass over ``files`` and return the exit code."""
+    """Run merrow over ``files``, rendered where :func:`renders` says, and return the exit code."""
     mode = resolve_tool_mode("diagram_check", config, default="warn")
     if mode == "disabled":
         info("  diagram-check: disabled")
@@ -105,12 +130,16 @@ def run(
     if not pages:
         info("  diagram-check: no mermaid diagrams - skipping")
         return 0
-    cmd = _merrow_cmd(root)
+    render = renders()
+    cmd = _merrow_cmd(root, render=render)
     if cmd == ["merrow"] and not shutil.which("merrow"):
         return missing_tool("merrow", mode)
 
-    info(f"  diagram-check: {len(pages)} page(s) with mermaid...")
-    cmd += ["diagram", "lint", "--no-render", "--json"]
+    how = "rendered" if render else "source only"
+    info(f"  diagram-check: {len(pages)} page(s) with mermaid, {how}...")
+    cmd += ["diagram", "lint", "--json"]
+    if not render:
+        cmd.append("--no-render")
     cmd += [fdg.relpath(page, root) for page in pages]
 
     def parsed(result: subprocess.CompletedProcess[str]) -> list[fdg.Finding]:
