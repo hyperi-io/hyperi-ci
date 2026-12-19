@@ -505,13 +505,18 @@ runs:
       # The range comes from the push event payload, never origin/main..HEAD, which
       # is EMPTY right after a push to main (issue #52). The helpers read the
       # payload themselves, so no commit message is read as shell.
+      #
+      # A pull request asks only what it changed: a docs-only PR skips quality,
+      # test and the branch build, as a docs-only merge to main does.
       id: worthy
-      if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+      if: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'pull_request' }}
       shell: bash
       run: |
         set -euo pipefail
-        worthy=$(python3 "$GITHUB_ACTION_PATH/release_worthy.py")
-        echo "release-worthy=$worthy" >> "$GITHUB_OUTPUT"
+        if [[ "$GITHUB_EVENT_NAME" == "push" ]]; then
+          worthy=$(python3 "$GITHUB_ACTION_PATH/release_worthy.py")
+          echo "release-worthy=$worthy" >> "$GITHUB_OUTPUT"
+        fi
         python3 "$GITHUB_ACTION_PATH/touched_files.py"
 
     - name: Derive gate outputs
@@ -551,6 +556,13 @@ runs:
         fi
         echo "prerelease=$prerelease" >> "$GITHUB_OUTPUT"
 
+        # A pull_request that changed only docs checks and builds nothing. An
+        # empty answer means the changed-files step never wrote one, so it runs.
+        code_pr=false
+        if [[ "$event_name" == "pull_request" && "${code_changed:-true}" == "true" ]]; then
+          code_pr=true
+        fi
+
         # run-build: publish runs always; an opted-in pull_request also
         # builds (branch-mode decision 2 -- PRs validate the FULL pipeline
         # incl. container; whether that container is pushed as a dev
@@ -566,22 +578,17 @@ runs:
           run_build=true
         elif [[ "$event_name" == "workflow_dispatch" ]]; then
           run_build=true
-        elif [[ "$event_name" == "pull_request" && "$branch_build" == "true" ]]; then
+        elif [[ "$code_pr" == "true" && "$branch_build" == "true" ]]; then
           run_build=true
         else
           run_build=false
         fi
 
-        # run-checks: a publish run, a PR, a merge queue entry, a dispatch, a
-        # schedule -- and a merge to main that CARRIES a release, whether or
-        # not this run is the one that ships it (issue #124), or that changed
-        # any file outside docs and repo metadata, whatever its commit type
-        # (issue #96). A queue entry is the commit main fast-forwards to, and a
-        # skipped required check counts as passing, so without it a queue
-        # merges untested (issue #468). run-build deliberately stays
-        # publish-only: compiling a commit nothing ships is the red line the
-        # doctrine draws, so a schedule or a queue entry builds nothing.
-        if [[ "$will_publish" == "true" || "$event_name" == "pull_request" || "$event_name" == "merge_group" || "$event_name" == "workflow_dispatch" || "$event_name" == "schedule" || "$release_worthy" == "true" || "$code_changed" == "true" ]]; then
+        # run-checks: a publish run, a merge queue entry (issue #468), a
+        # dispatch, a schedule, a merge to main carrying a release (issue #124),
+        # and a PR or merge to main that changed a file outside docs (issue #96).
+        # A schedule or a queue entry still builds nothing.
+        if [[ "$will_publish" == "true" || "$code_pr" == "true" || "$event_name" == "merge_group" || "$event_name" == "workflow_dispatch" || "$event_name" == "schedule" || "$release_worthy" == "true" || "$code_changed" == "true" ]]; then
           run_checks=true
         else
           run_checks=false
@@ -612,6 +619,8 @@ runs:
         # act on it.
         if [[ "$run_checks" != "true" && "$event_name" == "push" && "$git_ref" == "refs/heads/main" ]]; then
           echo "::notice::$summary -- quality and test did NOT run on this merge to main: ${touched:-no changed-files answer}. A skipped gate is not a passing gate."
+        elif [[ "$run_checks" != "true" && "$event_name" == "pull_request" ]]; then
+          echo "::notice::$summary -- quality and test did NOT run on this pull request: ${touched:-no changed-files answer}."
         else
           echo "::notice::$summary"
         fi

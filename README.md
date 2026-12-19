@@ -165,7 +165,7 @@ A plain `hyperi-ci push` ships nothing and builds nothing -- `run-build` is
 release-only, so no cargo compile and no container job runs at all. Quality
 and test run when the pushed range is release-worthy (it carries a `feat:`,
 `fix:` or `perf:`) or changed any file outside docs, and skip entirely when
-it changed only docs ([ci-job-contract.md](docs/ci-job-contract.md#what-a-skipped-check-means-on-main)).
+it changed only docs ([ci-job-contract.md](docs/ci-job-contract.md#what-a-skipped-check-means)).
 
 So the default state of `main` is "landed, and tested if it touched
 code" -- not "built and ready to ship". You release explicitly by

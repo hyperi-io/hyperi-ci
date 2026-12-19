@@ -720,6 +720,45 @@ class TestTouchesCode:
         assert touched is True
         assert path in reason
 
+    @pytest.mark.parametrize(
+        ("pr_files", "base_moved_on", "expected"),
+        [
+            ({"docs/guide.md": "x\n", "README.md": "x\n"}, False, False),
+            ({"docs/guide.md": "x\n"}, True, False),
+            ({"docs/guide.md": "x\n", "src/app.py": "x = 1\n"}, False, True),
+        ],
+        ids=["docs-only", "docs-only-after-base-took-code", "code"],
+    )
+    def test_a_pull_request_is_judged_on_its_own_changes(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        pr_files: dict[str, str],
+        base_moved_on: bool,
+        expected: bool,
+    ) -> None:
+        # A stale base sha diffed two-dot against the merge ref would count
+        # the base branch's own later code as the PR's.
+        repo = init_repo(tmp_path, branch="main")
+        base = _commit_files(repo, "chore: seed", {"seed.txt": "seed\n"})
+        git(repo, "checkout", "-q", "-b", "feature")
+        head = _commit_files(repo, "docs: the guide", pr_files)
+        if base_moved_on:
+            git(repo, "checkout", "-q", "main")
+            _commit_files(repo, "fix: code", {"src/lib.py": "y = 2\n"})
+            git(repo, "merge", "-q", "--no-ff", "-m", "merge feature", "feature")
+        payload = tmp_path / "event.json"
+        payload.write_text(
+            json.dumps({"pull_request": {"base": {"sha": base}, "head": {"sha": head}}})
+        )
+        monkeypatch.chdir(repo)
+        monkeypatch.setenv("GITHUB_EVENT_NAME", "pull_request")
+        monkeypatch.setenv("GITHUB_EVENT_PATH", str(payload))
+
+        touched, reason = touches_code()
+        assert touched is expected
+        assert "src/lib.py" not in reason
+
 
 @pytest.mark.parametrize(
     ("path", "harmless"),

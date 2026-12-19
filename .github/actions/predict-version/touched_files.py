@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 # Project:   HyperI CI
 # File:      .github/actions/predict-version/touched_files.py
-# Purpose:   Write whether the pushed range changed anything but docs
+# Purpose:   Write whether the push or pull request changed anything but docs
 #
 # License:   BUSL-1.1 - HYPERI PTY LIMITED
 # Copyright: (c) 2026 HYPERI PTY LIMITED
 """Write ``code-changed`` and ``touched`` to ``$GITHUB_OUTPUT``.
 
-``code-changed`` is ``true`` when the pushed range changed any file outside
+``code-changed`` is ``true`` when the push or pull request changed any file outside
 docs, images and repo metadata, so a ``chore:`` merge that edits code runs
 quality and test (issue #96). ``touched`` is the one line saying why, which the
 gate's skipped-checks notice quotes. The decision is

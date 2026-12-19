@@ -900,13 +900,14 @@ class TestMainOnlyPublishGate:
             "derive must set run_checks for a validate-only dispatch"
         )
 
-    def test_a_skipped_gate_on_main_is_a_notice(self) -> None:
-        """A non-release merge skips by design; a warning there is noise."""
+    def test_a_skipped_gate_is_a_notice(self) -> None:
+        """A docs-only merge or PR skips by design; a warning there is noise."""
         path = ACTIONS_DIR / "predict-version" / "action.yml"
         action = yaml.safe_load(path.read_text(encoding="utf-8"))
         derive = next(s for s in action["runs"]["steps"] if s.get("id") == "derive")
-        [line] = [ln for ln in str(derive["run"]).splitlines() if "did NOT run" in ln]
-        assert "::notice::" in line
+        lines = [ln for ln in str(derive["run"]).splitlines() if "did NOT run" in ln]
+        assert len(lines) == 2
+        assert all("::notice::" in line for line in lines)
 
 
 class TestReleaseWorthyGate:
@@ -1209,8 +1210,9 @@ class TestBranchModeThreading:
         )
         derive = next(s for s in action["runs"]["steps"] if s.get("id") == "derive")
         run = str(derive["run"])
-        # Polarity: pull_request AND branch_build=true -> run_build=true.
-        assert '"$event_name" == "pull_request" && "$branch_build" == "true"' in run, (
+        # Polarity: a PR that changed code AND branch_build=true -> run_build=true.
+        assert '"$event_name" == "pull_request" && "${code_changed:-true}"' in run
+        assert '"$code_pr" == "true" && "$branch_build" == "true"' in run, (
             "derive must set run_build for opted-in pull_request events"
         )
 
