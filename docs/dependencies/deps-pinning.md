@@ -40,25 +40,12 @@ reason) is still allowed - the carve-out only stops Renovate *imposing* one.
 
 ## Hard rules
 
-- **PR-only, always.** Nothing auto-merges to main - any repo, any ecosystem,
-  including CVE fixes. A human reviews and merges every PR.
-  (`:automergeDisabled` in the org preset.)
-- **7-day cooldown.** An update waits until its release is a week old and the
-  release timestamp is verified (`minimumReleaseAge: 7 days` +
-  `minimumReleaseAgeBehaviour: timestamp-required`). This blocks fast-moving
-  supply-chain attacks - a poisoned release is usually yanked inside that window.
-- **CVEs skip the cooldown, not the review.** Vulnerability fixes get a PR
-  immediately (`minimumReleaseAge: 0`) but still need a human merge.
-- **SHA over tag.** A tag can be force-moved; a commit SHA can't. Actions pin to
-  `owner/repo@<sha> # <version>`. Renovate writes that form, and
-  `tests/unit/test_update_versions.py` fails a PR that adds a third-party ref on a bare tag.
-  - **Known exemption: external CLI tools pin by tag** (`tools:` in
-    `versions.yaml`). We fetch a release *asset*, not a git ref, so a moved tag
-    is not the threat. An asset can be deleted and re-uploaded under the same
-    tag, so each tool also carries a `sha256` per asset, and the install fails
-    closed on a mismatch.
-- **Same-org packages skip the cooldown.** We publish those ourselves; our own
-  CI gates govern the risk, not external-attacker cooldown logic.
+- PR-only, always. Nothing auto-merges to main - any repo, any ecosystem, including CVE fixes. A human reviews and merges every PR (`:automergeDisabled` in the org preset).
+- 7-day cooldown. An update waits until its release is a week old and the release timestamp is verified (`minimumReleaseAge: 7 days` + `minimumReleaseAgeBehaviour: timestamp-required`). This blocks fast-moving supply-chain attacks - a poisoned release is usually yanked inside that window.
+- CVEs skip the cooldown, not the review. Vulnerability fixes get a PR immediately (`minimumReleaseAge: 0`) but still need a human merge.
+- SHA over tag. A tag can be force-moved and a commit SHA can't. Actions pin to `owner/repo@<sha> # <version>`. Renovate writes that form, and `tests/unit/test_update_versions.py` fails a PR that adds a third-party ref on a bare tag.
+  - Known exemption: external CLI tools pin by tag (`tools:` in `versions.yaml`). We fetch a release *asset*, not a git ref, so a moved tag is not the threat. An asset can be deleted and re-uploaded under the same tag, so each tool also carries a `sha256` per asset, and the install fails closed on a mismatch.
+- Same-org packages skip the cooldown. We publish those ourselves, so our own CI gates govern the risk, not external-attacker cooldown logic.
 
 ## Flow
 
@@ -77,15 +64,12 @@ flowchart LR
     end
     subgraph ren["After it lands"]
         direction TB
-        det["Renovate finds<br/>an update"] --> cool{"7-day<br/>cooldown?"}
-        cool -->|met| pr["Human merges<br/>the PR"]
+        det["Renovate PR,<br/>7-day cooldown"] --> pr["Human merges<br/>the PR"]
     end
     prev --> ci
     ci --> ren
-    class cool decision
     class prev,ci,ren group
     classDef default fill:#F8FAFC,stroke:#64748B,stroke-width:1px,color:#0F172A
-    classDef decision fill:#FCF1D6,stroke:#9A6700,stroke-width:1px,color:#3D2A00
     classDef group fill:none,stroke:#64748B,stroke-width:1px,stroke-dasharray:2 4
 ```
 
