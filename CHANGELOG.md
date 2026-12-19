@@ -3,6 +3,16 @@
 Rendered by CI and committed back at the end of a release -- do not edit by
 hand. Release notes also appear on the GitHub Releases page, one per tag.
 
+## [2.17.60](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.59...v2.17.60) (2026-12-19)
+
+### Bug Fixes
+
+* **config:** read OpenBao's address from org variables ([f109453](https://github.com/hyperi-io/hyperi-ci/commit/f109453f88a1c8b580fdb470854f1c761776fd35))
+* **init:** drop the OpenSSF Scorecard badge ([0c245b3](https://github.com/hyperi-io/hyperi-ci/commit/0c245b3fe4c12d3961d035de6aa90150097099fd))
+* **quality:** run checkov on Python 3.14 ([bf79c97](https://github.com/hyperi-io/hyperi-ci/commit/bf79c97e4dbb501811320b6ea35aaefb6de3895e))
+* **rust:** name the floor fixes that work without scalo ([2c7822d](https://github.com/hyperi-io/hyperi-ci/commit/2c7822d652f5d38ffe203935cf5415eb5c9c109b))
+* **rust:** run Kani proofs for repos that have harnesses ([4d2a643](https://github.com/hyperi-io/hyperi-ci/commit/4d2a643863a9236b106d06fe1c3e7880258aebe2))
+
 ## [2.17.59](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.58...v2.17.59) (2026-12-18)
 
 ### Bug Fixes
