@@ -42,7 +42,7 @@ from hyperi_ci.languages.rust._manifest import (
     is_root_package_workspace,
     split_feature_sets,
 )
-from hyperi_ci.languages.rust.bench_config import BenchConfigError, load_block
+from hyperi_ci.languages.rust.bench_config import BenchConfigError, Source, load_block
 from hyperi_ci.languages.rust.targets import cargo_metadata
 from hyperi_ci.quality import cargo_flags, cargo_lock, osv_scanner
 from hyperi_ci.quality.ignores import IgnoreEntry, for_tool, load_ignores
@@ -340,32 +340,54 @@ def run_package_check(config: CIConfig) -> bool:
     return run_gate_tool("cargo package", cmd, mode)
 
 
-def bench_features(config: CIConfig) -> list[str]:
-    """Return ``package/feature`` for each feature a ``bench:`` gungraun source enables.
+def _gungraun_sources(config: CIConfig) -> list[Source]:
+    """Return the ``bench:`` block's gungraun sources.
 
     The bench runs on Linux, where its arms behind a platform-limited feature
-    compile, so off Linux this is empty. An invalid block warns and adds none.
+    compile, so off Linux this is empty. An invalid block warns and gives none.
     """
     if not is_linux():
         return []
     try:
         block = load_block(config)
     except BenchConfigError as exc:
-        warn(f"  clippy: bench: block is invalid, its features not added: {exc}")
+        warn(
+            f"  clippy: bench: block is invalid, its crates and features skipped: {exc}"
+        )
         return []
-    found: set[str] = set()
-    for source in block.sources if block else ():
-        if source.kind == "gungraun":
-            found |= {f"{source.package}/{feature}" for feature in source.features}
-    return sorted(found)
+    return [s for s in (block.sources if block else ()) if s.kind == "gungraun"]
+
+
+def _bench_features(sources: Sequence[Source]) -> list[str]:
+    """Return ``package/feature`` for each feature the sources enable."""
+    return sorted({f"{s.package}/{f}" for s in sources for f in s.features})
+
+
+def _outside_default_scope(packages: set[str]) -> set[str]:
+    """Return the workspace members in ``packages`` a bare cargo command skips.
+
+    That is a member ``default-members`` leaves out, as it usually does a
+    bench crate that never ships. Without cargo metadata none is reported.
+    """
+    metadata = cargo_metadata(Path.cwd())
+    if metadata is None:
+        return set()
+    members = metadata.get("workspace_members") or []
+    defaults = metadata.get("workspace_default_members") or members
+    names = {p.get("id"): p.get("name") for p in metadata.get("packages", [])}
+    member_names = {names.get(i) for i in members}
+    default_names = {names.get(i) for i in defaults}
+    return (packages & member_names) - default_names
 
 
 def run_clippy(config: CIConfig, extra_env: dict[str, str] | None = None) -> bool:
     """Run clippy once per feature set: production code strict, tests and benches relaxed.
 
     The tests and benches pass adds the features the ``bench:`` block's
-    gungraun sources enable on Linux (``bench_features``), so arms behind a
-    platform-limited feature compile there. Examples get the relaxed lints in a
+    gungraun sources enable on Linux, so arms behind a platform-limited feature
+    compile there. A gungraun package that ``default-members`` leaves out gets
+    one pass of its own, ``clippy bench crates``, over all its targets with
+    those features and the tests' lints. Examples get the relaxed lints in a
     pass of their own, whose mode is ``quality.rust.clippy_examples`` (``warn``
     by default) and never above clippy's.
 
@@ -391,13 +413,25 @@ def run_clippy(config: CIConfig, extra_env: dict[str, str] | None = None) -> boo
     )
     if mode == "warn" and examples_mode == "blocking":
         examples_mode = "warn"
-    bench_args = (
-        ["--features", ",".join(found)]
-        if mode != "disabled" and (found := bench_features(config))
-        else []
+    sources = _gungraun_sources(config) if mode != "disabled" else []
+    outside = (
+        _outside_default_scope({s.package for s in sources})
+        if sources and not workspace_args
+        else set()
     )
+    shared = _bench_features([s for s in sources if s.package not in outside])
+    bench_args = ["--features", ",".join(shared)] if shared else []
+    allow_flags = [f"-A{rule}" for rule in test_ignore]
 
     passed = True
+    if outside:
+        bench_cmd = ["cargo", "clippy", "--all-targets"]
+        for package in sorted(outside):
+            bench_cmd.extend(["-p", package])
+        if own := _bench_features([s for s in sources if s.package in outside]):
+            bench_cmd.extend(["--features", ",".join(own)])
+        bench_cmd.extend(["--", *deny, *allow_flags, *user_allows])
+        passed &= run_gate_tool("clippy bench crates", bench_cmd, mode)
     for feature_set in split_feature_sets(features):
         feature_args = []
         if feature_set == "all":
@@ -413,7 +447,6 @@ def run_clippy(config: CIConfig, extra_env: dict[str, str] | None = None) -> boo
         test_cmd.extend(feature_args)
         if feature_set != "all":
             test_cmd.extend(bench_args)
-        allow_flags = [f"-A{rule}" for rule in test_ignore]
         test_cmd.extend(["--", *deny, *allow_flags, *user_allows])
         passed &= run_gate_tool(f"clippy tests ({feature_set})", test_cmd, mode)
 
