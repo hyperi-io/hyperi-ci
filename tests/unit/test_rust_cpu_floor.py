@@ -354,6 +354,35 @@ def test_floor_problems(
         assert "scalo::require_cpu_floor!()" in problems[0]
 
 
+def test_floor_problems_without_scalo_names_the_config(
+    fake_qemu: Any, tmp_path: Path
+) -> None:
+    qemu = fake_qemu("sigill", RUNS)
+    problems = cpu_floor.floor_problems(str(qemu), tmp_path / "app", scalo=False)
+    assert len(problems) == 1
+    assert "scalo::" not in problems[0]
+    assert "build.rust.cpu_floor.enabled: false" in problems[0]
+    assert "build.rust.cpu_floor.check: warn" in problems[0]
+
+
+@pytest.mark.parametrize(
+    ("lock", "expected"),
+    [
+        ('[[package]]\nname = "scalo"\nversion = "2.40.0"\n', True),
+        ('[[package]]\nname = "scalo-macros"\nversion = "1.0.0"\n', False),
+        ('[[package]]\nname = "grippo"\nversion = "0.5.0"\n', False),
+        ("version = 4\n", False),
+        ("not = [toml", False),
+        (None, False),
+    ],
+    ids=["scalo", "similar-name", "other-crate", "no-packages", "malformed", "no-lock"],
+)
+def test_links_scalo(tmp_path: Path, lock: str | None, expected: bool) -> None:
+    if lock is not None:
+        (tmp_path / "Cargo.lock").write_text(lock, encoding="utf-8")
+    assert cpu_floor.links_scalo(tmp_path) is expected
+
+
 @pytest.mark.parametrize(
     ("mode", "below", "passes"),
     [

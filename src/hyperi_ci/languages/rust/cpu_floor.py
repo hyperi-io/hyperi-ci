@@ -499,15 +499,45 @@ def _without_isa_note(binary: Path, work: Path) -> Path:
     return copy
 
 
-def floor_problems(qemu: str, binary: Path, sysroot: Path | None = None) -> list[str]:
-    """Return what is wrong with a floor binary run either side of the floor."""
+def links_scalo(root: Path) -> bool:
+    """Return True when ``root``'s Cargo.lock holds the scalo crate."""
+    try:
+        lock = tomllib.loads((root / "Cargo.lock").read_text(encoding="utf-8"))
+    except (OSError, tomllib.TOMLDecodeError):
+        return False
+    packages = lock.get("package")
+    if not isinstance(packages, list):
+        return False
+    return any(isinstance(p, dict) and p.get("name") == "scalo" for p in packages)
+
+
+def _guard_hint(scalo: bool) -> str:
+    """Return how to give a binary the refusal its floor check expects."""
+    if scalo:
+        return (
+            "Add scalo::require_cpu_floor!(); to its main.rs (scalo 2.14.48 or later)"
+        )
+    return (
+        f"It has no scalo dependency, so nothing prints that line. Set {_KEY}.enabled: "
+        f"false to build for any x86_64 CPU, or {_KEY}.check: warn to keep the floor "
+        "unchecked, or have main print the line and exit 1 on a CPU below the floor"
+    )
+
+
+def floor_problems(
+    qemu: str, binary: Path, sysroot: Path | None = None, *, scalo: bool = True
+) -> list[str]:
+    """Return what is wrong with a floor binary run either side of the floor.
+
+    ``scalo`` says whether the build links scalo, which picks the fix the
+    below-floor problem names.
+    """
     problems = []
     below = _emulate(qemu, _BELOW_FLOOR, binary, sysroot)
     if below is None or below.returncode != 1 or not _refused(below):
         problems.append(
             f"{binary.name} on -cpu {_BELOW_FLOOR}: {_outcome(below)}, expected "
-            f'exit 1 with "{_REFUSAL} ...". Add scalo::require_cpu_floor!(); '
-            "to its main.rs (scalo 2.14.48 or later)"
+            f'exit 1 with "{_REFUSAL} ...". {_guard_hint(scalo)}'
         )
     at = _emulate(qemu, _AT_FLOOR, binary, sysroot)
     if at is not None and (at.returncode == -signal.SIGILL or _refused(at)):
@@ -518,12 +548,14 @@ def floor_problems(qemu: str, binary: Path, sysroot: Path | None = None) -> list
     return problems
 
 
-def check_binary(binary: Path, mode: str) -> bool:
+def check_binary(binary: Path, mode: str, root: Path | None = None) -> bool:
     """Check a floor binary refuses a CPU below the floor and runs on one at it.
 
     Args:
         binary: The packaged x86_64 binary.
         mode: ``check_mode``'s value.
+        root: The repo root whose Cargo.lock says whether scalo is linked,
+            the process cwd if None.
 
     Returns:
         False only when the check is blocking and fails. A missing qemu fails
@@ -547,7 +579,8 @@ def check_binary(binary: Path, mode: str) -> bool:
         else:
             with tempfile.TemporaryDirectory(prefix="hyperi-ci-cpu-floor-") as work:
                 checked = _without_isa_note(binary, Path(work))
-                problems = floor_problems(qemu, checked, sysroot)
+                scalo = links_scalo(root or Path.cwd())
+                problems = floor_problems(qemu, checked, sysroot, scalo=scalo)
     if not problems:
         info(
             f"    OK: CPU floor: refuses -cpu {_BELOW_FLOOR} with a message, "

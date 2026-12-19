@@ -179,6 +179,7 @@ build:
 - `RUSTFLAGS` or `CARGO_ENCODED_RUSTFLAGS` in the environment turns off every target rustflag, the floor included, with a warning.
 - maturin wheels stay baseline. No manylinux tag can say x86-64-v3, so pip would install a floor wheel on an older CPU.
 - Each floored binary puts `scalo::require_cpu_floor!();` at item level in its `main.rs` (scalo 2.14.48 or later). Without it an older CPU dies on SIGILL with no message. With it the binary prints the floor and exits 1.
+- A crate with no scalo dependency (its `Cargo.lock` has no `scalo` package) can't use the macro. It sets `enabled: false` to build for any x86_64 CPU, or `check: warn`, or prints the refusal line below and exits 1 on its own. The check's error names these options for such a crate.
 
 ## CPU floor check
 

@@ -455,7 +455,8 @@ build:
     # CARGO_TARGET_<TRIPLE>_RUSTFLAGS after the runner's own flags. maturin
     # wheels stay baseline. A cargo config setting another target-cpu for the
     # triple keeps it. An app needs scalo::require_cpu_floor!() in main, or an
-    # older CPU dies on SIGILL instead of a clear exit. `check` runs each
+    # older CPU dies on SIGILL instead of a clear exit. A crate with no scalo
+    # dependency sets enabled: false or prints the refusal line itself. `check` runs each
     # packaged floor binary under qemu-x86_64: blocking, warn or disabled.
     # A binary for any x86_64 host sets enabled: false.
     # docs/languages/rust.md#cpu-floor
