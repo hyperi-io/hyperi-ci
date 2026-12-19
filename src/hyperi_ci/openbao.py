@@ -206,6 +206,11 @@ def read_to_file(
         OpenBaoError: Any step before the write failed.
 
     """
+    if not org.openbao_addr or not org.openbao_audience:
+        raise OpenBaoError(
+            "OpenBao's address is unset: the job needs the HYPERCI_OPENBAO_ADDR "
+            "and HYPERCI_OPENBAO_AUDIENCE org variables in its environment"
+        )
     jwt = github_id_token(org.openbao_audience)
     token = login(org, role, jwt)
     try:

@@ -56,7 +56,7 @@ PATTERNS = renovate_patterns(SHARED)
         ("index.docker.io/library/alpine", "library/alpine"),
         ("apache/kafka", "apache/kafka"),
         ("ghcr.io/kafbat/kafka-ui", None),
-        ("harbor.devex.hyperi.io:8443/dockerhub/library/alpine", None),
+        ("harbor.example.org:8443/dockerhub/library/alpine", None),
         ("localhost/thing", None),
         ("mcr.microsoft.com/mssql/server", None),
         ("Upper/Case", None),

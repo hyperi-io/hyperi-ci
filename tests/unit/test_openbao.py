@@ -16,7 +16,10 @@ import pytest
 from hyperi_ci.config import OrgConfig
 from hyperi_ci.openbao import OpenBaoError, kv_data_url, read_to_file
 
-ORG = OrgConfig()
+ORG = OrgConfig(
+    openbao_addr="https://bao.example.org:8200",
+    openbao_audience="https://bao.example.org",
+)
 ADDR = ORG.openbao_addr
 ID_URL = "https://token.example/request?api-version=2.0"
 READ_URL = f"{ADDR}/v1/kv/data/ci/app/package-signing/gpg"
@@ -67,7 +70,7 @@ def test_reads_one_field_to_a_private_file(oidc_job: Path, fake_urlopen) -> None
     assert written.read_text(encoding="utf-8") == "-----KEY-----\n"
     assert stat.S_IMODE(written.stat().st_mode) == 0o600
     assert asked == [
-        f"{ID_URL}&audience=https%3A%2F%2Fbao.devex.hyperi.io",
+        f"{ID_URL}&audience=https%3A%2F%2Fbao.example.org",
         f"{ADDR}/v1/auth/github-actions/login",
         READ_URL,
         f"{ADDR}/v1/auth/token/revoke-self",
@@ -181,3 +184,36 @@ def test_kv_data_url(path: str, url: str) -> None:
 def test_kv_data_url_rejects_a_path_with_no_secret(path: str) -> None:
     with pytest.raises(OpenBaoError, match="not <mount>/<secret path>"):
         kv_data_url(ADDR, path)
+
+
+@pytest.mark.parametrize(
+    "org",
+    [
+        OrgConfig(),
+        OrgConfig(openbao_addr="https://bao.example.org:8200"),
+        OrgConfig(openbao_audience="https://bao.example.org"),
+    ],
+    ids=["neither", "no-audience", "no-address"],
+)
+def test_an_unset_address_names_the_org_variables(
+    oidc_job: Path, fake_urlopen, org: OrgConfig
+) -> None:
+    _, asked, _ = fake_urlopen
+    with pytest.raises(OpenBaoError, match="HYPERCI_OPENBAO_ADDR"):
+        read_to_file(org, role="app-release", path="kv/x", field="f", out=None)
+    assert asked == []
+
+
+def test_the_org_variables_set_the_address(monkeypatch: pytest.MonkeyPatch) -> None:
+    from hyperi_ci.config import load_org_config
+
+    monkeypatch.setenv("HYPERCI_OPENBAO_ADDR", "https://bao.example.org:8200")
+    monkeypatch.setenv("HYPERCI_OPENBAO_AUDIENCE", "https://bao.example.org")
+    org = load_org_config(reload=True)
+    assert (org.openbao_addr, org.openbao_audience) == (
+        "https://bao.example.org:8200",
+        "https://bao.example.org",
+    )
+    monkeypatch.delenv("HYPERCI_OPENBAO_ADDR")
+    monkeypatch.delenv("HYPERCI_OPENBAO_AUDIENCE")
+    assert load_org_config(reload=True).openbao_addr == ""

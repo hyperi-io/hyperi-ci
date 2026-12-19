@@ -31,7 +31,7 @@ Two publishes for one repository and channel queue rather than race, because eac
 
 ## Keys
 
-`hyperi-ci openbao read` logs in to `https://bao.devex.hyperi.io:8200` through the `github-actions` jwt mount as role `<project>-release`, with the job's OIDC token (audience `https://bao.devex.hyperi.io`). The role binds the repository, `ref` `refs/heads/main` and `job_workflow_ref` `hyperi-io/hyperi-ci/.github/workflows/linux-repo.yml@refs/heads/main`, so no other workflow gets the keys.
+`hyperi-ci openbao read` logs in to OpenBao at the `HYPERCI_OPENBAO_ADDR` org variable through the `github-actions` jwt mount as role `<project>-release`, with the job's OIDC token for the `HYPERCI_OPENBAO_AUDIENCE` org variable. The role binds the repository, `ref` `refs/heads/main` and `job_workflow_ref` `hyperi-io/hyperi-ci/.github/workflows/linux-repo.yml@refs/heads/main`, so no other workflow gets the keys.
 
 | kv-v2 secret | Fields read |
 |---|---|
