@@ -15,6 +15,7 @@ import pytest
 from hyperi_ci.config import CIConfig
 from hyperi_ci.quality import checkov
 from hyperi_ci.quality import findings as fdg
+from hyperi_ci.versions import tool_field
 
 _SKIP = "HYPERCI_QUALITY_SKIP"
 
@@ -65,6 +66,21 @@ def _stub(
 
     monkeypatch.setattr(checkov, "run_cmd", _run)
     return captured
+
+
+def test_base_cmd_runs_on_the_pinned_interpreter(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # pycares 4.x has no wheel past cp314, so checkov on 3.15 builds C and fails.
+    seen: dict = {}
+
+    def _resolve(cmd: list[str], **kw: str) -> list[str]:
+        seen.update(kw)
+        return cmd
+
+    monkeypatch.setattr(checkov, "resolve_tool_cmd", _resolve)
+    checkov._base_cmd()
+    assert seen["python"] == tool_field("checkov", "python") == "3.14"
 
 
 class TestRun:
