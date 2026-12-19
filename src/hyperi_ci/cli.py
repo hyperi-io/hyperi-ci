@@ -1666,6 +1666,29 @@ def _feature_args(features: list[str] | None, all_features: bool) -> list[str]:
     return ["--features", ",".join(features)] if features else []
 
 
+@bench_app.command(name="rewrite-baseline")
+def bench_rewrite_baseline_cmd(
+    baseline: Annotated[
+        Path, typer.Argument(help="The committed baseline TSV to rewrite")
+    ] = Path("docs/performance.tsv"),
+) -> None:
+    """Rewrite an older performance.tsv in this hyperi-ci's column set.
+
+    A column the older file lacks reads empty, and an older `digest` (the
+    run's sum) is dropped. `bench table` rejects a baseline in any other
+    column set, so commit the result.
+    """
+    from hyperi_ci.common import error, info
+    from hyperi_ci.languages.rust.bench_tsv import rewrite
+
+    try:
+        changed = rewrite(baseline)
+    except ValueError as exc:
+        error(str(exc))
+        raise typer.Exit(1) from None
+    info(f"{baseline}: {'rewritten' if changed else 'already current'}")
+
+
 @bench_app.command(name="install-runner")
 def bench_install_runner_cmd(
     project_dir: ProjectDirOpt = None,

@@ -88,13 +88,16 @@ def _commit(
     (repo / ".hyperi-ci.yaml").write_text(_CONFIG, encoding="utf-8")
     if required is not None:
         (repo / "docs").mkdir(exist_ok=True)
-        lines = ["id\tunit\trequired\tnoise_floor\tdropped_reason"]
-        lines += [f"{arm}\trecord\ttrue\t{floors.get(arm, '')}\t" for arm in required]
-        lines += [
-            f"{arm}\trecord\ttrue\t\t{why}" for arm, why in (dropped or {}).items()
+        base = {"unit": "record", "required": "true", "row_kind": "whole"}
+        rows = [
+            {**base, "id": arm, "noise_floor": floors.get(arm, "")} for arm in required
+        ]
+        rows += [
+            {**base, "id": arm, "dropped_reason": why}
+            for arm, why in (dropped or {}).items()
         ]
         (repo / "docs" / "performance.tsv").write_text(
-            "\n".join(lines) + "\n", encoding="utf-8"
+            bt.render(rows), encoding="utf-8"
         )
     git(repo, "add", "-A")
     git(repo, "commit", "-q", "-m", "chore: arms")
@@ -691,17 +694,66 @@ def test_the_reported_digest_is_the_expected_one(meta: dict, digest: str) -> Non
     assert bt.expected_digest(meta) == digest
 
 
-def test_an_older_baselines_run_sum_digest_is_dropped(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("text", "changed", "expect", "kind"),
+    [
+        pytest.param(
+            "id\tdigest\tdropped_reason\nW0/old\t7\tmerged\n",
+            True,
+            "",
+            "whole",
+            id="run-sum-digest-dropped",
+        ),
+        pytest.param(
+            "id\tmetric\trow_kind\tnet_sink\nW1/a\tinstructions\tnet\tW1/s\n",
+            True,
+            "",
+            "net",
+            id="kind-kept",
+        ),
+        pytest.param(None, False, None, None, id="absent"),
+    ],
+)
+def test_rewrite_brings_an_older_baseline_to_the_columns(
+    tmp_path: Path, text: str | None, changed: bool, expect: str | None, kind: str
+) -> None:
+    baseline = tmp_path / "performance.tsv"
+    if text is not None:
+        baseline.write_text(text, encoding="utf-8")
+        with pytest.raises(ValueError, match="rewrite-baseline"):
+            bt.read_rows(baseline)
+    assert bt.rewrite(baseline) is changed
+    if text is None:
+        assert not baseline.exists()
+        return
+    (only,) = bt.read_rows(baseline)
+    assert (only["expect"], "digest" in only, only["row_kind"]) == (expect, False, kind)
+    assert bt.rewrite(baseline) is False
+
+
+def test_rewrite_refuses_a_row_that_does_not_hold_together(tmp_path: Path) -> None:
     baseline = tmp_path / "performance.tsv"
     baseline.write_text(
-        "id\tdigest\tdropped_reason\nW0/old\t7\tmerged\n", encoding="utf-8"
+        "id\tmetric\trow_kind\nW1/a\tinstructions\tgross\n", encoding="utf-8"
     )
-    written = _table(bt.render(bt.dropped_rows(baseline)))
-    assert (written["W0/old"]["expect"], "digest" in written["W0/old"]) == ("", False)
-    assert (written["W0/old"]["row_kind"], written["W0/old"]["net_sink"]) == (
-        "whole",
-        "",
+    with pytest.raises(ValueError, match="row kind 'gross'"):
+        bt.rewrite(baseline)
+    assert "gross" in baseline.read_text(encoding="utf-8")
+
+
+def test_the_overlay_and_schedule_reach_a_gungraun_row() -> None:
+    arm = bt.Arm("W1/a", [1.0], {"source": "instr", "schedule": "s1"})
+    manifest = {
+        "feature_digests": {"instr": "f"},
+        "overlay": "gungraun 0.20.0 -> 0.20.1",
+    }
+    written = bt.row(arm, manifest, bt.Run())
+    assert (written["lock_overlay"], written["schedule"]) == (
+        "gungraun 0.20.0 -> 0.20.1",
+        "s1",
     )
+    other = bt.row(bt.Arm("W1/c", [1.0], {"source": "cmd"}), manifest, bt.Run())
+    assert (other["lock_overlay"], other["schedule"]) == ("", "")
 
 
 @pytest.mark.parametrize(
@@ -725,10 +777,9 @@ def test_a_rows_kind_fits_its_metric_and_sink(
 ) -> None:
     baseline = tmp_path / bb.BASELINE_TSV
     baseline.parent.mkdir()
+    fields = {"metric": metric, "row_kind": kind, "net_sink": sink}
     baseline.write_text(
-        "id\tmetric\trow_kind\tnet_sink\tnoise_floor\n"
-        f"W1/a\t{metric}\t{kind}\t{sink}\t0.4\n",
-        encoding="utf-8",
+        bt.render([{"id": "W1/a", **fields, "noise_floor": "0.4"}]), encoding="utf-8"
     )
     arm = bt.Arm("W1/a", [1.0], {"metric": metric}, row_kind=kind, net_sink=sink)
     if error is None:
@@ -3128,14 +3179,7 @@ def test_the_proof_comparison(proof: dict, mismatch: str) -> None:
 def _committed(side: Path, rows: list[dict], reads: dict[str, str]) -> None:
     tsv = side / bb.BASELINE_TSV
     tsv.parent.mkdir(parents=True, exist_ok=True)
-    buffer = io.StringIO()
-    fields = list(
-        dict.fromkeys(["id", "row_kind", "run_id", *(k for r in rows for k in r)])
-    )
-    writer = csv.DictWriter(buffer, fieldnames=fields, delimiter="\t")
-    writer.writeheader()
-    writer.writerows(rows)
-    tsv.write_text(buffer.getvalue(), encoding="utf-8")
+    tsv.write_text(bt.render(rows), encoding="utf-8")
     reads_dir = tsv.parent / br.READS_DIR
     reads_dir.mkdir()
     for run_id, text in reads.items():
