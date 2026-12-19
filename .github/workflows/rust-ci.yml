@@ -214,6 +214,9 @@ jobs:
       os-build-matrix: ${{ steps.predict.outputs.os-build-matrix }}
       os-test-include: ${{ steps.predict.outputs.os-test-include }}
       has-os-legs: ${{ steps.predict.outputs.has-os-legs }}
+      # Kani, for a repo with proof harnesses, on a push to main or a release run.
+      # Not on PRs: a proof run takes tens of minutes and over 4 GB.
+      run-kani: ${{ steps.predict.outputs.has-kani == 'true' && steps.predict.outputs.run-checks == 'true' && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || steps.predict.outputs.will-release == 'true') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -687,6 +690,46 @@ jobs:
           path: ${{ inputs.project-dir || '.' }}/test-results/
           if-no-files-found: ignore
           retention-days: 7
+
+  kani:
+    name: Kani
+    timeout-minutes: 180
+    needs: [plan]
+    if: needs.plan.outputs.run-kani == 'true'
+    env:
+      HYPERCI_RUNNER_MODE: ${{ needs.plan.outputs.runner-mode }}
+    runs-on: ${{ fromJSON(needs.plan.outputs.runners || '{}').test }}
+    defaults:
+      run:
+        working-directory: ${{ inputs.project-dir || '.' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.tag || github.sha }}
+          persist-credentials: false
+
+      - name: Let a rehearsal install the hyperi-ci branch CLI
+        if: contains(env.HYPERCI_INSTALL, 'git+https://github.com/hyperi-io/hyperi-ci')
+        uses: hyperi-io/hyperi-ci/.github/actions/cli-credentials@main
+        with:
+          client-id: ${{ vars.CI_TOOLS_APP_CLIENT_ID }}
+          private-key: ${{ secrets.CI_TOOLS_APP_PRIVATE_KEY }}
+
+      - name: Setup runtime (uv + Python + native deps)
+        uses: hyperi-io/hyperi-ci/.github/actions/setup-runtime@main
+        with:
+          language: rust
+          hyperci-install: ${{ env.HYPERCI_INSTALL }}
+          project-dir: ${{ inputs.project-dir }}
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: ${{ inputs.rust-toolchain }}
+
+      # Installs the pinned cargo-kani and its sha256-checked bundle, then proves.
+      - name: Run Kani
+        run: ${{ env.HYPERCI_INSTALL }} run kani
 
   build:
     name: Release build, plain (${{ matrix.os_arch }})
@@ -1269,8 +1312,8 @@ jobs:
 
   release-tail:
     name: Release tail
-    needs: [plan, build, build-os, build-pgo-profile, build-pgo-optimize, build-bolt]
-    # The arm64-parity build (issue #249) compiles one leg and ships nothing, so
+    needs: [plan, kani, build, build-os, build-pgo-profile, build-pgo-optimize, build-bolt]
+    # A failed Kani run blocks the release. The arm64-parity build (issue #249) compiles one leg and ships nothing, so
     # the tail's container build would be cost with no deliverable. That build
     # has run-build false, so the tail skips it. One of the two build paths is
     # always skipped, so the tail runs unless a build job failed.
@@ -1319,7 +1362,7 @@ jobs:
     if: always()
     # commit-check is absent: it is not run-checks-gated, so it fires on every
     # push and works as a required context by itself.
-    needs: [plan, quality, test, build, build-os, build-pgo-profile, build-pgo-optimize, build-bolt]
+    needs: [plan, quality, test, kani, build, build-os, build-pgo-profile, build-pgo-optimize, build-bolt]
     # Needs only uv; same chain as commit-check (issue #291).
     runs-on: ${{ fromJSON(needs.plan.outputs.runners || '{}').default || fromJSON(inputs.runners-override || '{}')[(github.event.pull_request.head.repo.fork || github.event.repository.visibility == 'public') && 'public' || 'private']['linux-x64'].light || fromJSON(vars.HYPERCI_RUNNERS || '{}')[(github.event.pull_request.head.repo.fork || github.event.repository.visibility == 'public') && 'public' || 'private']['linux-x64'].light }}
     steps:
@@ -1345,6 +1388,8 @@ jobs:
           HYPERCI_GATE_PLAN: ${{ needs.plan.result }}
           HYPERCI_GATE_QUALITY: ${{ needs.quality.result }}
           HYPERCI_GATE_TEST: ${{ needs.test.result }}
+          # Empty unless the plan ran Kani, so the gate does not require it.
+          HYPERCI_GATE_KANI: ${{ needs.plan.outputs.run-kani == 'true' && needs.kani.result || '' }}
           # A release-tier build's result is the first phase that did not succeed.
           HYPERCI_GATE_BUILD: ${{ needs.plan.outputs.run-phased-build != 'true' && needs.build.result || needs.build-pgo-profile.result != 'success' && needs.build-pgo-profile.result || needs.build-pgo-optimize.result != 'success' && needs.build-pgo-optimize.result || needs.build-bolt.result }}
           # Empty without Windows or macOS legs, so the gate does not require them.

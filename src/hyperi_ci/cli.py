@@ -3091,7 +3091,7 @@ def gate_check_cmd() -> None:
         run_checks=os.environ.get("HYPERCI_GATE_RUN_CHECKS", "") == "true",
         run_build=os.environ.get("HYPERCI_GATE_RUN_BUILD", "") == "true",
         plan=os.environ.get("HYPERCI_GATE_PLAN", ""),
-        checks=_results("quality", "test"),
+        checks=_results("quality", "test", "kani"),
         build=_results("build", "build_os"),
         branch_push=os.environ.get("GITHUB_EVENT_NAME") == "push"
         and os.environ.get("GITHUB_REF", "") != "refs/heads/main",

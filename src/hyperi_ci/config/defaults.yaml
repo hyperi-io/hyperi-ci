@@ -274,6 +274,9 @@ quality:
     # Prepare release's `cargo package`, on a repo that releases a crate.
     # Blocking from the start: a failure here is a release that would fail.
     package: blocking
+    # `hyperi-ci run kani`: Kani proofs, for a repo with harnesses, on main
+    # and release runs. A failed proof blocks the release.
+    kani: blocking
     test_ignore:
       - clippy::unwrap_used
       - clippy::expect_used

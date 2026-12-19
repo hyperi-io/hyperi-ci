@@ -50,6 +50,7 @@ keys:
   quality.rust.feature_matrix_tests: src/hyperi_ci/languages/quality_common.py
   quality.rust.rustdoc: src/hyperi_ci/languages/quality_common.py
   quality.rust.package: src/hyperi_ci/languages/quality_common.py
+  quality.rust.kani: src/hyperi_ci/languages/quality_common.py
 
   # get_test_ignore() builds `quality.<language>.test_ignore`.
   quality.golang.test_ignore: src/hyperi_ci/languages/quality_common.py

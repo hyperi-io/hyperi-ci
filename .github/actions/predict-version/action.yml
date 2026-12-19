@@ -142,6 +142,9 @@ outputs:
   plain-release:
     description: "'true' iff a release of the Rust repo runs no PGO: no bin target and no maturin binding, or no PGO workload. It then builds plain with no PGO or BOLT jobs. 'false' for any other language"
     value: ${{ steps.shape.outputs.plain-release }}
+  has-kani:
+    description: "'true' iff the Rust repo has Kani proof harnesses (#[kani::proof], cfg(kani) or a metadata.kani table), which runs the Kani job on main and on release runs"
+    value: ${{ steps.shape.outputs.has-kani }}
   runner-mode:
     description: "free or self-hosted -- the mode every later job of the run routes by"
     value: ${{ steps.mode.outputs.runner-mode }}

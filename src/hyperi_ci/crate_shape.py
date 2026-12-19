@@ -7,7 +7,8 @@
 """What a Rust repo ships, read from its files without cargo.
 
 The Rust Plan skips the PGO and BOLT jobs for a repo that ships neither a
-binary nor a maturin binding (issue #1038), or has no PGO workload (#1050).
+binary nor a maturin binding (issue #1038), or has no PGO workload (#1050),
+and runs the Kani job only for a repo with proof harnesses.
 Plan has no cargo, and the predict-version composite loads this module by path
 where hyperi-ci is not installed, so it imports nothing heavier than
 :mod:`hyperi_ci.project_config`.
@@ -160,6 +161,63 @@ def pgo_skip_reason(root: Path) -> str:
     if not pgo.get("enabled", True):
         return f"{PGO_KEY}.enabled is false"
     return ""
+
+
+_KANI_MARKERS = ("kani::proof", "cfg(kani)")
+
+
+def _has_kani_metadata(manifest: dict[str, Any]) -> bool:
+    for table in ("package", "workspace"):
+        section = manifest.get(table)
+        metadata = section.get("metadata") if isinstance(section, dict) else None
+        if isinstance(metadata, dict) and "kani" in metadata:
+            return True
+    return False
+
+
+def _rs_mentions_kani(crate: Path) -> bool:
+    for top in ("src", "tests"):
+        for path in (crate / top).rglob("*.rs"):
+            try:
+                text = path.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            if any(marker in text for marker in _KANI_MARKERS):
+                return True
+    return False
+
+
+def uses_kani(root: Path) -> bool:
+    """Return True when the Rust repo has Kani proof harnesses.
+
+    A harness is ``#[kani::proof]`` or ``cfg(kani)`` in a crate's ``src`` or
+    ``tests``, or a ``[package.metadata.kani]`` / ``[workspace.metadata.kani]``
+    table. A repo with none gets no Kani job.
+
+    Args:
+        root: Directory holding the top ``Cargo.toml``.
+
+    Returns:
+        False when there is no ``Cargo.toml``, or it cannot be read.
+
+    """
+    top = root / "Cargo.toml"
+    manifest = _load_toml(top) if top.is_file() else None
+    if manifest is None:
+        return False
+    if _has_kani_metadata(manifest):
+        return True
+    try:
+        crates = _crate_dirs(root, manifest)
+    except (ValueError, NotImplementedError):
+        crates = [root]
+    for crate in crates:
+        crate_manifest = manifest if crate == root else _load_toml(crate / "Cargo.toml")
+        if crate_manifest is not None and _has_kani_metadata(crate_manifest):
+            return True
+        if _rs_mentions_kani(crate):
+            return True
+    return False
 
 
 def plain_release_reason(root: Path) -> str:
