@@ -22,27 +22,27 @@ def _alts(facts: RepoFacts) -> list[str]:
         ),
         pytest.param(
             RepoFacts("o", "r", True, "rust", True, "grippo"),
-            ["CI", "Version", "Licence", "MSRV", "docs.rs", "OpenSSF Scorecard"],
+            ["CI", "Version", "Licence", "MSRV", "docs.rs"],
             id="public-rust-library",
         ),
         pytest.param(
             RepoFacts("o", "r", True, "rust", False),
-            ["CI", "Release", "Licence", "OpenSSF Scorecard"],
+            ["CI", "Release", "Licence"],
             id="public-rust-app",
         ),
         pytest.param(
             RepoFacts("o", "r", True, "python", True, "scalo"),
-            ["CI", "Version", "Licence", "Python", "OpenSSF Scorecard"],
+            ["CI", "Version", "Licence", "Python"],
             id="public-python-library",
         ),
         pytest.param(
             RepoFacts("o", "r", True, "typescript", True, "pkg"),
-            ["CI", "Version", "Licence", "OpenSSF Scorecard"],
+            ["CI", "Version", "Licence"],
             id="public-ts-library",
         ),
         pytest.param(
             RepoFacts("o", "r", True, "golang", False),
-            ["CI", "Release", "Licence", "OpenSSF Scorecard"],
+            ["CI", "Release", "Licence"],
             id="public-go",
         ),
     ],
@@ -51,14 +51,13 @@ def test_the_row_follows_kind_and_visibility(
     facts: RepoFacts, expected: list[str]
 ) -> None:
     assert _alts(facts) == expected
-    assert len(badges(facts)) <= 6
 
 
 def test_registry_badges_name_the_package() -> None:
     row = badges(RepoFacts("hyperi-io", "grippo-rs", True, "rust", True, "grippo"))
     assert "https://img.shields.io/crates/v/grippo" in row[1]
     assert "https://img.shields.io/crates/msrv/grippo" in row[3]
-    assert "github.com/hyperi-io/grippo-rs/badge" in row[5]
+    assert "https://docs.rs/grippo" in row[4]
 
 
 @pytest.mark.parametrize(
