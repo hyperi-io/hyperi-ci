@@ -925,6 +925,24 @@ def _doc_feature_args(config: CIConfig, project_dir: Path | None = None) -> list
     return ["--features", ",".join(sorted(wanted))] if wanted else []
 
 
+def _first_error(output: str) -> str:
+    """Return cargo's first error line, with its ``-->`` location when one follows."""
+    lines = output.splitlines()
+    for index, line in enumerate(lines):
+        if not line.startswith("error"):
+            continue
+        location = next(
+            (
+                later.strip()
+                for later in lines[index + 1 : index + 3]
+                if later.lstrip().startswith("-->")
+            ),
+            None,
+        )
+        return f"{line} {location}" if location else line
+    return "no error line"
+
+
 def _run_rustdoc(config: CIConfig, *, workspace: bool = False) -> bool:
     """Run cargo doc on every feature and report doc warnings by the gate's mode.
 
@@ -964,6 +982,9 @@ def _run_rustdoc(config: CIConfig, *, workspace: bool = False) -> bool:
         check=False,
         capture=True,
         env={
+            # The workflow sets CARGO_TERM_COLOR=always, and a coloured line
+            # matches neither "warning:" nor "error".
+            "CARGO_TERM_COLOR": "never",
             "RUSTDOCFLAGS": "-W rustdoc::broken_intra_doc_links "
             "-W rustdoc::private_intra_doc_links "
             "-W rustdoc::invalid_codeblock_attributes "
@@ -971,18 +992,17 @@ def _run_rustdoc(config: CIConfig, *, workspace: bool = False) -> bool:
             "-W rustdoc::bare_urls",
         },
     )
-    combined = (result.stdout or "") + (result.stderr or "")
+    combined = strip_ansi((result.stdout or "") + (result.stderr or ""))
     warning_count = combined.count("warning:")
     # Each documented crate adds one "warning: `x` (lib doc) generated N
     # warnings" summary line, which is not a finding of its own.
     warning_count = max(0, warning_count - combined.count("lib doc) generated"))
 
     if result.returncode != 0:
-        first = next(
-            (line for line in combined.splitlines() if line.startswith("error")),
-            "no error line",
+        message = (
+            f"  rustdoc: cargo doc failed (exit {result.returncode}): "
+            f"{_first_error(combined)}"
         )
-        message = f"  rustdoc: cargo doc failed (exit {result.returncode}): {first}"
     elif warning_count:
         message = (
             f"  rustdoc: {warning_count} doc warning(s) -- see "

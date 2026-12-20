@@ -505,6 +505,41 @@ class TestRustdocHint:
             "1 doc warning",
             id="warnings-blocking",
         ),
+        pytest.param(
+            "blocking",
+            101,
+            "error: unresolved link to `AddonBinary`\n"
+            "   --> src/deployment/contract.rs:250:65\n"
+            "error: could not document `scalo`\n",
+            False,
+            "error: unresolved link to `AddonBinary` --> "
+            "src/deployment/contract.rs:250:65",
+            id="failed-with-location",
+        ),
+        pytest.param(
+            "blocking",
+            101,
+            "\x1b[1m\x1b[91merror\x1b[0m\x1b[1m: unresolved link to `Foo`\x1b[0m\n",
+            False,
+            "(exit 101): error: unresolved link to `Foo`",
+            id="failed-coloured",
+        ),
+        pytest.param(
+            "blocking",
+            101,
+            "Documenting scalo v2.5.1\n",
+            False,
+            "(exit 101): no error line",
+            id="failed-no-error-line",
+        ),
+        pytest.param(
+            "blocking",
+            0,
+            "\x1b[1m\x1b[33mwarning\x1b[0m\x1b[1m: unresolved link to `Foo`\x1b[0m\n",
+            False,
+            "1 doc warning",
+            id="warnings-coloured",
+        ),
         pytest.param("blocking", 0, "", True, "no doc warnings", id="clean"),
     ],
 )
@@ -517,20 +552,25 @@ def test_the_gate_reports_by_mode(
     said: str,
 ) -> None:
     lines: list[str] = []
+    envs: list[dict[str, str]] = []
 
     result = subprocess.CompletedProcess([], returncode, stdout="", stderr=stderr)
     monkeypatch.setattr(
         "hyperi_ci.languages.rust.quality.shutil.which", lambda n: f"/usr/bin/{n}"
     )
-    monkeypatch.setattr(
-        "hyperi_ci.languages.rust.quality.run_cmd", lambda *a, **kw: result
-    )
+
+    def fake_run(*_args: object, env: dict[str, str], **_kw: object) -> object:
+        envs.append(env)
+        return result
+
+    monkeypatch.setattr("hyperi_ci.languages.rust.quality.run_cmd", fake_run)
     for name in ("warn", "error", "success"):
         monkeypatch.setattr(f"hyperi_ci.languages.rust.quality.{name}", lines.append)
     config = CIConfig(_raw={"quality": {"rust": {"rustdoc": mode}}})
     assert _run_rustdoc(config) is passes
     assert len(lines) == 1
     assert said in lines[0]
+    assert envs[0]["CARGO_TERM_COLOR"] == "never"
 
 
 class TestHasLibTarget:
