@@ -3,6 +3,12 @@
 Rendered by CI and committed back at the end of a release -- do not edit by
 hand. Release notes also appear on the GitHub Releases page, one per tag.
 
+## [2.17.71](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.70...v2.17.71) (2026-12-20)
+
+### Bug Fixes
+
+* **log:** keep hyperi-ci's log text on scalo 2.32.47 ([b184ad0](https://github.com/hyperi-io/hyperi-ci/commit/b184ad099aef70fc1777206241f042f3c30433e9))
+
 ## [2.17.70](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.69...v2.17.70) (2026-12-20)
 
 ### Bug Fixes
