@@ -53,7 +53,13 @@ SCRUB_CONFIG = ScrubConfig(
     secrets=SecretsConfig(exclude_rules=frozenset({"generic-api-key"}))
 )
 
-_setup_logger(ci_mode=None, scrub_config=SCRUB_CONFIG)
+# Text unless LOG_FORMAT says otherwise: scalo logs JSON to any non-TTY outside
+# CI, and a CLI's output is read by people and agents through a pipe.
+_setup_logger(
+    ci_mode=None,
+    scrub_config=SCRUB_CONFIG,
+    log_format=os.environ.get("LOG_FORMAT") or "text",
+)
 
 
 def sanitize_ref_name(ref: str) -> str:
