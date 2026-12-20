@@ -795,10 +795,72 @@ class TestOsRelease:
         assert not (tmp_path / "escape.proto").exists()
 
     @pytest.mark.parametrize(
-        "key", sorted(set(native_tools._OS_RELEASE_TOOLS["protoc"].assets.values()))
+        ("system", "machine", "asset"),
+        [
+            ("Windows", "AMD64", "x86_64-pc-windows-msvc"),
+            ("Darwin", "arm64", "aarch64-apple-darwin"),
+            ("Darwin", "x86_64", "x86_64-apple-darwin"),
+        ],
     )
-    def test_every_asset_has_a_pinned_digest(self, key: str) -> None:
-        assert re.fullmatch(r"[0-9a-f]{64}", tool_sha256("protoc", key))
+    def test_the_binary_comes_out_of_the_verified_tarball(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path: Path,
+        system: str,
+        machine: str,
+        asset: str,
+    ) -> None:
+        self._host(monkeypatch, system, machine)
+        version = tool_version("sccache")
+        exe = ".exe" if system == "Windows" else ""
+        member = f"sccache-{version}-{asset}/sccache{exe}"
+        payload = _targz(member, f"sccache-{version}-{asset}/LICENSE", data=b"sccache")
+        urls = self._serve(monkeypatch, payload)
+        binary = native_tools.install_os_release("sccache", tmp_path)
+        assert binary == tmp_path / f"sccache{exe}"
+        assert binary.read_bytes() == b"sccache"
+        assert binary.stat().st_mode & stat.S_IXUSR
+        assert urls == [
+            "https://github.com/mozilla/sccache/releases/download/"
+            f"{version}/sccache-{version}-{asset}.tar.gz"
+        ]
+
+    @pytest.mark.parametrize(
+        "payload",
+        [
+            pytest.param(_targz("sccache-v0/LICENSE"), id="no-binary"),
+            pytest.param(_targz(), id="empty"),
+            pytest.param(b"not a gzip stream", id="corrupt"),
+        ],
+    )
+    def test_a_tarball_without_the_binary_installs_nothing(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, payload: bytes
+    ) -> None:
+        self._host(monkeypatch, "Darwin", "arm64")
+        self._serve(monkeypatch, payload)
+        bin_dir = tmp_path / "bin"
+        assert native_tools.install_os_release("sccache", bin_dir) is None
+        assert not (bin_dir / "sccache").exists()
+
+    def test_a_symlinked_binary_installs_nothing(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        self._host(monkeypatch, "Darwin", "arm64")
+        version = tool_version("sccache")
+        member = f"sccache-{version}-aarch64-apple-darwin/sccache"
+        self._serve(monkeypatch, _targz(symlinks=(member,)))
+        assert native_tools.install_os_release("sccache", tmp_path / "bin") is None
+
+    @pytest.mark.parametrize(
+        ("name", "key"),
+        sorted(
+            (name, key)
+            for name, tool in native_tools._OS_RELEASE_TOOLS.items()
+            for key in tool.assets.values()
+        ),
+    )
+    def test_every_asset_has_a_pinned_digest(self, name: str, key: str) -> None:
+        assert re.fullmatch(r"[0-9a-f]{64}", tool_sha256(name, key))
 
 
 class TestPrepare:
