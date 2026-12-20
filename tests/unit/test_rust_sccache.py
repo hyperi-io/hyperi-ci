@@ -68,6 +68,7 @@ def test_a_hosted_stage_compiles_through_sccache_then_restores_the_env(
         assert env["RUSTC_WRAPPER"] == str(binary)
         assert env["CARGO_INCREMENTAL"] == "0"
         assert env["SCCACHE_CACHE_SIZE"] == "2G"
+        assert env["SCCACHE_IDLE_TIMEOUT"] == "0"
     assert env == original
     # The workflow's save step needs the dir even when nothing compiled.
     assert Path(env["SCCACHE_DIR"]).is_dir()
@@ -77,15 +78,19 @@ def test_a_hosted_stage_compiles_through_sccache_then_restores_the_env(
     ]
 
 
-def test_a_set_cache_size_is_kept(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [("SCCACHE_CACHE_SIZE", "5G"), ("SCCACHE_IDLE_TIMEOUT", "300")],
+)
+def test_a_value_the_repo_set_is_kept(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, key: str, value: str
 ) -> None:
     binary, _ = _fake_sccache(tmp_path)
     monkeypatch.setattr(sccache, "_install", lambda: binary)
-    env = _hosted(tmp_path, SCCACHE_CACHE_SIZE="5G")
+    env = _hosted(tmp_path, **{key: value})
     with sccache.hosted_sccache(env):
-        assert env["SCCACHE_CACHE_SIZE"] == "5G"
-    assert env["SCCACHE_CACHE_SIZE"] == "5G"
+        assert env[key] == value
+    assert env[key] == value
 
 
 def test_the_env_is_restored_when_the_stage_raises(
@@ -134,6 +139,25 @@ def test_a_failing_stats_call_warns_with_its_output(
     assert len(warned) == 2
     assert "--show-stats exited 2" in warned[0]
     assert "server unreachable" in warned[0]
+
+
+def test_a_stop_with_no_server_running_is_quiet(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    warned: list[str] = []
+    binary = tmp_path / "sccache"
+    binary.write_text(
+        '#!/bin/sh\n[ "$1" = --show-stats ] && exit 0\n'
+        "echo 'Stopping sccache server...'\n"
+        'echo "sccache: error: couldn\'t connect to server" >&2\nexit 2\n',
+        encoding="utf-8",
+    )
+    binary.chmod(0o755)
+    monkeypatch.setattr(sccache, "_install", lambda: binary)
+    monkeypatch.setattr(sccache, "warn", warned.append)
+    with sccache.hosted_sccache(_hosted(tmp_path)):
+        pass
+    assert warned == []
 
 
 def test_a_missing_binary_at_report_time_only_warns(

@@ -29,6 +29,11 @@ WRAPPER_ENV = "RUSTC_WRAPPER"
 SIZE_ENV = "SCCACHE_CACHE_SIZE"
 # Four hosted legs at this size fit GitHub's 10 GB per-repo cache.
 DEFAULT_SIZE = "2G"
+# The server's own idle exit lands inside a long test run and loses the stage's
+# stats, so it runs until the stage stops it.
+IDLE_ENV = "SCCACHE_IDLE_TIMEOUT"
+# A stage that compiled nothing never started a server, so there is none to stop.
+NO_SERVER = "couldn't connect to server"
 
 
 @functools.cache
@@ -51,6 +56,8 @@ def _report(binary: Path) -> None:
             warn(f"  sccache {arg} failed: {exc}")
             return
         output = (result.stdout or "").rstrip()
+        if arg == "--stop-server" and NO_SERVER in output:
+            return
         if result.returncode != 0:
             warn(f"  sccache {arg} exited {result.returncode}: {output}")
         elif arg == "--show-stats":
@@ -86,6 +93,8 @@ def hosted_sccache(
     updates = {WRAPPER_ENV: str(binary), "CARGO_INCREMENTAL": "0"}
     if not env.get(SIZE_ENV):
         updates[SIZE_ENV] = DEFAULT_SIZE
+    if not env.get(IDLE_ENV):
+        updates[IDLE_ENV] = "0"
     # The workflow's save step warns on a missing path, and a coverage-only stage
     # never writes one.
     try:
