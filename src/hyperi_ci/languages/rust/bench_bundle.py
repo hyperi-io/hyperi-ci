@@ -37,7 +37,7 @@ import yaml
 
 from hyperi_ci.common import error, info, run_cmd, success
 from hyperi_ci.config import CIConfig
-from hyperi_ci.languages.rust import gungraun
+from hyperi_ci.languages.rust import bench_tsv, gungraun
 from hyperi_ci.languages.rust.bench_config import (
     BenchBlock,
     BenchConfigError,
@@ -60,6 +60,8 @@ MANIFEST = "manifest.json"
 SUMS = "MD5SUMS"
 # The committed baseline, one row an arm a revision (bench standard section 7).
 BASELINE_TSV = "docs/performance.tsv"
+# Beside the baseline, one reads file a run id, holding its cold calibration.
+READS_DIR = "performance-reads"
 # The harness whose `proof` bench reads the instruction counter's floor, by its
 # package name, then the name it had in grippo-rs.
 HARNESSES = ("bench-harness", "grippo-bench-harness")
@@ -311,7 +313,11 @@ def build_gungraun(tree: Path, source: Source, profile: str, dest: Path) -> None
         "--no-run",
         "--message-format=json-render-diagnostics",
     ]
-    result = run_cmd(cmd, check=False, capture=True, cwd=tree)
+    # gungraun bakes GUNGRAUN_RUNNER into the binary at compile time, and a bundle
+    # runs its own runner from PATH on whatever host reads it.
+    result = run_cmd(
+        cmd, check=False, capture=True, cwd=tree, unset=(gungraun.RUNNER_ENV,)
+    )
     if result.returncode != 0:
         raise BundleError(
             f"{source.name}: cargo bench --no-run failed\n{(result.stderr or '')[-2000:]}"
@@ -543,6 +549,19 @@ def selection_trees(
     return trees
 
 
+def baseline_reads(side: Path) -> list[str]:
+    """Return the reads files ``side``'s baseline TSV names, relative to ``side``.
+
+    One per ``run_id``, whether or not the file exists. Empty without a TSV.
+    """
+    tsv = side / BASELINE_TSV
+    if not tsv.is_file():
+        return []
+    run_ids = {r.get("run_id", "") for r in bench_tsv.read_rows(tsv)} - {""}
+    reads = Path(BASELINE_TSV).parent / READS_DIR
+    return [(reads / f"{run_id}.json").as_posix() for run_id in sorted(run_ids)]
+
+
 def build_side(repo: Path, side: Side, out: Path) -> None:
     """Build every bench source of one revision into ``out/<side>``."""
     tree = repo / side.src_dir
@@ -551,7 +570,8 @@ def build_side(repo: Path, side: Side, out: Path) -> None:
     dest = out / side.name
     shutil.rmtree(dest, ignore_errors=True)
     dest.mkdir(parents=True)
-    for saved in (".hyperi-ci.yaml", BASELINE_TSV):
+    # The reads files carry the cold calibration a later run of the bundle needs.
+    for saved in (".hyperi-ci.yaml", BASELINE_TSV, *baseline_reads(tree)):
         if (tree / saved).is_file():
             (dest / saved).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(tree / saved, dest / saved)

@@ -49,6 +49,11 @@ def repo(tmp_path: Path) -> Path:
 
 
 def test_both_sides_build_into_one_bundle(repo: Path, tmp_path: Path) -> None:
+    reads = repo / "docs" / bb.READS_DIR
+    reads.mkdir(parents=True)
+    (repo / bb.BASELINE_TSV).write_text("id\trow_kind\trun_id\nW1/a\twhole\tr1\n")
+    for run_id in ("r1", "unnamed"):
+        (reads / f"{run_id}.json").write_text("{}", encoding="utf-8")
     before = _commit(repo, "one", _config())
     after = _commit(repo, "two", _config())
     out = tmp_path / "bundle"
@@ -57,6 +62,9 @@ def test_both_sides_build_into_one_bundle(repo: Path, tmp_path: Path) -> None:
         root = out / side
         assert (root / "cmd" / "rows" / "rows").read_text(encoding="utf-8") == marker
         assert (root / ".hyperi-ci.yaml").is_file()
+        assert bb.baseline_reads(root) == [f"docs/{bb.READS_DIR}/r1.json"]
+        kept = sorted(p.name for p in (root / "docs" / bb.READS_DIR).iterdir())
+        assert kept == ["r1.json"]
         manifest = json.loads((root / bb.MANIFEST).read_text(encoding="utf-8"))
         assert manifest["side"] == side
         assert manifest["repo"] == "repo"
@@ -236,6 +244,32 @@ def test_a_proof_that_fails_to_build_never_fails_the_bundle(
     assert version == "0.5.0"
     assert why.startswith("the proof didn't build: ")
     assert not (tmp_path / "out" / bb.PROOF).exists()
+
+
+# Stands in for `cargo bench --no-run`: the "binary" holds the GUNGRAUN_RUNNER
+# the build saw, as gungraun's option_env! would bake it.
+_CARGO = """
+import json, os, pathlib, sys
+exe = pathlib.Path.cwd() / "bench-exe"
+exe.write_text(os.environ.get("GUNGRAUN_RUNNER", "unset"))
+target = sys.argv[sys.argv.index("--bench") + 1]
+print(json.dumps({"executable": str(exe), "target": {"name": target}}))
+"""
+
+
+def test_a_gungraun_build_never_bakes_in_the_build_hosts_runner(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    cargo = bin_dir / "cargo"
+    cargo.write_text(f"#!{sys.executable}\n{_CARGO}", encoding="utf-8")
+    cargo.chmod(0o755)
+    monkeypatch.setenv("PATH", str(bin_dir))
+    monkeypatch.setenv("GUNGRAUN_RUNNER", "/build-host/gungraun-runner")
+    source = Source(kind="gungraun", name="app", package="p", target="app")
+    bb.build_gungraun(tmp_path, source, "release", tmp_path / "out")
+    assert (tmp_path / "out" / "app").read_text(encoding="utf-8") == "unset"
 
 
 def test_two_gungraun_versions_in_a_lock_fail() -> None:

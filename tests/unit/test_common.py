@@ -420,6 +420,31 @@ def _failing_read(
     return read
 
 
+class TestRunCmdUnset:
+    """`unset` drops a variable from the child alone, whoever set it."""
+
+    @pytest.mark.parametrize(
+        "env",
+        [
+            pytest.param(None, id="inherited"),
+            pytest.param({"HYPERCI_UNSET_PROBE": "passed"}, id="passed-in"),
+        ],
+    )
+    def test_the_child_never_sees_it(
+        self, monkeypatch: pytest.MonkeyPatch, env: dict | None
+    ) -> None:
+        monkeypatch.setenv("HYPERCI_UNSET_PROBE", "inherited")
+        code = "import os; print(os.environ.get('HYPERCI_UNSET_PROBE', 'gone'))"
+        result = common.run_cmd(
+            [sys.executable, "-c", code],
+            capture=True,
+            env=env,
+            unset=("HYPERCI_UNSET_PROBE",),
+        )
+        assert result.stdout.strip() == "gone"
+        assert os.environ["HYPERCI_UNSET_PROBE"] == "inherited"
+
+
 class TestStreamReaderReadErrors:
     """A failed read ends the drain, never the reader thread (issue #426)."""
 
