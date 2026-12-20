@@ -32,14 +32,15 @@ from hyperi_ci.common import (
 from hyperi_ci.config import CIConfig
 
 _PLANTED = "no fix yet\n::error title=planted::x\r  ::notice::planted\n##[error]planted"
+_PLANTED_COMMANDS = ("::error title=planted", "::notice::planted", "##[error]planted")
 
 
 class TestLogTextStartsNoCommand:
     """What a GitHub Actions runner reads from our log lines.
 
-    scalo writes every line of a message after the first raw, and the runner
-    reads a line starting with ``::`` or ``##[`` as a workflow command, so a
-    value from repo config could plant one through any log call.
+    The runner reads a line starting with ``::`` or ``##[`` as a workflow
+    command, so a value from repo config could plant one through any log call.
+    Our own ``::warning::`` or ``::error`` carrying the text is not one.
     """
 
     @staticmethod
@@ -52,7 +53,7 @@ class TestLogTextStartsNoCommand:
         return [
             line
             for line in output.splitlines()
-            if line.lstrip().startswith(("::", "##[")) and "planted" in line
+            if line.lstrip().startswith(_PLANTED_COMMANDS)
         ]
 
     @pytest.mark.parametrize("call", ["info", "success", "warn", "error"])
@@ -83,6 +84,35 @@ class TestLogTextStartsNoCommand:
     ) -> None:
         monkeypatch.setattr(common, "is_github_actions", lambda: False)
         assert common._inert(_PLANTED) == _PLANTED
+
+
+_CI_VARS = ("CI", "GITHUB_ACTIONS", "GITLAB_CI", "JENKINS_URL", "CIRCLECI", "TRAVIS")
+
+
+@pytest.mark.parametrize(
+    ("log_format", "is_json"),
+    [
+        pytest.param(None, False, id="default-text"),
+        pytest.param("json", True, id="log-format-json"),
+    ],
+)
+def test_a_piped_run_outside_ci_logs_text_unless_asked(
+    log_format: str | None, is_json: bool
+) -> None:
+    code = "from hyperi_ci import common\ncommon.info('format probe')\n"
+    result = run_cmd(
+        [sys.executable, "-c", code],
+        capture=True,
+        env={"LOG_FORMAT": log_format} if log_format else None,
+        unset=(*_CI_VARS, *(() if log_format else ("LOG_FORMAT",))),
+        timeout=60,
+    )
+    (line,) = [
+        ln
+        for ln in result.stderr.splitlines() + result.stdout.splitlines()
+        if "format probe" in ln
+    ]
+    assert line.lstrip().startswith("{") is is_json
 
 
 class TestAnnounce:

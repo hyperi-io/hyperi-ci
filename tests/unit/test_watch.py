@@ -7,6 +7,7 @@
 # License:   BUSL-1.1 - HYPERI PTY LIMITED
 # Copyright: (c) 2026 HYPERI PTY LIMITED
 
+import itertools
 from unittest.mock import patch
 
 import pytest
@@ -187,21 +188,14 @@ class TestWatchRunTimeout:
             patch("hyperi_ci.watch.time.sleep"),
             patch(
                 "hyperi_ci.watch.time.monotonic",
-                # First call records start, second is past deadline.
-                side_effect=[0.0, 0.0, 1000.0],
+                # Start, one poll, then past the deadline for good: scalo's log
+                # writer thread reads the same clock, so it must never run out.
+                side_effect=itertools.chain([0.0, 0.0], itertools.repeat(1000.0)),
             ),
         ):
-            # interval=1, timeout=10 → deadline at t=10; after one
-            # iteration our mocked monotonic returns 1000 → out of loop.
             rc = watch_run(run_id="12345", timeout=10, interval=1)
         # Returns 2 on timeout per docstring
         assert rc == 2
-
-        # The "no timeout" mode should be visibly distinguished in the
-        # logs (see watch.py -- info(f"Watching run {run_id} (no timeout)")).
-        # We don't assert on exact log capture due to logger plumbing
-        # variability; the test_zero_timeout_polls_until_terminal above
-        # is the load-bearing behaviour test.
 
 
 class TestWatchRunTransientFailures:
