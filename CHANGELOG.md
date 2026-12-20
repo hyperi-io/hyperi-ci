@@ -3,6 +3,12 @@
 Rendered by CI and committed back at the end of a release -- do not edit by
 hand. Release notes also appear on the GitHub Releases page, one per tag.
 
+## [2.17.70](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.69...v2.17.70) (2026-12-20)
+
+### Bug Fixes
+
+* **rust:** make a bench bundle run on any host ([ec84e39](https://github.com/hyperi-io/hyperi-ci/commit/ec84e3908dd2208cc7fd6d042f0c1c4ea4c06545))
+
 ## [2.17.69](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.68...v2.17.69) (2026-12-20)
 
 ### Bug Fixes
