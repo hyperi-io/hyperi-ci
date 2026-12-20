@@ -2221,8 +2221,9 @@ def test_a_gungraun_side_joins_by_bench_key_and_reads_the_rows_file(
     run = br.run_side(side, br._block(side))
     assert run.values == {"W1/a": 100.0}
     assert (run.inventory, run.observed) == ({"W1/a"}, {"W1/a"})
-    expected = str(side / "fixtures") if fixtures else "none"
-    assert run.fingerprints == {"W1/a": expected}
+    corpus = side / ("fixtures" if fixtures else "corpus")
+    assert run.fingerprints == {"W1/a": str(corpus)}
+    assert corpus.is_dir()
     assert run.ticks == {"W1/a": [_cpu(412)]}
     assert "cpus" not in run.meta["W1/a"]
 
@@ -2844,8 +2845,36 @@ def test_a_cold_read_fails_on_a_disagreeing_process(
     assert str(caught.value).startswith(message)
 
 
-def test_a_cold_read_with_an_unsampled_process_stays_unsampled() -> None:
-    assert br.sum_cpus("W1/c", [[_cpu(150)], []]) == []
+_NO_SMT = {"busy": None, "sibling": None}
+
+
+@pytest.mark.parametrize(
+    ("reads", "expected"),
+    [
+        pytest.param([[_cpu(150)], []], [], id="unsampled-process"),
+        pytest.param(
+            [[_cpu(150, busy=1)], [_cpu(100, busy=2)]], [_cpu(250, busy=3)], id="smt"
+        ),
+        pytest.param(
+            [[_cpu(150, **_NO_SMT)], [_cpu(100, **_NO_SMT)]],
+            [_cpu(250, **_NO_SMT)],
+            id="no-smt",
+        ),
+        pytest.param(
+            [[_cpu(150)], [_cpu(100, **_NO_SMT)]],
+            "W1/c's processes disagree on an SMT sibling",
+            id="mixed",
+        ),
+    ],
+)
+def test_a_cold_read_sums_its_processes_ticks(
+    reads: list[list[dict]], expected: list[dict] | str
+) -> None:
+    if isinstance(expected, str):
+        with pytest.raises(br.ReuseError, match=expected):
+            br.sum_cpus("W1/c", reads)
+        return
+    assert br.sum_cpus("W1/c", reads) == expected
 
 
 @pytest.mark.parametrize(
@@ -2865,6 +2894,9 @@ here = pathlib.Path(sys.argv[0]).parent
 home = pathlib.Path(sys.argv[sys.argv.index("--home") + 1])
 fake = json.loads((here / "proof.json").read_text())
 (here / "filter.log").write_text(os.environ.get("GUNGRAUN_FILTER", ""))
+# bench-harness's config() panics (exit 101) when it finds no corpus.
+if not pathlib.Path(os.environ.get("BENCH_FIXTURES") or "/nonexistent").is_dir():
+    sys.exit(101)
 if fake.get("exit"):
     sys.exit(fake["exit"])
 arms = {a: c for a, c in fake["counts"].items()}
@@ -2963,8 +2995,9 @@ def _floors(host: str, bare: int, burnt: int) -> dict:
     ],
 )
 def test_the_setup_proof_reads_the_counter_floor(
-    tmp_path: Path, fake: dict, floor: dict, why: str
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake: dict, floor: dict, why: str
 ) -> None:
+    monkeypatch.delenv("BENCH_FIXTURES", raising=False)
     side = tmp_path / "after"
     _proof_side(side, **fake)
     assert br.read_proof(side) == (floor, why)

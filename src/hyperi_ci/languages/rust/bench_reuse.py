@@ -47,10 +47,12 @@ from hyperi_ci.languages.rust.bench_bundle import (
     LOCK,
     MANIFEST,
     PROOF,
+    READS_DIR,
     RECHECK_SIDES,
     SIDES,
     SUMS,
     BundleError,
+    baseline_reads,
     check_sums,
     harness,
     missing_lock,
@@ -143,7 +145,6 @@ KNOWN = (
     ("resettable", "resettable flag"),
 )
 JOB_ENV = "HYPERI_JOB_ID"
-READS_DIR = "performance-reads"
 DIFFERS = "fingerprint differs"
 INCOMPARABLE = "incomparable"
 NEW_BASELINE = "new baseline, owner's disposition"
@@ -386,10 +387,8 @@ def _committed_reads(side_dir: Path) -> Iterator[tuple[Path, dict[str, Any]]]:
         ReuseError: A reads file is not a JSON object.
 
     """
-    tsv = side_dir / BASELINE_TSV
-    run_ids = sorted({r.get("run_id", "") for r in bench_tsv.read_rows(tsv)} - {""})
-    for run_id in run_ids:
-        path = tsv.parent / READS_DIR / f"{run_id}.json"
+    for name in baseline_reads(side_dir):
+        path = side_dir / name
         if not path.is_file():
             continue
         try:
@@ -465,10 +464,12 @@ def sum_cpus(
 ) -> list[dict[str, Any]]:
     """Return a cold read's pinned CPUs with each process's ticks summed.
 
-    Empty when any process recorded no CPU, so the read stays unsampled.
+    Empty when any process recorded no CPU, so the read stays unsampled. A CPU
+    with no SMT sibling keeps a null busy count.
 
     Raises:
-        ReuseError: The processes ran on different CPUs.
+        ReuseError: The processes ran on different CPUs, or disagree on whether
+            one has an SMT sibling.
 
     """
     if not all(reads):
@@ -481,7 +482,10 @@ def sum_cpus(
         for cpu in cpus:
             total = summed[cpu["cpu"]]
             total["interval_ticks"] += cpu["interval_ticks"]
-            total["sibling_busy_ticks"] += cpu["sibling_busy_ticks"]
+            busy = (total["sibling_busy_ticks"], cpu["sibling_busy_ticks"])
+            if None in busy and busy != (None, None):
+                raise ReuseError(f"{row_id}'s processes disagree on an SMT sibling")
+            total["sibling_busy_ticks"] = None if None in busy else sum(busy)
     return list(summed.values())
 
 
@@ -962,6 +966,7 @@ def read_proof(side_dir: Path) -> tuple[dict[str, dict[str, int]], str]:
     if not runner.is_file():
         runner = proof_dir / gungraun.RUNNER
     env = {
+        **fixtures_env(side_dir),
         "PATH": f"{runner.parent}{os.pathsep}{os.environ.get('PATH', '')}",
         gungraun.RUNNER_ENV: str(runner),
     }
@@ -1006,12 +1011,26 @@ def read_proof(side_dir: Path) -> tuple[dict[str, dict[str, int]], str]:
     return fields, ""
 
 
+def fixtures_env(side_dir: Path) -> dict[str, str]:
+    """Return ``BENCH_FIXTURES`` for a bench process run from ``side_dir``.
+
+    The side's ``fixtures/``, else an empty ``corpus/`` made beside it, because
+    bench-harness's ``config()`` panics when it finds no corpus and the bundle
+    has none beside its executables.
+    """
+    fixtures = side_dir / "fixtures"
+    if not fixtures.is_dir():
+        fixtures = side_dir / "corpus"
+        fixtures.mkdir(exist_ok=True)
+    return {FIXTURES_ENV: str(fixtures)}
+
+
 def run_side(
     side_dir: Path, block: BenchBlock, plan: ColdPlan | None = None
 ) -> SideRun:
     """Run every source of one side once.
 
-    Every source gets ``BENCH_FIXTURES`` when the side has fixtures. A gungraun
+    Every source gets ``BENCH_FIXTURES`` from ``fixtures_env``. A gungraun
     source also gets ``BENCH_ROWS_FILE``, emptied before the run and read after it.
     A gungraun arm its inventory marks ``cold`` is read again from processes that
     run it alone (``_cold_read``), P of them per ``plan``, and has no value when
@@ -1022,8 +1041,7 @@ def run_side(
         plan = ColdPlan()
     run = SideRun()
     runner_dir = side_dir / "runner"
-    fixtures = side_dir / "fixtures"
-    shared = {FIXTURES_ENV: str(fixtures)} if fixtures.is_dir() else {}
+    shared = fixtures_env(side_dir)
     env = {
         **shared,
         "PATH": f"{runner_dir}{os.pathsep}{os.environ.get('PATH', '')}",

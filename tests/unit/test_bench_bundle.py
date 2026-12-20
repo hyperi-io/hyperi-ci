@@ -49,6 +49,11 @@ def repo(tmp_path: Path) -> Path:
 
 
 def test_both_sides_build_into_one_bundle(repo: Path, tmp_path: Path) -> None:
+    reads = repo / "docs" / bb.READS_DIR
+    reads.mkdir(parents=True)
+    (repo / bb.BASELINE_TSV).write_text("id\trow_kind\trun_id\nW1/a\twhole\tr1\n")
+    for run_id in ("r1", "unnamed"):
+        (reads / f"{run_id}.json").write_text("{}", encoding="utf-8")
     before = _commit(repo, "one", _config())
     after = _commit(repo, "two", _config())
     out = tmp_path / "bundle"
@@ -57,6 +62,9 @@ def test_both_sides_build_into_one_bundle(repo: Path, tmp_path: Path) -> None:
         root = out / side
         assert (root / "cmd" / "rows" / "rows").read_text(encoding="utf-8") == marker
         assert (root / ".hyperi-ci.yaml").is_file()
+        assert bb.baseline_reads(root) == [f"docs/{bb.READS_DIR}/r1.json"]
+        kept = sorted(p.name for p in (root / "docs" / bb.READS_DIR).iterdir())
+        assert kept == ["r1.json"]
         manifest = json.loads((root / bb.MANIFEST).read_text(encoding="utf-8"))
         assert manifest["side"] == side
         assert manifest["repo"] == "repo"
