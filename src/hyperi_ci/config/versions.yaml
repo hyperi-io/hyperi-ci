@@ -423,7 +423,7 @@ tools:
   # diagram-check runs `merrow diagram lint`, with --no-render except on a CI
   # main push or release, where merrow[render] fetches its own browser.
   merrow:
-    version: "0.1.15"
+    version: "0.1.19"
     pypi: merrow
   pip-licenses:
     version: 5.5.5

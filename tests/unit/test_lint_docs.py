@@ -767,7 +767,14 @@ class TestDiagramCheck:
                     ],
                     "measured": None,
                 },
-                {"name": "docs/ok.md:9", "problems": [], "measured": None},
+                {
+                    "name": "docs/ok.md:9",
+                    "problems": [],
+                    "measured": None,
+                    "accepted": [
+                        "[landscape] R2 not landscape (accepted: reads top to bottom)"
+                    ],
+                },
             ],
         }
     )
@@ -798,6 +805,18 @@ class TestDiagramCheck:
                 "an HTML entity, which shows literally: write the character",
             ),
             ("docs/page.md", 3, "diagram", "a problem with no rule"),
+        ]
+
+    def test_an_accepted_finding_is_logged_not_reported(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        logged: list[str] = []
+        monkeypatch.setattr(diagram_check, "info", logged.append)
+        found = diagram_check.parse(self.REAL_OUTPUT, tmp_path)
+        assert all(f.rule != "landscape" for f in found)
+        assert logged == [
+            "  diagram-check: docs/ok.md:9 accepted "
+            "[landscape] R2 not landscape (accepted: reads top to bottom)"
         ]
 
     def test_an_empty_report_has_no_findings(self, tmp_path: Path) -> None:

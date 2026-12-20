@@ -46,6 +46,9 @@ def parse(output: str, root: Path) -> list[fdg.Finding]:
     for diagram in report.get("diagrams") or []:
         name = diagram.get("name", "")
         lines += [f"{name} {problem}" for problem in diagram.get("problems") or []]
+        # A `%% merrow: accept <rule> -- <reason>` line in the fence moves a finding here.
+        for problem in diagram.get("accepted") or []:
+            info(f"  diagram-check: {name} accepted {problem}")
     found = []
     for text in lines:
         match = _LOCATION.match(text)
