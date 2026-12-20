@@ -313,7 +313,11 @@ def build_gungraun(tree: Path, source: Source, profile: str, dest: Path) -> None
         "--no-run",
         "--message-format=json-render-diagnostics",
     ]
-    result = run_cmd(cmd, check=False, capture=True, cwd=tree)
+    # gungraun bakes GUNGRAUN_RUNNER into the binary at compile time, and a bundle
+    # runs its own runner from PATH on whatever host reads it.
+    result = run_cmd(
+        cmd, check=False, capture=True, cwd=tree, unset=(gungraun.RUNNER_ENV,)
+    )
     if result.returncode != 0:
         raise BundleError(
             f"{source.name}: cargo bench --no-run failed\n{(result.stderr or '')[-2000:]}"

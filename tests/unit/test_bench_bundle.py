@@ -246,6 +246,32 @@ def test_a_proof_that_fails_to_build_never_fails_the_bundle(
     assert not (tmp_path / "out" / bb.PROOF).exists()
 
 
+# Stands in for `cargo bench --no-run`: the "binary" holds the GUNGRAUN_RUNNER
+# the build saw, as gungraun's option_env! would bake it.
+_CARGO = """
+import json, os, pathlib, sys
+exe = pathlib.Path.cwd() / "bench-exe"
+exe.write_text(os.environ.get("GUNGRAUN_RUNNER", "unset"))
+target = sys.argv[sys.argv.index("--bench") + 1]
+print(json.dumps({"executable": str(exe), "target": {"name": target}}))
+"""
+
+
+def test_a_gungraun_build_never_bakes_in_the_build_hosts_runner(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    cargo = bin_dir / "cargo"
+    cargo.write_text(f"#!{sys.executable}\n{_CARGO}", encoding="utf-8")
+    cargo.chmod(0o755)
+    monkeypatch.setenv("PATH", str(bin_dir))
+    monkeypatch.setenv("GUNGRAUN_RUNNER", "/build-host/gungraun-runner")
+    source = Source(kind="gungraun", name="app", package="p", target="app")
+    bb.build_gungraun(tmp_path, source, "release", tmp_path / "out")
+    assert (tmp_path / "out" / "app").read_text(encoding="utf-8") == "unset"
+
+
 def test_two_gungraun_versions_in_a_lock_fail() -> None:
     second = _lock(gungraun="0.21.0").split("\n\n", 1)[1]
     lock = _lock(gungraun="0.20.1") + "\n" + second
