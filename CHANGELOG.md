@@ -3,6 +3,12 @@
 Rendered by CI and committed back at the end of a release -- do not edit by
 hand. Release notes also appear on the GitHub Releases page, one per tag.
 
+## [2.17.68](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.67...v2.17.68) (2026-12-20)
+
+### Bug Fixes
+
+* **rust:** cache compiles with sccache on GitHub-hosted runners ([fc3236b](https://github.com/hyperi-io/hyperi-ci/commit/fc3236baafff916452c8fd29ba1bce320fc88c75)), closes [#1204](https://github.com/hyperi-io/hyperi-ci/issues/1204) [#1204](https://github.com/hyperi-io/hyperi-ci/issues/1204)
+
 ## [2.17.67](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.66...v2.17.67) (2026-12-20)
 
 ### Bug Fixes
