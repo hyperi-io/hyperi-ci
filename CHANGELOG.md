@@ -3,6 +3,13 @@
 Rendered by CI and committed back at the end of a release -- do not edit by
 hand. Release notes also appear on the GitHub Releases page, one per tag.
 
+## [2.17.69](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.68...v2.17.69) (2026-12-20)
+
+### Bug Fixes
+
+* **rust:** keep sccache's server up for the whole hosted stage ([c4eec1d](https://github.com/hyperi-io/hyperi-ci/commit/c4eec1d7ff44d569f1d316b39140fb081a9f33d4))
+* **rust:** read rustdoc's output without colour codes ([155149b](https://github.com/hyperi-io/hyperi-ci/commit/155149b179d6b3e191b47a3d130dec1d814764ec))
+
 ## [2.17.68](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.67...v2.17.68) (2026-12-20)
 
 ### Bug Fixes
