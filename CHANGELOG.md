@@ -3,6 +3,12 @@
 Rendered by CI and committed back at the end of a release -- do not edit by
 hand. Release notes also appear on the GitHub Releases page, one per tag.
 
+## [2.17.67](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.66...v2.17.67) (2026-12-20)
+
+### Bug Fixes
+
+* **quality:** honour merrow's per-diagram accept in diagram-check ([448d4b5](https://github.com/hyperi-io/hyperi-ci/commit/448d4b5fea012db9ed528f253d781048f775033f))
+
 ## [2.17.66](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.65...v2.17.66) (2026-12-19)
 
 ### Bug Fixes
