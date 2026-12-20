@@ -24,7 +24,7 @@ copy and installs only without one.
 Linux only. Elsewhere a copy already on PATH is used with a warning, and a
 missing one fails the stage with install advice. The one exception is
 :func:`install_os_release`, which install-native-deps uses on Windows and macOS
-when brew or choco left a tool missing.
+when brew or choco left a tool missing, and a hosted Rust stage uses for sccache.
 """
 
 import contextlib
@@ -483,20 +483,22 @@ def install_into(name: str, bin_dir: Path) -> Path | None:
 
 @dataclass(frozen=True, slots=True)
 class OsReleaseTool:
-    """One tool's Windows and macOS release zips.
+    """One tool's Windows and macOS release archives.
 
     ``url`` is a format string over ``{version}``, ``{bare}`` and ``{asset}``.
     ``assets`` maps ``(platform.system(), arch)`` to the asset's platform
     spelling, which is also its digest key in versions.yaml. ``member`` is the
-    binary's path in the zip, without the ``.exe`` Windows adds. ``tree`` is a
-    directory of the zip unpacked beside the binary, which protoc needs to find
-    the well-known types.
+    binary's path in the archive, a format string over ``{version}`` and
+    ``{asset}``, without the ``.exe`` Windows adds. ``tree`` is a directory of a
+    zip unpacked beside the binary, which protoc needs to find the well-known
+    types. ``tarball`` reads a ``.tar.gz`` in place of a zip.
     """
 
     url: str
     assets: dict[tuple[str, str], str]
     member: str
     tree: str = ""
+    tarball: bool = False
 
 
 _OS_RELEASE_TOOLS: dict[str, OsReleaseTool] = {
@@ -512,6 +514,19 @@ _OS_RELEASE_TOOLS: dict[str, OsReleaseTool] = {
         },
         member="bin/protoc",
         tree="include",
+    ),
+    "sccache": OsReleaseTool(
+        url=(
+            "https://github.com/mozilla/sccache/releases/download/"
+            "{version}/sccache-{version}-{asset}.tar.gz"
+        ),
+        assets={
+            ("Windows", "amd64"): "x86_64-pc-windows-msvc",
+            ("Darwin", "arm64"): "aarch64-apple-darwin",
+            ("Darwin", "amd64"): "x86_64-apple-darwin",
+        },
+        member="sccache-{version}-{asset}/sccache",
+        tarball=True,
     ),
 }
 
@@ -550,44 +565,62 @@ def _unpack_tree(archive: zipfile.ZipFile, tree: str, dest: Path) -> int:
     return written
 
 
+def _tar_member(asset: Path, member: str) -> bytes:
+    """Return ``member``'s bytes from the ``.tar.gz`` at ``asset``.
+
+    Raises:
+        KeyError: The archive holds no regular file at ``member``.
+
+    """
+    with tarfile.open(asset, "r:gz") as archive:
+        handle = archive.extractfile(member)
+        if handle is None:
+            raise KeyError(f"{member} is not a regular file")
+        return handle.read()
+
+
 def install_os_release(name: str, bin_dir: Path) -> Path | None:
-    """Write the pinned ``name`` from its Windows or macOS release zip into ``bin_dir``.
+    """Write the pinned ``name`` from its Windows or macOS release archive into ``bin_dir``.
 
     Args:
         name: A key of the Windows and macOS release table.
         bin_dir: The directory to write the binary, and its ``tree``, into.
 
     Returns:
-        The binary's path, or None after logging why there is none: no zip
-        for this host, a failed download, a digest mismatch, or a zip without
-        the binary or its ``tree``.
+        The binary's path, or None after logging why there is none: no archive
+        for this host, a failed download, a digest mismatch, or an archive
+        without the binary or its ``tree``.
 
     """
     tool = _OS_RELEASE_TOOLS[name]
     system = platform.system()
     key = _os_release_asset(name)
     if key is None:
-        error(f"  {name}: no pinned release zip for {system} {platform.machine()}")
+        error(f"  {name}: no pinned release archive for {system} {platform.machine()}")
         return None
     version = tool_version(name)
     url = tool.url.format(version=version, bare=version.removeprefix("v"), asset=key)
-    member = f"{tool.member}.exe" if system == "Windows" else tool.member
+    member = tool.member.format(version=version, asset=key)
+    member = f"{member}.exe" if system == "Windows" else member
     binary = bin_dir / PurePosixPath(member).name
     expected = tool_sha256(name, key).strip().lower()
     with tempfile.TemporaryDirectory(prefix="hyperi-ci-tool-") as scratch:
-        asset = Path(scratch) / "asset.zip"
+        asset = Path(scratch) / "asset"
         if not fetch_verified(name, url, expected, asset):
             return None
         partial = bin_dir / f".{binary.name}.partial"
         try:
             bin_dir.mkdir(parents=True, exist_ok=True)
-            with zipfile.ZipFile(asset) as archive:
-                partial.write_bytes(archive.read(member))
-                if tool.tree and not _unpack_tree(archive, tool.tree, bin_dir):
-                    raise KeyError(f"no {tool.tree}/ in the zip")
+            if tool.tarball:
+                partial.write_bytes(_tar_member(asset, member))
+            else:
+                with zipfile.ZipFile(asset) as archive:
+                    partial.write_bytes(archive.read(member))
+                    if tool.tree and not _unpack_tree(archive, tool.tree, bin_dir):
+                        raise KeyError(f"no {tool.tree}/ in the zip")
             partial.chmod(0o755)
             os.replace(partial, binary)
-        except (OSError, KeyError, zipfile.BadZipFile) as exc:
+        except (OSError, KeyError, zipfile.BadZipFile, tarfile.TarError) as exc:
             error(f"  {name}: cannot unpack {member} from {url}: {exc}")
             with contextlib.suppress(OSError):
                 partial.unlink(missing_ok=True)

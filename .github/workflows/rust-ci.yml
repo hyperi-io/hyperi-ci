@@ -452,6 +452,17 @@ jobs:
           key: ${{ runner.os }}-cargo-quality-${{ hashFiles('**/Cargo.lock') }}
           restore-keys: ${{ runner.os }}-cargo-quality-
 
+      # A hosted runner has no sccache, so the stage installs the pinned one when
+      # SCCACHE_DIR is set. Each main push saves a new entry, and GitHub evicts the old.
+      - name: Restore sccache dir
+        id: sccache-cache
+        if: ${{ runner.environment != 'self-hosted' }}
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/sccache
+          key: ${{ runner.os }}-${{ runner.arch }}-sccache-quality-${{ github.sha }}
+          restore-keys: ${{ runner.os }}-${{ runner.arch }}-sccache-quality-
+
       - name: Setup Rust tools
         uses: hyperi-io/hyperi-ci/.github/actions/setup-rust-tools@main
 
@@ -491,7 +502,16 @@ jobs:
           git fetch --deepen=200 origin
 
       - name: Run quality checks
+        env:
+          SCCACHE_DIR: ${{ runner.environment != 'self-hosted' && format('{0}/sccache', runner.temp) || '' }}
         run: ${{ env.HYPERCI_INSTALL }} run quality
+
+      - name: Save sccache dir
+        if: ${{ runner.environment != 'self-hosted' && github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/beta') }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/sccache
+          key: ${{ steps.sccache-cache.outputs.cache-primary-key }}
 
       - name: Save cargo cache
         if: ${{ runner.environment != 'self-hosted' && github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/beta') && steps.cargo-cache.outputs.cache-hit != 'true' }}
@@ -573,6 +593,15 @@ jobs:
             ~/.cargo/git/db/
           key: ${{ runner.os }}-${{ runner.arch }}-cargo-test-${{ hashFiles('**/Cargo.lock') }}
           restore-keys: ${{ runner.os }}-${{ runner.arch }}-cargo-test-
+
+      - name: Restore sccache dir
+        id: sccache-cache
+        if: ${{ runner.environment != 'self-hosted' }}
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/sccache
+          key: ${{ runner.os }}-${{ runner.arch }}-sccache-test-${{ github.sha }}
+          restore-keys: ${{ runner.os }}-${{ runner.arch }}-sccache-test-
 
       - name: Setup cargo-nextest
         uses: hyperi-io/hyperi-ci/.github/actions/setup-nextest@main
@@ -656,6 +685,7 @@ jobs:
         env:
           # A Windows or macOS leg lints its own OS's code first.
           HYPERCI_CLIPPY_IN_TEST: ${{ runner.os != 'Linux' && 'true' || '' }}
+          SCCACHE_DIR: ${{ runner.environment != 'self-hosted' && format('{0}/sccache', runner.temp) || '' }}
         run: ${{ env.HYPERCI_INSTALL }} run test ${{ needs.plan.outputs.test-tier == 'full' && '--tier full' || '' }}
 
       - name: Run tests with a GitHub token
@@ -669,7 +699,15 @@ jobs:
           GH_TOKEN: ${{ inputs.test-github-token == 'org' && steps.org-read-token.outputs.token || github.token }}
           GITHUB_TOKEN: ${{ inputs.test-github-token == 'org' && steps.org-read-token.outputs.token || github.token }}
           HYPERCI_CLIPPY_IN_TEST: ${{ runner.os != 'Linux' && 'true' || '' }}
+          SCCACHE_DIR: ${{ runner.environment != 'self-hosted' && format('{0}/sccache', runner.temp) || '' }}
         run: ${{ env.HYPERCI_INSTALL }} run test ${{ needs.plan.outputs.test-tier == 'full' && '--tier full' || '' }}
+
+      - name: Save sccache dir
+        if: ${{ runner.environment != 'self-hosted' && github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/beta') }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/sccache
+          key: ${{ steps.sccache-cache.outputs.cache-primary-key }}
 
       - name: Save cargo cache
         if: ${{ runner.environment != 'self-hosted' && github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/beta') && steps.cargo-cache.outputs.cache-hit != 'true' }}

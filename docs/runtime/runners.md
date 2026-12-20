@@ -267,6 +267,8 @@ Package-manager metadata caches (Cargo registry, uv, pip, npm) use local `emptyD
 
 Of the language workflows, only `python-ci.yml` sets `enable-uv-cache` on the `setup-runtime` composite, and only on GitHub-hosted runners. On ARC an empty per-pod uv cache syncs `ci-test-python-app` in 7-9 s, the same as with the Actions cache restored, and the restore adds 20-30 s to setup. The others use uv only to run `uvx hyperi-ci`.
 
+A GitHub-hosted runner has no NFS cache and no sccache. There, `rust-ci.yml`'s Quality and Test jobs set `SCCACHE_DIR` to `$RUNNER_TEMP/sccache` and restore it from the Actions cache. The Rust stage then installs the versions.yaml sccache (Linux, macOS, Windows x86_64) and sets `RUSTC_WRAPPER`, `CARGO_INCREMENTAL=0` and a 2G `SCCACHE_CACHE_SIZE` (`languages/rust/sccache.py`). It logs `sccache --show-stats` when the stage ends. Only a push to main or beta saves the directory, so a PR reads main's objects and writes none.
+
 Rust `target/` persists in the pod `emptyDir` across a job's steps. The PV/PVC, Dockerfile and Ansible live in hyperi-infra (`k8s/`, `containers/arc-runner/`, `ansible/`). Runners are ephemeral, one job per pod, and scale to zero when idle.
 
 ## No cross-compilation
