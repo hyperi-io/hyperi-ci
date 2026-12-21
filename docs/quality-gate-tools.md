@@ -45,6 +45,8 @@ What each quality tool covers and where it runs, then the tools that take their 
 
 semgrep and gitleaks run once at the dispatch level because their rulesets are language-agnostic. One run means one set of shared excludes, with no handler left out.
 
+semgrep gives each rule 30 seconds a file, against its own 5-second default, and stops running rules on a file after 3 timeouts. The gate names every file where a rule timed out, with the count. `warn` reports them, and `blocking` fails on them, because those rules never scanned the file.
+
 ## Source discovery and exclusions
 
 **`quality.exclude_paths` takes names and paths.** A bare name (`data`, or `data/`) excludes every directory of that name at any depth. An entry with any other `/` (`docs/generated`) is a path from the repo root, dropped unless it exists. An entry naming a file by its repo-root path (`docs/UPSTREAM.md` <!-- doc-paths: ignore -->, or `AGENTS.md` at the root) excludes that file only, and a bare name never matches a file below the root. An entry that excludes nothing gets one info line per run, not a warning, since it may guard a path only some checkouts have.
