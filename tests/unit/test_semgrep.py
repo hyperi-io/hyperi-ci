@@ -15,6 +15,7 @@ automatic exclude of the ``python.lang.compatibility.*`` rules a
 project's own ``requires-python`` floor has outgrown.
 """
 
+import json
 import subprocess
 from pathlib import Path
 
@@ -31,6 +32,10 @@ _SKIP = "HYPERCI_QUALITY_SKIP"
 
 # The legacy per-language key, set to the mode semgrep already ships.
 _WARN = {"semgrep": "warn"}
+
+# Error entries as semgrep 1.187.0 writes them to --json-output.
+_TIMEOUT = {"type": "Timeout", "level": "warn", "path": "big.py"}
+_PARSE_ERROR = {"type": "Syntax error", "level": "warn", "path": "odd.py"}
 
 
 def _cfg(raw: dict | None = None) -> CIConfig:
@@ -223,6 +228,52 @@ class TestExitCodes:
         assert semgrep.run(_cfg({"quality": {"semgrep": raw}})) == 1
         assert scans == []
         assert "could not install" in said[-1]
+
+    @pytest.mark.parametrize(
+        ("raw", "errors", "expected", "said"),
+        [
+            pytest.param(
+                "warn", [_TIMEOUT, _TIMEOUT], 0, "2 rule(s) timed out", id="warn"
+            ),
+            pytest.param("blocking", [_TIMEOUT], 1, "big.py (1)", id="blocking-fails"),
+            pytest.param("blocking", [_PARSE_ERROR], 0, None, id="other-error"),
+            pytest.param("blocking", [], 0, None, id="no-errors"),
+            pytest.param("warn", None, 0, "went unchecked", id="no-json-report"),
+        ],
+    )
+    def test_a_rule_timeout_names_the_unscanned_file(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        raw: str,
+        errors: list[dict[str, str]] | None,
+        expected: int,
+        said: str | None,
+    ) -> None:
+        # Past 3 timeouts semgrep skips the file and still exits 0.
+        monkeypatch.chdir(tmp_path)
+        calls: list[list[str]] = []
+
+        def fake_run(cmd: list[str], *_a: object, **_k: object) -> object:
+            calls.append(cmd)
+            if errors is not None:
+                [out] = [a.split("=", 1)[1] for a in cmd if a.startswith("--json-")]
+                report = {"results": [], "errors": errors}
+                Path(out).write_text(json.dumps(report), encoding="utf-8")
+            return subprocess.CompletedProcess(cmd, 0)
+
+        logged: list[str] = []
+        monkeypatch.setattr(semgrep.subprocess, "run", fake_run)
+        monkeypatch.setattr(semgrep, "warn", logged.append)
+        monkeypatch.setattr(semgrep, "error", logged.append)
+
+        assert semgrep.run(_cfg({"quality": {"semgrep": raw}})) == expected
+        [cmd] = calls
+        assert cmd[cmd.index("--timeout") + 1] == str(semgrep.RULE_TIMEOUT_SECONDS)
+        if said is None:
+            assert logged == []
+        else:
+            assert said in logged[-1]
 
     def test_scan_keeps_semgreps_error_text(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
