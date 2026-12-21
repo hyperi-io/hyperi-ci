@@ -3,6 +3,12 @@
 Rendered by CI and committed back at the end of a release -- do not edit by
 hand. Release notes also appear on the GitHub Releases page, one per tag.
 
+## [2.17.72](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.71...v2.17.72) (2026-12-21)
+
+### Bug Fixes
+
+* **quality:** report files semgrep skips when its rules time out ([447d364](https://github.com/hyperi-io/hyperi-ci/commit/447d364e7274fac84ebdd1b067fcf5c611b44856))
+
 ## [2.17.71](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.70...v2.17.71) (2026-12-20)
 
 ### Bug Fixes
