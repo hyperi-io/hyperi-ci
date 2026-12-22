@@ -61,7 +61,7 @@ _AUTO_STAGE_LOCKFILES: frozenset[str] = frozenset(
 )
 
 # Bump -> the conventional-commits type semantic-release reads as that bump.
-# "major" is excluded: it needs a human-written `BREAKING CHANGE:` footer.
+# "major" is excluded: it ships as `hyperi-ci release --version X.0.0`.
 _BUMP_TO_TYPE: dict[str, str] = {
     "patch": "fix",
     "minor": "feat",
@@ -93,8 +93,8 @@ def push(
         no_ci: Amend last commit with ``[skip ci]`` and push.
         bump: ``"patch"`` or ``"minor"``. Adds a release-worthy marker commit
             on top of HEAD when the actual commits are no-bump (e.g. ``docs:``
-            only). Implies ``--publish``. Major is excluded: it needs a
-            human-written ``BREAKING CHANGE:`` footer.
+            only). Implies ``--publish``. Major is excluded: it
+            ships as ``hyperi-ci release --version X.0.0``.
         dry_run: Show what would happen without executing.
         force: Skip hyperi-ci check step.
         project_dir: Project directory (default: cwd).
@@ -112,7 +112,7 @@ def push(
     if bump and bump not in _BUMP_TO_TYPE:
         error(
             f"Unknown bump level {bump!r}. Use 'patch' or 'minor'. "
-            f"Major bumps require a human-written BREAKING CHANGE: footer."
+            f"A major ships as `hyperi-ci release --version X.0.0`."
         )
         return 1
 

@@ -54,7 +54,7 @@ of them agree. `common.resolve_release_version` is the single reader:
 `HYPERCI_VERSION` -> `VERSION` (written moments earlier by the stamp step) ->
 latest `v*` tag. Do not re-implement it per stage.
 
-A retroactive `tag` dispatch (`hyperi-ci release vX.Y.Z`) skips semantic-release: `next-version` is the tag's own version, minus the `v`. The tagged tree cannot answer, because `VERSION` and the manifest are committed back after the tag, so Build and Container stamp it like any other release.
+A retroactive `tag` dispatch (`hyperi-ci release vX.Y.Z`) skips semantic-release: `next-version` is the tag's own version, minus the `v`. The tagged tree cannot answer: `VERSION` is committed back after the tag, and the manifest only where `release.stamp_paths` lists it. So Build and Container stamp it like any other release.
 
 Re-publishing a version below the highest stable `v*` tag publishes its versioned artefacts and moves no `latest` pointer. R2 `<project>/latest/`, the GHCR `:latest` tag and the GitHub Release Latest flag stay on the newest release, and the log names each one it held back. `common.holds_latest` makes that call from the local tags, which is why the Container job checks out with `fetch-tags: true`.
 
@@ -172,10 +172,10 @@ sometimes need to ship (a docs-only PR, a forced rebuild):
 hyperi-ci push --bump-patch    # +0.0.1 from the latest tag
 hyperi-ci push --bump-minor    # +0.1.0 from the latest tag
 hyperi-ci release --version 2.9.10   # explicit, to step past a taken tag
+hyperi-ci release --version 3.0.0    # a major
 ```
 
-Major bumps are excluded on purpose -- they need a human-written breaking-change
-footer.
+`--bump-*` has no major. A major is a person's decision, so it ships only as an exact version, and CI's commit check fails a breaking-change footer on `main`.
 
 ## See also
 
