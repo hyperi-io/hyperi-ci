@@ -68,7 +68,7 @@ from hyperi_ci.languages.rust.bench_config import (
 )
 
 REPEATS = 3
-# A baseline's noise floor reads 12 runs of the AFTER side (standard section 5).
+# A baseline's noise floor reads 12 runs of the AFTER side.
 FIRST_BASELINE_REPEATS = 6
 ABBA = ("before", "after", "after", "before")
 RECHECK = "recheck-"
@@ -82,13 +82,13 @@ ROWS_ENV = "BENCH_ROWS_FILE"
 FIXTURES_ENV = "BENCH_FIXTURES"
 # gungraun exits 0 with no summaries when this matches no benchmark.
 FILTER_ENV = "GUNGRAUN_FILTER"
-# Regression thresholds on the per-repeat delta range, in percent (standard section 5).
+# Regression thresholds on the per-repeat delta range, in percent.
 REGRESSION_PASS = 2.0
 REGRESSION_REWORK = 5.0
 # A required non-resettable arm has no net row, so a sink can dilute a regression
 # under the bands. Its whole-arm median at or over this goes to the owner.
 NON_RESETTABLE_DISPOSITION = 1.0
-# An arm with a noise or build floor over this, in percent, is ungated (section 5).
+# An arm with a noise or build floor over this, in percent, is ungated.
 GATE_FLOOR = 1.0
 # A read spanning fewer ticks than this is inconclusive, and N is raised to span
 # twice it. A pinned CPU's SMT sibling may be busy for the larger of a share of
@@ -114,7 +114,7 @@ PROOF_TOLERANCE = 256
 DIAGNOSIS_KEY = "diagnosis_n"
 SPLIT = "inconclusive (halves split, rerun)"
 # A median delta past the larger floor but under twice the build floor is settled
-# by one more comparison, both revisions rebuilt in one fresh path (section 5).
+# by one more comparison, both revisions rebuilt in one fresh path.
 NEAR_FLOOR = "near build floor: recheck"
 RECHECK_NEUTRAL = "neutral (recheck inside the larger floor)"
 RECHECK_REVERSED = "inconclusive (recheck reversed, remeasure the build floor)"
@@ -1373,6 +1373,7 @@ class TickCheck:
         short: A read spans under ``MIN_TICKS``.
         busy: A sibling was busy past ``sibling_limit``.
         light: A short read's sibling was busy, within its limit.
+        void: A short read voids the CPU time alone (see ``_arm_ticks``).
         no_sibling: A pinned CPU has no SMT sibling, so its check was skipped.
 
     """
@@ -1382,6 +1383,7 @@ class TickCheck:
     short: tuple[str, ...] = ()
     busy: tuple[str, ...] = ()
     light: tuple[str, ...] = ()
+    void: bool = False
     no_sibling: bool = False
 
 
@@ -1430,7 +1432,12 @@ def check_ticks(reads: Mapping[str, Sequence[Cpus | None]]) -> TickCheck:
         for flag in flags:
             found[flag].append(side)
     return TickCheck(
-        **{flag: tuple(sides) for flag, sides in found.items()}, no_sibling=no_sibling
+        unread=tuple(found["unread"]),
+        unsampled=tuple(found["unsampled"]),
+        short=tuple(found["short"]),
+        busy=tuple(found["busy"]),
+        light=tuple(found["light"]),
+        no_sibling=no_sibling,
     )
 
 
@@ -1488,10 +1495,38 @@ def tick_rules(
     notes = []
     if own.unread:
         notes.append(f"tick rules not applied on {_sides(own.unread)}: no observed row")
+    if own.void:
+        notes.append("short read: CPU-time void")
     if no_sibling:
         notes.append("sibling check skipped: no SMT sibling")
     reason = f"inconclusive ({'; '.join(reasons)}, rerun)" if reasons else None
     return reason, provisional, notes
+
+
+def _arm_ticks(
+    runs: _Runs,
+    row_id: str,
+    sides: Sequence[str],
+    *,
+    skip: Sequence[str] = (),
+    prefix: str = "",
+) -> TickCheck:
+    """Return what an arm's reads show on its sides, less the ``skip`` ones.
+
+    Neither a short read nor a busy sibling voids the count of an instruction
+    arm that every side declares ``interference_sensitive: false``. They'd still
+    void its CPU time. ``prefix`` picks the recheck's reads.
+    """
+    found = check_ticks(
+        {s: runs.ticks[prefix + s].get(row_id, []) for s in sides if s not in skip}
+    )
+    metas = [runs.meta[prefix + side].get(row_id, {}) for side in sides]
+    if not all(
+        meta.get("interference_sensitive") is False and _counts_instructions(meta)
+        for meta in metas
+    ):
+        return found
+    return replace(found, short=(), busy=(), light=(), void=bool(found.short))
 
 
 def _run_all(
@@ -1891,17 +1926,15 @@ def _apply_ticks(
         }
     )
     old = [side for side in sides if predates_cpus(runs.ticks[side])]
-    sides = [side for side in sides if side not in old]
     sink_ids = {
         str(m["sink_arm"]) for m in runs.meta["after"].values() if m.get("sink_arm")
     }
 
-    def check(row_id: str) -> TickCheck:
-        return check_ticks({side: runs.ticks[side].get(row_id, []) for side in sides})
-
-    replay = check(str(meta["sink_arm"])) if net else None
+    sink = str(meta["sink_arm"]) if net else ""
     reason, provisional, notes = tick_rules(
-        check(arm_id), replay, sink_only=arm_id in sink_ids
+        _arm_ticks(runs, arm_id, sides, skip=old),
+        _arm_ticks(runs, sink, sides, skip=old) if sink else None,
+        sink_only=arm_id in sink_ids,
     )
     if old:
         notes.insert(0, f"no tick data: harness predates cpus on {_sides(old)}")
@@ -2112,11 +2145,6 @@ def _recheck(line: dict[str, str], runs: _Runs, larger: float, verdict: str) -> 
     def reads(row_id: str) -> dict[str, list[float]]:
         return {side: runs.values[RECHECK + side].get(row_id, []) for side in SIDES}
 
-    def ticks(row_id: str) -> TickCheck:
-        return check_ticks(
-            {side: runs.ticks[RECHECK + side].get(row_id, []) for side in SIDES}
-        )
-
     try:
         got = reads(line["id"])
         if sink:
@@ -2127,8 +2155,8 @@ def _recheck(line: dict[str, str], runs: _Runs, larger: float, verdict: str) -> 
         return
     line["recheck_delta_pct"] = _pct(deltas.median)
     reason, _, _ = tick_rules(
-        ticks(line["id"]),
-        ticks(sink) if sink else None,
+        _arm_ticks(runs, line["id"], SIDES, prefix=RECHECK),
+        _arm_ticks(runs, sink, SIDES, prefix=RECHECK) if sink else None,
         sink_only=line.get("row_kind") == bench_tsv.SINK,
     )
     if reason is not None:
@@ -2198,6 +2226,74 @@ def floor_raises(
         for line in reversed_rows:
             line["status"] = f"{line['status']} ({note})"
     return raises
+
+
+def _larger_floor(line: Mapping[str, str]) -> float:
+    return max(float(line.get(k) or 0) for k in ("noise_floor", "build_floor"))
+
+
+def confirm_net(net: dict[str, str], whole: Mapping[str, str]) -> None:
+    """Hold a net row's win or regression to its whole-arm row.
+
+    The sink-only replay can cost more or less than the sink does inside the
+    arm, so a net change counts only where the whole arm's median moves the same
+    way past its own floor. An unconfirmed win takes the whole arm's verdict,
+    and an unconfirmed regression goes to the owner.
+    """
+    judged = net.get("verdict", "")
+    if not net.get("delta_pct") or net.get("view_id_before") != net.get(
+        "view_id_after"
+    ):
+        return
+    moved = float(whole.get("delta_pct") or 0)
+    confirmed = (
+        abs(moved) > _larger_floor(whole)
+        and (moved > 0) == (float(net["delta_pct"]) > 0)
+        and whole.get("verdict") != RECHECK_NEUTRAL
+    )
+    if confirmed:
+        return
+    if judged.startswith("win"):
+        net["verdict"] = (
+            f"{whole.get('verdict', '')} (net win not confirmed by the whole arm)"
+        )
+    elif judged.startswith(("rework", "owner's call")):
+        net["verdict"] += " (not confirmed by the whole arm, owner's disposition)"
+
+
+def differing_facts(
+    manifests: Mapping[str, Mapping[str, Any]], source: str
+) -> list[str]:
+    """Return the build facts of a source that differ between the two sides."""
+    before, after = (manifests[side] for side in SIDES)
+    old, new = before.get("provenance") or {}, after.get("provenance") or {}
+    facts = {
+        "rustc": ("rustc",),
+        "RUSTFLAGS": ("rustflags", "config_rustflags"),
+        "profile": ("profile", "profile_settings"),
+    }
+    found = [
+        name
+        for name, keys in facts.items()
+        if any(old.get(key) != new.get(key) for key in keys)
+    ]
+    digests = [(m.get("feature_digests") or {}).get(source) for m in (before, after)]
+    if digests[0] != digests[1]:
+        found.append("features")
+    return found
+
+
+def note_facts(line: dict[str, str], facts: Sequence[str]) -> None:
+    """Send a judged row whose sides were built differently to the owner."""
+    verdict = line.get("verdict", "")
+    if not facts or not line.get("delta_pct") or _new_baseline(line):
+        return
+    if verdict.startswith(("inconclusive", "not judged")):
+        return
+    verb = (
+        "differs" if len(facts) == 1 and facts[0] in ("rustc", "profile") else "differ"
+    )
+    line["verdict"] += f" ({' and '.join(facts)} {verb}, owner's disposition)"
 
 
 def _is_win(verdict: str) -> bool:
@@ -2578,12 +2674,17 @@ def reuse(
             line["verdict"] = f"{NEAR_FLOOR} ({line['verdict']})"
         else:
             _recheck(line, recheck_runs, larger, line["verdict"])
+    whole = {line["id"]: line for line in lines if line["row_kind"] != bench_tsv.NET}
+    for line in lines:
+        if line["row_kind"] == bench_tsv.NET:
+            confirm_net(line, whole[line["id"]])
     raised: dict[str, str] = {}
     if recheck_runs is not None:
         log["floor_raises"] = floor_raises(lines, runs, recheck_runs, floors, sink_ids)
         raised = {r["arm"]: r["to"] for r in log["floor_raises"]}
     for line in lines:
         meta = runs.meta["after"].get(line["id"], {})
+        note_facts(line, differing_facts(manifests, str(meta.get("source"))))
         if bench_tsv.is_cold(meta):
             continue
         rise = warm_rise(

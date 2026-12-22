@@ -36,7 +36,7 @@ A net row's `net_floor` takes each arm's larger floor (noise or build), converts
 
 ## Read ticks
 
-Each read's `observed` row carries `cpus`, one entry a pinned CPU: `cpu`, `interval_ticks` (its ticks across the counted interval), `sibling_cpu` and `sibling_busy_ticks`. Both sibling fields are null with no SMT sibling, which skips the sibling check, and the status says so. Any of these makes the row inconclusive:
+Each read's `observed` row carries `cpus`, one entry a pinned CPU: `cpu`, `interval_ticks` (its ticks across the counted interval), `sibling_cpu` and `sibling_busy_ticks`. Both sibling fields are null with no SMT sibling, which skips the sibling check, and the status says so. Any of these makes the row inconclusive, and [an insensitive arm](#insensitive-arms) skips the first two:
 
 - a read under 200 ticks, so raise N until reads span 400 (a sink-only arm is exempt)
 - a sibling busy past 1% of the read's ticks or 2 ticks, whichever is larger
@@ -45,6 +45,10 @@ Each read's `observed` row carries `cpus`, one entry a pinned CPU: `cpu`, `inter
 A rerun clears that last one only when the harness writes `cpus`. A side where no observed row has them was built with an older harness. An older BEFORE harness leaves that side out of the checks, and its status reads "no tick data". Its instruction rows keep their verdict, and its CPU-time rows read "not judged". An older AFTER harness fails the run until the harness is updated.
 
 A sink-only read under 200 ticks with its sibling busy within that limit makes the net verdict provisional. Rerun that arm once, and it goes to the owner if still provisional. A read with no observed row, such as a `command` source, gets "tick rules not applied" in its status.
+
+## Insensitive arms
+
+An arm whose inventory says `interference_sensitive: false` on both sides keeps its instruction verdict through a short read or a busy sibling, because neither changes what the bench process counts. A short read adds "short read: CPU-time void" to its status. A CPU-time arm gets no exemption, and neither does an arm one side leaves undeclared.
 
 ## Cold arms
 
