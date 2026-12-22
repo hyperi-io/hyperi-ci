@@ -21,7 +21,7 @@ Every row of one `--reuse` carries its `run_id` (UTC start, then 6 hex), `job_id
 `standing` reads `provisional` while `until` lists a condition, else `settled`:
 
 - `#1751` on a CPU-time row, or an arm whose `interference_sensitive` isn't false. An inventory line with `interference_sensitive: false` and a non-empty `threads` list fails the run, because each name is a worker beside the bench's own thread.
-- `#1613` on every row of a `--fallback-host` run, for a run on a build mule
+- `bench-lease` on every row of a `--fallback-host` run (one on a build mule) whose job didn't hold the bench lease. `hyperi-ai remote run --bench --host MULE` holds it and sets `HYPERI_BENCH_LEASE`. A `--shared` bench job holds none.
 - `owner` on a net row whose short sink read left it provisional
 
 `DIR/performance-reads/<run_id>.json` keeps the run's provenance and every read in run order: side, revision, arm, metric, row kind, value, warm count, `cpus` and host. Net reads sit beside their sink. It's written even when the comparison fails, and commits beside the TSV.

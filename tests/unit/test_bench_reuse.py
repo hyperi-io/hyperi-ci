@@ -744,40 +744,55 @@ def test_a_rows_kind_fits_its_metric_and_sink(
 
 
 @pytest.mark.parametrize(
-    ("meta", "fallback", "added", "until"),
+    ("meta", "run", "added", "until"),
     [
         pytest.param(
-            {"interference_sensitive": False}, False, (), "", id="settled-instructions"
+            {"interference_sensitive": False}, {}, (), "", id="settled-instructions"
         ),
-        pytest.param(
-            {"interference_sensitive": True}, False, (), "#1751", id="sensitive"
-        ),
-        pytest.param({}, False, (), "#1751", id="sensitivity-unknown"),
+        pytest.param({"interference_sensitive": True}, {}, (), "#1751", id="sensitive"),
+        pytest.param({}, {}, (), "#1751", id="sensitivity-unknown"),
         pytest.param(
             {"interference_sensitive": False, "metric": "task-clock"},
-            False,
+            {},
             (),
             "#1751",
             id="cpu-time",
         ),
         pytest.param(
-            {"interference_sensitive": False}, True, (), "#1613", id="fallback-host"
+            {"interference_sensitive": False},
+            {"fallback_host": True},
+            (),
+            "bench-lease",
+            id="build-mule-without-the-lease",
         ),
         pytest.param(
             {"interference_sensitive": False},
-            False,
+            {"fallback_host": True, "held_lease": True},
+            (),
+            "",
+            id="build-mule-with-the-lease",
+        ),
+        pytest.param(
+            {"interference_sensitive": False},
+            {},
             ("owner",),
             "owner",
             id="short-replay-read",
         ),
-        pytest.param({}, True, ("owner",), "#1751,#1613,owner", id="all-three"),
+        pytest.param(
+            {},
+            {"fallback_host": True},
+            ("owner",),
+            "#1751,bench-lease,owner",
+            id="all-three",
+        ),
     ],
 )
 def test_a_row_stays_provisional_until_each_condition_closes(
-    meta: dict, fallback: bool, added: tuple[str, ...], until: str
+    meta: dict, run: dict, added: tuple[str, ...], until: str
 ) -> None:
     arm = bt.Arm("W1/a", [1.0], {"metric": "instructions", **meta}, until=added)
-    got = bt.row(arm, {}, bt.Run(fallback_host=fallback))
+    got = bt.row(arm, {}, bt.Run(**run))
     assert (got["standing"], got["until"]) == (
         "provisional" if until else "settled",
         until,
@@ -1738,6 +1753,7 @@ def test_build_floor_overlay_free_bundle_writes_the_baseline(
     repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv(br.JOB_ENV, "73e764ab")
+    monkeypatch.setenv(br.LEASE_ENV, "bench-somehost")
     before = _commit(
         repo,
         {"W1/a": 100.0, "W1/ctl": 50.0},
@@ -1796,6 +1812,9 @@ def test_build_floor_overlay_free_bundle_writes_the_baseline(
         (out / br.READS_DIR / f"{baseline['run_id']}.json").read_text(encoding="utf-8")
     )
     assert (log["job_id"], log["fallback_host"]) == ("73e764ab", False)
+    # Committed to public repos, so it says the lease was held, never on which host.
+    assert log["held_lease"] is True
+    assert "somehost" not in json.dumps(log)
     reads = [r for r in log["reads"] if r["id"] == "W1/a"]
     # Two ABBA blocks, then each floor rebuild once a block, in run order.
     assert [r["side"] for r in reads] == [

@@ -71,7 +71,7 @@ SETTLED = "settled"
 PROVISIONAL = "provisional"
 # Closing conditions a provisional row lists in ``until`` (benchmarks.md, Measurement).
 LOAD_SAMPLES = "#1751"
-HOST_CHOICE = "#1613"
+BENCH_LEASE = "bench-lease"
 OWNER = "owner"
 # The inventory's view id, kept apart from the one teardown observed.
 STATIC_VIEW = "static_view_id"
@@ -90,7 +90,8 @@ class Run:
         started_at: When it started, UTC.
         host_class: The CPU class and arch, never a host name.
         load_1m: The 1-minute load when the run started.
-        fallback_host: It ran on a build mule, not the quiet mule.
+        fallback_host: It ran on a build mule, not a bench mule.
+        held_lease: The job held its host's bench lease, so no other bench ran there.
         filter: The ``GUNGRAUN_FILTER`` the run ran under, empty when unfiltered.
 
     """
@@ -101,6 +102,7 @@ class Run:
     host_class: str = ""
     load_1m: float = 0.0
     fallback_host: bool = False
+    held_lease: bool = False
     filter: str = ""
 
 
@@ -203,13 +205,14 @@ def until(arm: Arm, metric: str, run: Run) -> list[str]:
 
     CPU-time rows and interference-sensitive arms wait on the job record's load
     samples, and a missing ``interference_sensitive`` is unknown, so it waits too.
+    A build mule's rows wait for a run that held the bench lease.
     """
     conditions = []
     sensitive = arm.meta.get("interference_sensitive")
     if "instructions" not in metric or sensitive is not False:
         conditions.append(LOAD_SAMPLES)
-    if run.fallback_host:
-        conditions.append(HOST_CHOICE)
+    if run.fallback_host and not run.held_lease:
+        conditions.append(BENCH_LEASE)
     conditions += [c for c in arm.until if c not in conditions]
     return conditions
 
