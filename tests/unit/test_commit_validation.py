@@ -228,80 +228,35 @@ class TestFeatTrailerSurvivesTheSquash:
 
 
 class TestBreakingChangeGate:
-    """`BREAKING CHANGE:` in body is gated behind HYPERCI_ALLOW_BREAKING.
+    """A body line semantic-release reads as breaking needs HYPERCI_ALLOW_BREAKING.
 
-    Rationale: semantic-release scans the entire commit body for the
-    literal string `BREAKING CHANGE:` and treats it as a footer marker
-    triggering a MAJOR bump -- even when written as documentation
-    reference. The gate forces a deliberate opt-in.
+    Which lines those are is release_rules' call, tested in test_release_rules.py.
     """
 
-    def test_breaking_change_without_opt_in_rejected(self) -> None:
-        msg = (
-            "fix: rename helper function\n\n"
-            "Note: BREAKING CHANGE: this rename affects downstream code.\n"
-        )
-        result = validate_message(msg)
-        assert result.valid is False
+    @pytest.mark.parametrize(
+        "line",
+        ["BREAKING CHANGE: renamed", "Breaking change detection is on"],
+    )
+    def test_it_is_rejected_with_the_line_named(self, line: str) -> None:
+        result = validate_message(f"fix: rename helper function\n\n{line}\n")
         assert result.error_type == "breaking_change_without_opt_in"
+        assert repr(line) in result.reason
         assert "MAJOR bump" in result.reason
 
-    def test_breaking_change_with_opt_in_accepted(self, monkeypatch) -> None:
+    def test_the_opt_in_accepts_it(self, monkeypatch) -> None:
         monkeypatch.setenv("HYPERCI_ALLOW_BREAKING", "1")
-        msg = (
-            "fix: rename helper function\n\n"
-            "BREAKING CHANGE: rename affects downstream callers.\n"
-        )
-        result = validate_message(msg)
-        assert result.valid is True
+        msg = "fix: rename helper function\n\nBREAKING CHANGE: callers move.\n"
+        assert validate_message(msg).valid is True
 
-    def test_breaking_change_mid_body_paragraph_gated(self) -> None:
-        # Even when the marker appears mid-paragraph (not as a typical
-        # footer at the end), conventional-commits-parser scans the
-        # whole body and treats it as a major-bump trigger. The gate
-        # must catch this case -- it's exactly how AI agents have
-        # accidentally bumped majors in the past (writing
-        # "BREAKING CHANGE:" as a documentation reference).
-        msg = (
-            "fix: tighten commit guidance\n\n"
-            "Note that BREAKING CHANGE: footers must be authored by\n"
-            "humans, never auto-generated.\n"
-        )
-        result = validate_message(msg)
-        assert result.valid is False
-        assert result.error_type == "breaking_change_without_opt_in"
-
-    def test_uppercase_hyphenated_form_also_gated(self) -> None:
-        # `BREAKING-CHANGE:` (with hyphen) is ALSO a conventional-commits
-        # major-bump trigger. We block it for the same reason -- agents
-        # would otherwise write `BREAKING-CHANGE:` as a "documentation
-        # reference" and accidentally bump major. The documented escape
-        # for documentation references is lowercase or differently-
-        # formatted (see test_lowercase_form_not_gated below).
-        msg = "fix: rename helper\n\nBREAKING-CHANGE: rename affects callers.\n"
-        result = validate_message(msg)
-        assert result.valid is False
-        assert result.error_type == "breaking_change_without_opt_in"
-
-    def test_lowercase_form_not_gated(self) -> None:
-        # semantic-release matches the literal uppercase string only.
-        # Free-form body text mentioning 'breaking change' is fine.
-        msg = "fix: rephrase docs\n\nThis rephrases the breaking change explanation.\n"
-        result = validate_message(msg)
-        assert result.valid is True
-
-    def test_descriptive_phrasing_not_gated(self) -> None:
-        # Operator-friendly phrases like 'breaking-change footer' or
-        # 'breaking change marker' (no colon, no uppercase BREAKING)
-        # don't fire. This is the documented escape hatch for
-        # commit-body documentation references.
-        msg = (
-            "fix: tidy commit conventions\n\n"
-            "Document the breaking-change footer convention.\n"
-            "The breaking change marker is required for major bumps.\n"
-        )
-        result = validate_message(msg)
-        assert result.valid is True
+    @pytest.mark.parametrize(
+        "line",
+        [
+            "Document the breaking-change footer convention.",
+            "`BREAKING CHANGE:` footers are written by a person.",
+        ],
+    )
+    def test_the_rewordings_it_suggests_pass(self, line: str) -> None:
+        assert validate_message(f"fix: tidy the guidance\n\n{line}\n").valid is True
 
 
 # ---------------------------------------------------------------------------

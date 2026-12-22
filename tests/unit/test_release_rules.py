@@ -11,6 +11,7 @@ from typing import Any
 import pytest
 
 from hyperi_ci.release_rules import (
+    breaking_line,
     classify_commit,
     default_type_bump,
     releases,
@@ -52,11 +53,53 @@ def test_default_map_is_a_copy() -> None:
         ("fix(core)!: change return", "major"),
         ("fix: x\n\nBREAKING CHANGE: removed API", "major"),
         ("fix: x\n\nBREAKING-CHANGE: hyphenated", "major"),
+        ("feat(Some Scope): add source", "minor"),
+        ("chore(a)(b)!: drop flag", "major"),
+        ("Fix!: drop flag", "major"),
+        ("!: drop flag", "major"),
+        ("feat:no space", "none"),
+        ("fix!:no space", "none"),
+        ("fix(a) !: space before the bang", "none"),
+        (" feat: leading space", "none"),
+        ("\n\nfeat: leading blank lines", "minor"),
+        ("breaking change: as the subject", "none"),
+        ("", "none"),
         ("not conventional at all", "none"),
     ],
 )
 def test_classify_commit_defaults(message: str, expected: str) -> None:
     assert classify_commit(message) == expected
+
+
+# Each verdict is what @semantic-release/commit-analyzer 13.0.1 returns for the line.
+@pytest.mark.parametrize(
+    ("line", "major"),
+    [
+        ("BREAKING CHANGE no colon", True),
+        ("Breaking change detection is on", True),
+        ("breaking-change footer is needed", True),
+        ("  * breaking change: bullet", True),
+        ("| Breaking Change | table |", True),
+        ("breaking change:", True),
+        ("breaking change ", True),
+        ("Text first\nbreaking change later", True),
+        ("Text first\r\nbreaking change: crlf", True),
+        ("breaking change", False),
+        ("breaking change\r\nnext line", False),
+        ("breaking change\nnext line", False),
+        ("breaking changes: plural", False),
+        ("breaking  change: two spaces", False),
+        ("- breaking change: dash", False),
+        ("> breaking change: quote", False),
+        ("# Breaking change heading", False),
+        ("`BREAKING CHANGE:` in backticks", False),
+        ("Note: BREAKING CHANGE: mid-line", False),
+    ],
+)
+def test_which_body_lines_make_a_major(line: str, major: bool) -> None:
+    message = f"fix: x\n\n{line}"
+    assert classify_commit(message) == ("major" if major else "patch")
+    assert bool(breaking_line(message)) is major
 
 
 def test_releases_helper() -> None:
