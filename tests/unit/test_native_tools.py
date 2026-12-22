@@ -842,6 +842,17 @@ class TestOsRelease:
         assert native_tools.install_os_release("sccache", bin_dir) is None
         assert not (bin_dir / "sccache").exists()
 
+    def test_helm_comes_out_of_its_macos_tarball(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        self._host(monkeypatch, "Darwin", "arm64")
+        urls = self._serve(monkeypatch, _targz("darwin-arm64/helm", data=b"helm"))
+        binary = native_tools.install_os_release("helm", tmp_path)
+        assert binary == tmp_path / "helm"
+        assert binary.read_bytes() == b"helm"
+        version = tool_version("helm")
+        assert urls == [f"https://get.helm.sh/helm-{version}-darwin-arm64.tar.gz"]
+
     def test_a_symlinked_binary_installs_nothing(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ) -> None:

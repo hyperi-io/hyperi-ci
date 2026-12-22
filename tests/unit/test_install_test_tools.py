@@ -10,6 +10,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.conftest import unexpected_skip
+
 _SPEC = importlib.util.spec_from_file_location(
     "install_test_tools",
     Path(__file__).resolve().parents[2] / "scripts" / "install-test-tools.py",
@@ -66,3 +68,47 @@ def test_only_a_required_tool_fails_the_step(
     monkeypatch.setattr(itt, "install_root", lambda: tmp_path / "native-tools")
     monkeypatch.setattr(itt, "ci_binary", found.get)
     assert itt.main() == expected
+
+
+@pytest.mark.parametrize("installs", [True, False])
+def test_macos_installs_helm_alone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, installs: bool
+) -> None:
+    asked: list[str] = []
+
+    def _release(name: str, bin_dir: Path) -> Path | None:
+        asked.append(name)
+        return bin_dir / name if installs else None
+
+    github_path = tmp_path / "github_path"
+    monkeypatch.setenv("GITHUB_PATH", str(github_path))
+    monkeypatch.setattr(itt.sys, "platform", "darwin")
+    monkeypatch.setattr(itt, "install_root", lambda: tmp_path / "native-tools")
+    monkeypatch.setattr(itt, "install_os_release", _release)
+    monkeypatch.setattr(
+        itt, "ci_binary", lambda name: pytest.fail(f"asked for a Linux {name}")
+    )
+
+    assert itt.main() == (0 if installs else 1)
+    assert asked == ["helm"]
+    assert github_path.exists() is installs
+
+
+@pytest.mark.parametrize(
+    ("platform", "reason", "unexpected"),
+    [
+        ("darwin", "Skipped: helm not on PATH", True),
+        ("darwin", "Skipped: gofmt not installed", True),
+        ("darwin", "Skipped: kubeconform not installed", False),
+        ("darwin", "Skipped: dist/ binaries are Linux-only", False),
+        ("darwin", "Skipped: needs ldd and dpkg", False),
+        ("linux", "Skipped: kubeconform not installed", True),
+        ("linux", "Skipped: dist/ binaries are Linux-only", True),
+        ("linux", "Skipped: the build matrix is checked by its env below", False),
+        ("win32", "Skipped: helm not on PATH", True),
+    ],
+)
+def test_only_an_avoidable_skip_is_warned_about(
+    platform: str, reason: str, unexpected: bool
+) -> None:
+    assert unexpected_skip(reason, platform) is unexpected
