@@ -14,9 +14,9 @@ each package and arch, and syncs the result to ``<project>/apt``,
 A .deb stays unsigned, because apt verifies InRelease, and an .apk too,
 because apk trusts a package whose checksum the signed APKINDEX holds.
 
-A ``SHA256SUMS`` at the top of the packages directory is checked against the
-files it names and signed to ``SHA256SUMS.asc`` beside it. The caller publishes
-both with its tarballs.
+A ``SHA256SUMS`` or ``SHA384SUMS`` at the top of the packages directory is
+checked against the files it names and signed to an ``.asc`` beside it. The
+caller publishes both with its tarballs.
 """
 
 import base64
@@ -66,8 +66,9 @@ _METADATA = {
     "apk": ["*/APKINDEX.tar.gz"],
 }
 
-SUMS = "SHA256SUMS"
-_SUMS_LINE = re.compile(r"([0-9a-f]{64}) [ *](.+)")
+# Each checksum listing a caller may ship, and the digest its lines hold.
+SUMS = {"SHA256SUMS": "sha256", "SHA384SUMS": "sha384"}
+_SUMS_LINE = re.compile(r"([0-9a-f]+) [ *](.+)")
 
 type Compare = Callable[[str, str], int]
 
@@ -149,7 +150,10 @@ def prune(packages: list[Package], keep: int, compare: Compare) -> list[Package]
 
 
 def check_sums(sums: Path) -> int:
-    """Check each ``sha256sum`` line of ``sums`` against the file it names.
+    """Check each line of ``sums`` against the file it names.
+
+    Args:
+        sums: A listing named in :data:`SUMS`, in ``sha256sum`` format.
 
     Returns:
         The number of files checked.
@@ -159,25 +163,31 @@ def check_sums(sums: Path) -> int:
             directory, or a file is missing or does not match.
 
     """
+    algorithm = SUMS[sums.name]
+    length = hashlib.new(algorithm).digest_size * 2
     root = sums.parent.resolve()
     checked = 0
     for number, line in enumerate(sums.read_text(encoding="utf-8").splitlines(), 1):
         if not line.strip():
             continue
         match = _SUMS_LINE.fullmatch(line)
-        if not match:
-            raise RepoError(f"{SUMS} line {number} is not '<sha256>  <file>'")
+        if not match or len(match.group(1)) != length:
+            raise RepoError(f"{sums.name} line {number} is not '<{algorithm}>  <file>'")
         digest, name = match.groups()
         path = (root / name).resolve()
         if not path.is_relative_to(root):
-            raise RepoError(f"{SUMS} names {name}, outside its directory")
+            raise RepoError(f"{sums.name} names {name}, outside its directory")
         if not path.is_file():
-            raise RepoError(f"{SUMS} names {name}, which the artifact does not hold")
-        if sha256_file(path) != digest:
-            raise RepoError(f"{name} does not match its {SUMS} entry")
+            raise RepoError(
+                f"{sums.name} names {name}, which the artifact does not hold"
+            )
+        with path.open("rb") as handle:
+            actual = hashlib.file_digest(handle, algorithm).hexdigest()
+        if actual != digest:
+            raise RepoError(f"{name} does not match its {sums.name} entry")
         checked += 1
     if not checked:
-        raise RepoError(f"{SUMS} lists no files")
+        raise RepoError(f"{sums.name} lists no files")
     return checked
 
 
@@ -636,15 +646,13 @@ def publish(packages_dir: Path, target: Target) -> int:
     if not any(found.values()):
         error(f"no .deb, .rpm or .apk under {packages_dir}")
         return 1
-    sums: Path | None = packages_dir / SUMS
-    if sums.is_file():
-        try:
-            info(f"{SUMS}: {check_sums(sums)} file(s) match")
-        except RepoError as exc:
-            error(str(exc))
-            return 1
-    else:
-        sums = None
+    listings = [packages_dir / name for name in SUMS if (packages_dir / name).is_file()]
+    try:
+        for sums in listings:
+            info(f"{sums.name}: {check_sums(sums)} file(s) match")
+    except RepoError as exc:
+        error(str(exc))
+        return 1
     access_key = os.environ.get("R2_ACCESS_KEY_ID")
     secret_key = os.environ.get("R2_SECRET_ACCESS_KEY")
     if not access_key or not secret_key:
@@ -669,7 +677,7 @@ def publish(packages_dir: Path, target: Target) -> int:
                 endpoint=org.r2_endpoint,
                 prefix=f"s3://{org.r2_bucket}/{target.project}",
             )
-            _publish(Path(tmp), r2, found, target, sums)
+            _publish(Path(tmp), r2, found, target, listings)
     except (RepoError, OpenBaoError) as exc:
         error(str(exc))
         return 1
@@ -690,14 +698,14 @@ def _publish(
     r2: _R2,
     found: dict[str, list[Path]],
     target: Target,
-    sums: Path | None,
+    listings: list[Path],
 ) -> None:
-    if found["deb"] or found["rpm"] or sums:
+    if found["deb"] or found["rpm"] or listings:
         gpg_key = _read_key(target, "gpg", "private", work / "gpg.key")
         with gpg_signer(gpg_key) as signer:
-            if sums:
-                signer.detach(sums, sums.with_name(f"{SUMS}.asc"))
-                info(f"{SUMS}: signed to {SUMS}.asc")
+            for sums in listings:
+                signer.detach(sums, sums.with_name(f"{sums.name}.asc"))
+                info(f"{sums.name}: signed to {sums.name}.asc")
             if found["deb"]:
                 info(f"apt: {len(found['deb'])} new package(s)")
                 r2.download("apt", work / "apt")
