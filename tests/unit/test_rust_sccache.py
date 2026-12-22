@@ -8,6 +8,7 @@
 from pathlib import Path
 
 import pytest
+import yaml
 
 from hyperi_ci.languages.rust import sccache
 
@@ -172,3 +173,21 @@ def test_a_missing_binary_at_report_time_only_warns(
         pass
     assert env == original
     assert warned
+
+
+# docs/runtime/runners.md, "Build cache": what an ARC pod sets for itself.
+_POD_SETS = {"SCCACHE_DIR", "RUSTC_WRAPPER", "CCACHE_DIR", "CARGO_INCREMENTAL"}
+
+
+def test_no_env_entry_overrides_what_an_arc_pod_sets() -> None:
+    """An env entry wins over the pod even when empty, and sccache then writes to ``""``."""
+    path = Path(__file__).parents[2] / ".github" / "workflows" / "rust-ci.yml"
+    jobs = yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"]
+    scopes = [
+        scope for job in jobs.values() for scope in (job, *(job.get("steps") or []))
+    ]
+    assert not [s.get("name") for s in scopes if _POD_SETS & set(s.get("env") or {})]
+
+    writers = [s for s in scopes if "SCCACHE_DIR=" in str(s.get("run", ""))]
+    assert len(writers) == 2
+    assert all("runner.environment != 'self-hosted'" in s["if"] for s in writers)
