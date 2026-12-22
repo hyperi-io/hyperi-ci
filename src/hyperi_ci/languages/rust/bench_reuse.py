@@ -145,6 +145,8 @@ KNOWN = (
     ("resettable", "resettable flag"),
 )
 JOB_ENV = "HYPERI_JOB_ID"
+# Set by `hyperi-ai remote run` when the job won its host's bench lease.
+LEASE_ENV = "HYPERI_BENCH_LEASE"
 DIFFERS = "fingerprint differs"
 INCOMPARABLE = "incomparable"
 NEW_BASELINE = "new baseline, owner's disposition"
@@ -2364,7 +2366,7 @@ def reuse(
     ``out/performance-reads/<run_id>.json``, failed or not, for the owner to
     commit beside the TSV when a row or a disposition cites it.
     ``fallback_host`` marks a run on a build mule, which keeps every row
-    provisional.
+    provisional unless the job held the bench lease.
     """
     started = datetime.now(UTC)
     try:
@@ -2380,6 +2382,7 @@ def reuse(
         host_class=host_class,
         load_1m=load_1m,
         fallback_host=fallback_host,
+        held_lease=bool(os.environ.get(LEASE_ENV)),
         filter=pattern,
     )
     drops = dict(drops or {})

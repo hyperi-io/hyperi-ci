@@ -1817,7 +1817,8 @@ def bench_table_cmd(
         bool,
         typer.Option(
             "--fallback-host",
-            help="Ran on a build mule, not the quiet mule: every row stays provisional",
+            help="Ran on a build mule, not a bench mule: rows stay provisional "
+            "unless the job held the bench lease",
         ),
     ] = False,
     equivalent: Annotated[
