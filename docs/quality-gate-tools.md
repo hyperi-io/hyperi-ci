@@ -283,7 +283,7 @@ Guardrails:
 
 Two hygiene nudges run in the quality stage. Neither can fail a build.
 
-**Deprecated-file check.** A packaged table (`src/hyperi_ci/config/deprecated-files.yaml`) maps a retired project file to the nudge shown if it is present, a `::warning::` in CI. It flags `.releaserc.yaml` / `.yml`, `.hypersec-ci.yaml` / `.yml` and `TODO.md`. Driver: `src/hyperi_ci/quality/deprecated_files.py`, run by `hyperi-ci check` and in CI.
+**Deprecated-file check.** A packaged table (`src/hyperi_ci/config/deprecated-files.yaml`) maps a retired project file to the nudge shown if it is present, a `::warning::` in CI. It flags `.releaserc*`, `release.config.*`, `.hypersec-ci.yaml` / `.yml` and `TODO.md`. Driver: `src/hyperi_ci/quality/deprecated_files.py`, run by `hyperi-ci check` and in CI.
 
 **Repo-hygiene advisory (`alint`).** The external `alint` linter checks repo hygiene: a missing `.gitignore` / `.editorconfig`, tracked build artefacts, an absent lockfile. hyperi-ci ships a default config, `src/hyperi_ci/config/alint/hyperi.alint.yml` (alint's bundled baseline for our four languages, fact-gated), and passes it with `alint check -c`. A repo's own `.alint.yml` wins. Driver: `src/hyperi_ci/quality/repo_advisor.py`.
 

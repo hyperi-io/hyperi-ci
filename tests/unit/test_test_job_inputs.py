@@ -104,9 +104,8 @@ class TestGitHubTokenInput:
         assert _step_runs(plain["if"], "") and not _step_runs(plain["if"], "true")
         assert _step_runs(with_token["if"], "true")
         assert not _step_runs(with_token["if"], "")
-        # rust-ci.yml adds HYPERCI_CLIPPY_IN_TEST and SCCACHE_DIR to both, neither a
-        # credential.
-        extra = {"HYPERCI_CLIPPY_IN_TEST", "SCCACHE_DIR"}
+        # rust-ci.yml adds HYPERCI_CLIPPY_IN_TEST to both, not a credential.
+        extra = {"HYPERCI_CLIPPY_IN_TEST"}
         plain_env = plain.get("env") or {}
         assert set(plain_env) <= extra
         token_env = {k: v for k, v in with_token["env"].items() if k not in extra}

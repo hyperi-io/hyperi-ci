@@ -9,11 +9,14 @@ import base64
 import gzip
 import hashlib
 import io
+import shutil
 import tarfile
+import tempfile
 from pathlib import Path
 
 import pytest
 
+from hyperi_ci import linux_repo
 from hyperi_ci.common import run_cmd
 from hyperi_ci.linux_repo import (
     ALPINE_KEY,
@@ -291,38 +294,87 @@ def test_signing_key_skips_a_stripped_primary(listing: str, chosen: str | None) 
 
 
 _TARBALL = b"agent tarball"
-_DIGEST = hashlib.sha256(_TARBALL).hexdigest()
+_DIGESTS = {
+    "SHA256SUMS": hashlib.sha256(_TARBALL).hexdigest(),
+    "SHA384SUMS": hashlib.sha384(_TARBALL).hexdigest(),
+}
 
 
+@pytest.mark.parametrize("name", _DIGESTS)
 @pytest.mark.parametrize(
     ("listing", "checked", "fault"),
     [
-        (f"{_DIGEST}  agent.tar.gz\n", 1, None),
-        (f"{_DIGEST} *agent.tar.gz\n\n{_DIGEST}  sub/agent.tar.gz\n", 2, None),
-        (f"{'0' * 64}  agent.tar.gz\n", 0, "does not match"),
-        (f"{_DIGEST}  gone.tar.gz\n", 0, "does not hold"),
-        (f"{_DIGEST}  ../agent.tar.gz\n", 0, "outside its directory"),
-        (f"{_DIGEST}agent.tar.gz\n", 0, "line 1 is not"),
-        (f"{_DIGEST.upper()}  agent.tar.gz\n", 0, "line 1 is not"),
-        ("\n", 0, "lists no files"),
+        ("{good}  agent.tar.gz\n", 1, None),
+        ("{good} *agent.tar.gz\n\n{good}  sub/agent.tar.gz\n", 2, None),
+        ("{zeros}  agent.tar.gz\n", 0, "does not match its {name} entry"),
+        ("{good}  gone.tar.gz\n", 0, "{name} names .* does not hold"),
+        ("{good}  ../agent.tar.gz\n", 0, "outside its directory"),
+        ("{good}agent.tar.gz\n", 0, "{name} line 1 is not"),
+        ("{upper}  agent.tar.gz\n", 0, "line 1 is not"),
+        ("{other}  agent.tar.gz\n", 0, "line 1 is not"),
+        ("\n", 0, "{name} lists no files"),
     ],
 )
 def test_check_sums(
-    tmp_path: Path, listing: str, checked: int, fault: str | None
+    tmp_path: Path, name: str, listing: str, checked: int, fault: str | None
 ) -> None:
     root = tmp_path / "artifact"
     (root / "sub").mkdir(parents=True)
     for path in (root / "agent.tar.gz", root / "sub" / "agent.tar.gz"):
         path.write_bytes(_TARBALL)
     (tmp_path / "agent.tar.gz").write_bytes(_TARBALL)
-    sums = root / "SHA256SUMS"
-    sums.write_text(listing, encoding="utf-8")
+    good = _DIGESTS[name]
+    other = next(digest for key, digest in _DIGESTS.items() if key != name)
+    sums = root / name
+    sums.write_text(
+        listing.format(
+            good=good, zeros="0" * len(good), upper=good.upper(), other=other
+        ),
+        encoding="utf-8",
+    )
 
     if fault is None:
         assert check_sums(sums) == checked
     else:
-        with pytest.raises(RepoError, match=fault):
+        with pytest.raises(RepoError, match=fault.format(name=name)):
             check_sums(sums)
+
+
+@pytest.mark.skipif(shutil.which("gpg") is None, reason="needs gpg")
+@pytest.mark.parametrize("names", [["SHA384SUMS"], ["SHA256SUMS", "SHA384SUMS"]])
+def test_each_listing_gets_its_own_signature(
+    monkeypatch: pytest.MonkeyPatch, names: list[str]
+) -> None:
+    # Not tmp_path: gpg-agent's socket path has to stay under about 108 bytes.
+    with tempfile.TemporaryDirectory(prefix="lr-") as short:
+        root = Path(short)
+        home = root / "home"
+        home.mkdir(mode=0o700)
+        gpg = ["gpg", "--homedir", str(home), "--batch", "--passphrase", ""]
+        new_key = ["--quick-generate-key", "ci@example.com", "ed25519", "sign", "never"]
+        key = root / "gpg.key"
+        listings = [root / name for name in names]
+        for sums in listings:
+            sums.write_text(f"{sums.name}\n", encoding="utf-8")
+        monkeypatch.setattr(linux_repo, "_read_key", lambda *_args: key)
+        none_found: dict[str, list[Path]] = {"deb": [], "rpm": [], "apk": []}
+        r2 = linux_repo._R2(env={}, endpoint="", prefix="")
+        try:
+            run_cmd([*gpg, *new_key], capture=True)
+            run_cmd([*gpg, "-o", str(key), "--export-secret-keys"], capture=True)
+
+            linux_repo._publish(root, r2, none_found, TARGET, listings)
+
+            signed = sorted(path.name for path in root.glob("*.asc"))
+            assert signed == [f"{name}.asc" for name in names]
+            for sums in listings:
+                verify = [*gpg, "--verbose", "--verify", f"{sums}.asc", str(sums)]
+                checked = run_cmd(verify, capture=True).stderr
+                assert "Good signature" in checked
+                assert "digest algorithm SHA512" in checked
+        finally:
+            stop = ["gpgconf", "--homedir", str(home), "--kill", "gpg-agent"]
+            run_cmd(stop, check=False)
 
 
 def test_publish_with_no_packages_fails(tmp_path: Path) -> None:

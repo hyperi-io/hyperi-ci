@@ -19,7 +19,7 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 
 from hyperi_ci.common import run_cmd
-from hyperi_ci.languages.rust.bench_bundle import MANIFEST
+from hyperi_ci.languages.rust.bench_bundle import MANIFEST, restore_run_dir
 
 LOAD_FILE = "load_1m.json"
 LOAD_CEILING = 0.1
@@ -95,6 +95,7 @@ def wait_load(
     path.unlink(missing_ok=True)
     if not cpus or len(set(cpus)) != len(cpus) or min(cpus) < 0:
         raise LoadError(f"--cpus needs distinct CPU numbers, got {list(cpus)}")
+    restore_run_dir(out)
     unbuilt = [s for s in ("before", "after") if not (out / s / MANIFEST).is_file()]
     if unbuilt:
         raise LoadError(
