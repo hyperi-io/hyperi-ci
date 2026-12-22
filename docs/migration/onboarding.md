@@ -79,8 +79,8 @@ semantics. The biggest user-visible changes:
      `hyperi-ci push --bump-patch` or `--bump-minor`. Adds a real
      `fix(release):` / `feat(release):` marker commit (with VERSION
      write) that semantic-release picks up and consumer `paths-ignore`
-     won't filter. Major bumps need a human-written breaking-change
-     footer.
+     won't filter. A major ships as an exact version:
+     `hyperi-ci release --version 3.0.0`.
    - Use `hyperi-ci release vX.Y.Z` (canonical) for retroactive
      re-releases against existing tags.
    - To release or retry the **current HEAD**: run `hyperi-ci release`
@@ -94,8 +94,8 @@ semantics. The biggest user-visible changes:
 - **No code changes.** All Python source is unchanged.
 - **No `.releaserc` to maintain.** hyperi-ci uses semantic-release's own
   default rules as the SSoT (feat->minor, fix/perf->patch, breaking->major,
-  else none). A legacy `.releaserc.yaml` is deprecated (the deprecated-file
-  check flags it); a repo `.releaserc.json` is only for a rare exception.
+  else none). CI ignores a repo's own `.releaserc*` in any format, and the
+  deprecated-file check says to delete it.
 - **No `Cargo.toml` / `pyproject.toml` changes.** Version stamping
   happens transparently at build time on release runs.
 - **Existing tags are unchanged.** Old "orphan" tags from v1 stay in
@@ -138,9 +138,8 @@ projects should follow v2 directly.
 
 > Superseded: hyperi-ci no longer scaffolds or maintains a per-project
 > `.releaserc`. The version bump is semantic-release's own default rules (the
-> `setup-semantic-release` action injects a central tagger-only config); a
-> legacy `.releaserc.yaml` is deprecated. Just run `hyperi-ci init` and delete
-> any old `.releaserc.yaml`.
+> `setup-semantic-release` action injects a central tagger-only config). Run
+> `hyperi-ci init` and delete any `.releaserc*`.
 
 #### 2. Update `.github/workflows/ci.yml`
 

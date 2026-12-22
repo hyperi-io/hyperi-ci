@@ -85,7 +85,7 @@ def _central_default() -> dict[str, Any]:
 def test_central_default_declares_only_main_and_beta_prerelease() -> None:
     """Pin the release branches -- main plus a beta prerelease, nothing else.
 
-    Every repo without its own .releaserc inherits this file, so a branch
+    Every repo releases with this file, so a branch
     added here starts cutting releases across the fleet with no opt-in.
     beta carries channel false: with no npm or github plugin loaded, a
     derived dist-tag does nothing. Issue #37 is why this config stays

@@ -535,7 +535,7 @@ def push(
             "--bump-patch",
             help=(
                 "Force a +0.0.1 patch release even when HEAD commits "
-                "aren't release-worthy (e.g. docs-only). Adds an empty "
+                "aren't release-worthy (e.g. docs-only). Adds a "
                 "`fix(release): force patch bump` marker commit and "
                 "publishes. Implies --release."
             ),
@@ -547,11 +547,10 @@ def push(
             "--bump-minor",
             help=(
                 "Force a +0.1.0 minor release even when HEAD commits "
-                "aren't release-worthy. Adds an empty "
+                "aren't release-worthy. Adds a "
                 "`feat(release): force minor bump` marker commit and "
-                "publishes. Implies --release. (Major bumps require a "
-                "human-written BREAKING CHANGE: footer per HyperI "
-                "commit-type discipline.)"
+                "publishes. Implies --release. (A major ships as "
+                "`hyperi-ci release --version X.0.0`.)"
             ),
         ),
     ] = False,

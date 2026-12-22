@@ -31,7 +31,7 @@ in dfe-infra's `suite.yaml`, written `alpha -> beta -> rc -> ga`.
 
 `rc` is a suite maturity only and never appears in a per-repo version. semantic-release's default prerelease branch names are `alpha` and `beta`, with no `rc`, so a per-repo prerelease is spelled `beta`.
 
-The central config, `.github/actions/setup-semantic-release/default.releaserc.json`, declares `beta` as a prerelease branch. A repo with no `.releaserc` of its own cuts a prerelease by pushing to `beta` ([prereleases.md](prereleases.md)). A repo config that declares only `main` cannot.
+The central config, `.github/actions/setup-semantic-release/default.releaserc.json`, declares `beta` as a prerelease branch. Every repo cuts a prerelease by pushing to `beta` ([prereleases.md](prereleases.md)), whatever its own `.releaserc` says, because CI ignores that file.
 
 ## A beta cycle, worked through
 

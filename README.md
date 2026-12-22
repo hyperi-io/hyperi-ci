@@ -72,8 +72,8 @@ git config core.hooksPath .githooks     # Activate commit validation hook
 
 This creates `.hyperi-ci.yaml`, `Makefile`, `.github/workflows/ci.yml`,
 and `.githooks/commit-msg`. Commit and push. No `.releaserc` is scaffolded -
-version bumps follow semantic-release's own default rules (a repo commits a
-`.releaserc.json` only for a genuine exception).
+version bumps follow semantic-release's own default rules, and CI ignores a
+repo's own `.releaserc*`.
 
 Re-running `init` skips what exists. `--force` rewrites the templates but keeps `.hyperi-ci.yaml`, and `--only CONTRIBUTING.md` (repeatable) rewrites just the files it names.
 
@@ -135,14 +135,14 @@ hyperi-ci push --bump-patch        # +0.0.1 even with docs:/chore: commits
 hyperi-ci push --bump-minor        # +0.1.0
 ```
 
-Either flag implies `--release`. Under the hood, the tool adds an empty
+Either flag implies `--release`. Under the hood, the tool adds a
 `fix(release): force patch bump` (or `feat(release): force minor bump`)
 commit on top of HEAD with the `Release: true` trailer. semantic-release
 sees that and cuts the version. Honest git history: the marker commit
 explicitly states "this is a forced bump."
 
-Major bumps are deliberately excluded from this flag — they require a
-human-written `BREAKING CHANGE:` footer per HyperI commit-type discipline.
+There is no `--bump-major`. A major is a person's decision and ships as an
+exact version: `hyperi-ci release --version 3.0.0`.
 
 ### Secondary: re-release an existing tag
 

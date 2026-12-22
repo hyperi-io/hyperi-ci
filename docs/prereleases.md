@@ -27,9 +27,7 @@ hyperi-ci push --release
 Promotion is a merge to `main`, not a second publish. A version is unique
 regardless of channel, so a beta and a stable can never share a number.
 
-A repo carrying its own `.releaserc` declares its own prerelease branches, and
-those are what the gate reads. A repo with none inherits `beta` from the
-central config.
+`beta` comes from the central config, and no repo can add or drop a prerelease branch. CI deletes a repo's own `.releaserc*` or `release.config.*` before semantic-release runs.
 
 ## Nothing a prerelease publishes moves a GA pointer
 
