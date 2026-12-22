@@ -28,7 +28,7 @@ import re
 import shutil
 import tarfile
 import tomllib
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Generator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -428,7 +428,7 @@ def check_sums(directory: Path) -> list[str]:
 
 
 @contextmanager
-def run_dir(out: Path, side: str) -> Iterator[Path]:
+def run_dir(out: Path, side: str) -> Generator[Path]:
     """Move a side to ``out/running`` while it runs, then back."""
     running = out / RUN_DIR
     (out / side).rename(running)
