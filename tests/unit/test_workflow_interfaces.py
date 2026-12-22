@@ -465,22 +465,27 @@ class TestTheOptionTable:
             cwi.parse_option_table(text)
 
 
+_PYPI_BODY = b'{"info": {"version": "9.9.9", "requires_python": ">=3.99"}}'
+
+
 class TestWhatCountsAsPublished:
     """uv answers "what is the latest" from a cached index, PyPI does not."""
 
     def test_an_unreachable_pypi_returns_none(self, fake_urlopen: _Urlopen) -> None:
         """None is the skip path; a wrong version would fail a clean PR."""
-        assert cwi.latest_published_version() is None
+        assert cwi.latest_release() is None
 
     def test_a_malformed_payload_returns_none(self, fake_urlopen: _Urlopen) -> None:
         outcomes, _, _ = fake_urlopen
         outcomes.append(b"{}")
-        assert cwi.latest_published_version() is None
+        assert cwi.latest_release() is None
 
-    def test_the_version_comes_from_pypi(self, fake_urlopen: _Urlopen) -> None:
+    def test_the_version_and_its_python_come_from_pypi(
+        self, fake_urlopen: _Urlopen
+    ) -> None:
         outcomes, _, _ = fake_urlopen
-        outcomes.append(b'{"info": {"version": "9.9.9"}}')
-        assert cwi.latest_published_version() == "9.9.9"
+        outcomes.append(_PYPI_BODY)
+        assert cwi.latest_release() == ("9.9.9", ">=3.99")
 
     def test_one_5xx_is_retried_not_skipped(self, fake_urlopen: _Urlopen) -> None:
         """A single PyPI 503 must not turn the gate into a skip."""
@@ -488,14 +493,14 @@ class TestWhatCountsAsPublished:
         outcomes.append(
             urllib.error.HTTPError(cwi._PYPI_JSON, 503, "busy", Message(), None)
         )
-        outcomes.append(b'{"info": {"version": "9.9.9"}}')
-        assert cwi.latest_published_version() == "9.9.9"
+        outcomes.append(_PYPI_BODY)
+        assert cwi.latest_release() == ("9.9.9", ">=3.99")
         assert len(asked) == 2
 
-    def test_an_unresolvable_version_skips_rather_than_fails(
+    def test_an_unreachable_pypi_skips_rather_than_fails(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        monkeypatch.setattr(cwi, "latest_published_version", lambda: None)
+        monkeypatch.setattr(cwi, "latest_release", lambda: None)
         assert cwi.published_cli_options() is None
 
 
@@ -503,83 +508,59 @@ class _FakeRun:
     """Stand-in for `subprocess.run`, always returning one fixed result."""
 
     def __init__(self, returncode: int, stdout: str = "", stderr: str = "") -> None:
+        self.cmd: list[str] = []
         self._result = subprocess.CompletedProcess(
             args=[], returncode=returncode, stdout=stdout, stderr=stderr
         )
 
-    def __call__(self, *args: object, **kwargs: object) -> subprocess.CompletedProcess:
+    def __call__(
+        self, cmd: list[str], **_kwargs: object
+    ) -> subprocess.CompletedProcess:
+        self.cmd = cmd
         return self._result
 
 
-class TestTheDumpFailureDistinction:
-    """issue #474: tell "uvx could not fetch the wheel" apart from "the dump
-    snippet ran and raised" -- only the second must fail the gate."""
+class TestReadingThePublishedOptions:
+    """Once PyPI names a release, anything short of its options fails the gate."""
 
-    def test_a_wheel_install_failure_skips(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """No marker in stderr means uvx itself failed -- that is a skip."""
-        monkeypatch.setattr(cwi, "latest_published_version", lambda: "9.9.9")
-        monkeypatch.setattr(
-            cwi.subprocess,
-            "run",
-            _FakeRun(returncode=1, stderr="no matching distribution"),
-        )
-        assert cwi.published_cli_options() is None
+    @pytest.fixture(autouse=True)
+    def _release(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(cwi, "latest_release", lambda: ("9.9.9", ">=3.99"))
 
-    def test_a_snippet_failure_raises_not_skips(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        monkeypatch.setattr(cwi, "latest_published_version", lambda: "9.9.9")
-        monkeypatch.setattr(
-            cwi.subprocess,
-            "run",
-            _FakeRun(
-                returncode=cwi._DUMP_FAILURE_CODE,
-                stderr=f"{cwi._DUMP_FAILURE_MARKER}: AttributeError('is_flag')",
+    @pytest.mark.parametrize(
+        ("run", "message"),
+        [
+            pytest.param(
+                _FakeRun(1, stderr="No solution found"),
+                r"(?s)hyperi-ci 9\.9\.9 on Python >=3\.99 exited 1.*No solution found",
+                id="release-does-not-install",
             ),
-        )
-        with pytest.raises(cwi.CliDumpError, match="is_flag"):
-            cwi.published_cli_options()
-
-    def test_an_exit_code_collision_without_the_marker_still_skips(
-        self, monkeypatch: pytest.MonkeyPatch
+            pytest.param(
+                _FakeRun(1, stderr="AttributeError: is_flag"),
+                "is_flag",
+                id="dump-raised",
+            ),
+            pytest.param(_FakeRun(0, stdout="not json"), "unparseable", id="not-json"),
+        ],
+    )
+    def test_a_failure_raises_not_skips(
+        self, monkeypatch: pytest.MonkeyPatch, run: _FakeRun, message: str
     ) -> None:
-        """uv could exit 3 for its own unrelated reason -- only the marker
-        proves the snippet ran and raised."""
-        monkeypatch.setattr(cwi, "latest_published_version", lambda: "9.9.9")
-        monkeypatch.setattr(
-            cwi.subprocess,
-            "run",
-            _FakeRun(returncode=cwi._DUMP_FAILURE_CODE, stderr=""),
-        )
-        assert cwi.published_cli_options() is None
-
-    def test_unparseable_output_on_success_raises(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """Exit 0 with output the gate cannot parse is a dump bug, not a skip."""
-        monkeypatch.setattr(cwi, "latest_published_version", lambda: "9.9.9")
-        monkeypatch.setattr(
-            cwi.subprocess, "run", _FakeRun(returncode=0, stdout="not json")
-        )
-        with pytest.raises(cwi.CliDumpError):
+        monkeypatch.setattr(cwi.subprocess, "run", run)
+        with pytest.raises(cwi.CliDumpError, match=message):
             cwi.published_cli_options()
 
     def test_a_clean_run_returns_the_table(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        monkeypatch.setattr(cwi, "latest_published_version", lambda: "9.9.9")
-        monkeypatch.setattr(
-            cwi.subprocess,
-            "run",
-            _FakeRun(returncode=0, stdout='{"": {"--help": false}}'),
-        )
+        run = _FakeRun(0, stdout='{"": {"--help": false}}')
+        monkeypatch.setattr(cwi.subprocess, "run", run)
         assert cwi.published_cli_options() == {
             "": cwi.CommandOptions(
                 names=frozenset({"--help"}), value_taking=frozenset()
             )
         }
+        assert run.cmd[run.cmd.index("--python") + 1] == ">=3.99"
 
 
 _RETIREMENT = """
@@ -623,15 +604,19 @@ class TestTheCliGateOnADumpFailure:
         assert cwi._cli_gate() == 1
         assert "is_flag" in capsys.readouterr().out
 
-    def test_an_unreachable_pypi_still_skips(
+    def test_an_unreachable_pypi_skips_with_a_warning(
         self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
+        monkeypatch.setenv("GITHUB_ACTIONS", "true")
         monkeypatch.setattr(
             cwi, "workflow_cli_invocations", lambda root: cwi.InvocationScan((), ())
         )
         monkeypatch.setattr(cwi, "published_cli_options", lambda: None)
         assert cwi._cli_gate() == 0
-        assert "unreachable -- skipping" in capsys.readouterr().out
+        assert (
+            "::warning title=interface gate::PyPI unreachable"
+            in capsys.readouterr().out
+        )
 
 
 class TestRetirementRecords:
