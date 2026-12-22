@@ -454,6 +454,14 @@ jobs:
 
       # A hosted runner has no sccache, so the stage installs the pinned one when
       # SCCACHE_DIR is set. Each main push saves a new entry, and GitHub evicts the old.
+      - name: Set the sccache dir
+        # ARC pods set their own, which any step env entry would override, even an empty one.
+        if: ${{ runner.environment != 'self-hosted' }}
+        shell: bash
+        env:
+          DIR: ${{ runner.temp }}/sccache
+        run: echo "SCCACHE_DIR=$DIR" >> "$GITHUB_ENV"
+
       - name: Restore sccache dir
         id: sccache-cache
         if: ${{ runner.environment != 'self-hosted' }}
@@ -502,8 +510,6 @@ jobs:
           git fetch --deepen=200 origin
 
       - name: Run quality checks
-        env:
-          SCCACHE_DIR: ${{ runner.environment != 'self-hosted' && format('{0}/sccache', runner.temp) || '' }}
         run: ${{ env.HYPERCI_INSTALL }} run quality
 
       - name: Save sccache dir
@@ -593,6 +599,14 @@ jobs:
             ~/.cargo/git/db/
           key: ${{ runner.os }}-${{ runner.arch }}-cargo-test-${{ hashFiles('**/Cargo.lock') }}
           restore-keys: ${{ runner.os }}-${{ runner.arch }}-cargo-test-
+
+      - name: Set the sccache dir
+        # ARC pods set their own, which any step env entry would override, even an empty one.
+        if: ${{ runner.environment != 'self-hosted' }}
+        shell: bash
+        env:
+          DIR: ${{ runner.temp }}/sccache
+        run: echo "SCCACHE_DIR=$DIR" >> "$GITHUB_ENV"
 
       - name: Restore sccache dir
         id: sccache-cache
@@ -685,7 +699,6 @@ jobs:
         env:
           # A Windows or macOS leg lints its own OS's code first.
           HYPERCI_CLIPPY_IN_TEST: ${{ runner.os != 'Linux' && 'true' || '' }}
-          SCCACHE_DIR: ${{ runner.environment != 'self-hosted' && format('{0}/sccache', runner.temp) || '' }}
         run: ${{ env.HYPERCI_INSTALL }} run test ${{ needs.plan.outputs.test-tier == 'full' && '--tier full' || '' }}
 
       - name: Run tests with a GitHub token
@@ -699,7 +712,6 @@ jobs:
           GH_TOKEN: ${{ inputs.test-github-token == 'org' && steps.org-read-token.outputs.token || github.token }}
           GITHUB_TOKEN: ${{ inputs.test-github-token == 'org' && steps.org-read-token.outputs.token || github.token }}
           HYPERCI_CLIPPY_IN_TEST: ${{ runner.os != 'Linux' && 'true' || '' }}
-          SCCACHE_DIR: ${{ runner.environment != 'self-hosted' && format('{0}/sccache', runner.temp) || '' }}
         run: ${{ env.HYPERCI_INSTALL }} run test ${{ needs.plan.outputs.test-tier == 'full' && '--tier full' || '' }}
 
       - name: Save sccache dir
