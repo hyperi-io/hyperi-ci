@@ -24,7 +24,7 @@ from hyperi_ci.common import info, run_cmd, warn
 from hyperi_ci.config import CIConfig
 from hyperi_ci.languages.quality_common import resolve_tool_cmd, resolve_tool_mode
 from hyperi_ci.quality import findings as fdg
-from hyperi_ci.tools import missing_tool_notice
+from hyperi_ci.tools import missing_tool_notice, note_not_run
 from hyperi_ci.versions import tool_field, tool_version
 
 _DEFAULT_FRAMEWORKS = ["kubernetes", "helm", "kustomize", "terraform"]
@@ -89,6 +89,7 @@ def run(
     base = _base_cmd()
     if base is None:
         # A missing tool warn-skips even in blocking mode.
+        note_not_run("checkov")
         warn(missing_tool_notice("checkov"))
         return 0
 
@@ -136,6 +137,7 @@ def run(
         except subprocess.TimeoutExpired:
             problem = f"  checkov: no result within {timeout}s"
         except OSError as exc:
+            note_not_run("checkov")
             warn(f"  checkov could not be run ({exc}) - advisory only, not failing.")
             return 0
         else:
@@ -151,6 +153,7 @@ def run(
                 )
 
     if problem is not None:
+        note_not_run("checkov")
         if mode == "blocking":
             warn(f"{problem} - failing the gate")
             return 1
