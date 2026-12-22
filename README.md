@@ -418,9 +418,7 @@ release:
 | TypeScript | eslint, oxlint, prettier, Oxfmt, tsc, npm audit | vitest/jest | npm/pnpm build | npm publish (npmjs / GH Packages) |
 | Go *(beta)* | gofmt, go vet, golangci-lint, gosec | go test -race | go build (cross) | go proxy, gh release |
 
-> **Go support is beta** — functional but not battle-tested to the same
-> degree as Rust, Python, and TypeScript. Verify results carefully on
-> production pipelines.
+> **Go support is beta.** It has had less production use than Rust, Python and TypeScript, so check the first release of each project.
 
 Per-language version stamping (release runs only):
 
