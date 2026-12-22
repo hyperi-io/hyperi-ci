@@ -20,6 +20,7 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
+from hyperi_ci import tools
 from hyperi_ci.cli import app
 from hyperi_ci.config import CIConfig
 from hyperi_ci.quality import checkov, lint_iac
@@ -116,6 +117,60 @@ class TestOrchestration:
         monkeypatch.setattr(lint_iac, "_report", captured.append)
         lint_iac.run(tmp_path, _cfg(), dimensions=("helm",))
         assert captured[0][0].findings == 2
+
+
+class TestSummaryVerdict:
+    @pytest.mark.parametrize(
+        ("rc", "targets", "idle", "expected"),
+        [
+            (0, 1, (), "ok"),
+            (0, 0, (), "skipped"),
+            (0, 1, ("checkov",), "not run: checkov"),
+            (0, 1, ("helm", "helm", "kubeconform"), "not run: helm, kubeconform"),
+            (1, 1, ("checkov",), "FAIL"),
+        ],
+    )
+    def test_a_row_says_ok_only_when_its_checks_ran(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        rc: int,
+        targets: int,
+        idle: tuple[str, ...],
+        expected: str,
+    ) -> None:
+        def _runner(ctx: object) -> tuple[int, int]:
+            for name in idle:
+                tools.note_not_run(name)
+            return targets, rc
+
+        # An earlier dimension's idle check must not reach this row.
+        tools.note_not_run("earlier")
+        monkeypatch.setattr(
+            lint_iac, "_RUNNERS", {**lint_iac._RUNNERS, "helm": _runner}
+        )
+        captured: list[list[lint_iac.Outcome]] = []
+        monkeypatch.setattr(lint_iac, "_report", captured.append)
+        lint_iac.run(tmp_path, _cfg(), dimensions=("helm",))
+        assert captured[0][0].verdict == expected
+
+    @pytest.mark.parametrize("cause", ["missing", "crash", "timeout", "disabled"])
+    def test_a_checkov_that_never_scanned_is_not_ok(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cause: str
+    ) -> None:
+        def _run_cmd(cmd: list[str], **_kw: object) -> object:
+            if cause == "timeout":
+                raise subprocess.TimeoutExpired(cmd, 1)
+            return subprocess.CompletedProcess(cmd, 1, "", "no wheel")
+
+        base = None if cause == "missing" else ["checkov"]
+        monkeypatch.setattr(checkov, "_base_cmd", lambda: base)
+        monkeypatch.setattr(checkov, "run_cmd", _run_cmd)
+        config = {"quality": {"checkov": "disabled" if cause == "disabled" else "warn"}}
+        captured: list[list[lint_iac.Outcome]] = []
+        monkeypatch.setattr(lint_iac, "_report", captured.append)
+        assert lint_iac.run(tmp_path, _cfg(config), dimensions=("checkov",)) == 0
+        assert captured[0][0].verdict == "not run: checkov"
 
 
 class TestManifestDiscoveryRunsOnce:

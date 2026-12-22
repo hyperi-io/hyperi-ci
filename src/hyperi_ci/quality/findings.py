@@ -43,6 +43,7 @@ from hyperi_ci.common import (
     success,
     warn,
 )
+from hyperi_ci.tools import note_not_run
 
 # GitHub truncates a step summary at 1 MiB.
 _MAX_SUMMARY_ROWS = 1000
@@ -412,6 +413,7 @@ def run_tool(
 
 def _checked_nothing(tool: str, mode: str, why: str) -> int:
     """Warn that ``tool`` checked nothing; return 1 if that fails a blocking check in CI."""
+    note_not_run(tool)
     warn(f"  {tool}: {why}")
     if mode == "blocking" and is_ci():
         error(f"  {tool}: could not complete - failing the gate")
@@ -452,6 +454,7 @@ def run_check(
         if mode == "blocking":
             error(f"{message} - failing the gate")
             return 1
+        note_not_run(tool)
         warn(message)
         return 0
     found = parse(result)

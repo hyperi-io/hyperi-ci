@@ -40,7 +40,12 @@ from hyperi_ci.common import (
     warn,
 )
 from hyperi_ci.config import CIConfig, packaged_default
-from hyperi_ci.tools import installed_version, missing_tool, warn_on_pin_drift
+from hyperi_ci.tools import (
+    installed_version,
+    missing_tool,
+    note_not_run,
+    warn_on_pin_drift,
+)
 from hyperi_ci.versions import runtime_version
 
 # Directory names never scanned as Python source, beside the handler's own
@@ -386,11 +391,14 @@ def resolve_tool_mode(
 
     """
     if is_skipped(tool):
+        note_not_run(tool)
         return "disabled"
     key = f"quality.{language}.{tool}" if language else f"quality.{tool}"
     mode, reason = checked_mode(key, config.get(key, default), default)
     note_gate_downgrade(key, mode, reason)
     resolved = apply_strict(mode)
+    if resolved == "disabled":
+        note_not_run(tool)
     ceiling = _MODE_CEILING.get()
     # A security gate is only ever relaxed with a reason, which a ceiling cannot give.
     if (

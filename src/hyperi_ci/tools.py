@@ -250,6 +250,20 @@ def missing_tool_notice(
     return "\n".join(lines)
 
 
+# Checks that could not run, or were turned off, in this process, oldest first.
+_NOT_RUN: list[str] = []
+
+
+def note_not_run(name: str) -> None:
+    """Record that the check ``name`` did not run, for a summary to report."""
+    _NOT_RUN.append(name)
+
+
+def not_run() -> list[str]:
+    """Return a copy of every check :func:`note_not_run` has recorded."""
+    return list(_NOT_RUN)
+
+
 def missing_tool(
     name: str,
     mode: str,
@@ -263,6 +277,7 @@ def missing_tool(
     ``purpose``, ``head`` and ``install`` override the notice as for
     :func:`missing_tool_notice`.
     """
+    note_not_run(name)
     notice = missing_tool_notice(name, purpose=purpose, head=head, install=install)
     if mode == "blocking" and is_ci():
         error(notice)
