@@ -5,6 +5,7 @@
 # License:   BUSL-1.1 - HYPERI PTY LIMITED
 # Copyright: (c) 2026 HYPERI PTY LIMITED
 
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -516,6 +517,65 @@ class TestStamp:
         assert 'version = "2.3.0"' in (static / "pyproject.toml").read_text()
         assert 'version = "2.3.0"' in (dynamic / "Cargo.toml").read_text()
         assert (dynamic / "pyproject.toml").read_text() == before
+
+    @pytest.mark.parametrize(
+        ("dependency", "expected"),
+        [
+            ('[dependencies]\ncore = { path = "../core", version = "0.1.0" }', "0.4.7"),
+            ('[dependencies.core]\npath = "../core"\nversion = "=0.1.0"', "=0.4.7"),
+            ('[dependencies]\ncore.path = "../core"\ncore.version = "~0.1"', "~0.4.7"),
+            (
+                "[target.'cfg(unix)'.build-dependencies]\n"
+                'core = { version = "^0.1", path = "../core" } # shared',
+                "^0.4.7",
+            ),
+            (
+                '[workspace.dependencies]\ncore = { path = "../core", version = "0.1" }',
+                "0.4.7",
+            ),
+            (
+                '[dependencies]\ncore = { path = "../core", version = ">=0.1, <0.5" }',
+                None,
+            ),
+            ('[dependencies]\ncore = { path = "../own", version = "3.1.0" }', None),
+            ('[dependencies]\ncore = { path = "../gone", version = "3.1.0" }', None),
+            ('[dependencies]\ncore = "0.1.0"', None),
+        ],
+        ids=[
+            "inline",
+            "sub-table",
+            "dotted",
+            "target-build",
+            "workspace",
+            "range-stays",
+            "own-version-stays",
+            "missing-crate-stays",
+            "registry-stays",
+        ],
+    )
+    def test_a_pin_on_a_stamped_crate_follows(
+        self, tmp_path: Path, dependency: str, expected: str | None
+    ) -> None:
+        """A 0.x pin left behind excludes the stamped crate, so the wheel can't build."""
+        for name, version in (
+            ("core", "version.workspace = true"),
+            ("own", 'version = "3.1.0"'),
+        ):
+            (tmp_path / name).mkdir()
+            (tmp_path / name / "Cargo.toml").write_text(
+                f'[package]\nname = "{name}"\n{version}\n', encoding="utf-8"
+            )
+        cargo = _binding(tmp_path, "a-py") / "Cargo.toml"
+        package = '[package]\nname = "x-py"\nversion = "{}"\n\n'
+        cargo.write_text(package.format("0.1.0") + dependency + "\n", encoding="utf-8")
+
+        bindings.stamp(_config(), tmp_path, "0.4.7")
+
+        old = re.search(r'version = "([^"]+)"', dependency)
+        moved = dependency.replace(old[1], expected) if old and expected else dependency
+        assert (
+            cargo.read_text(encoding="utf-8") == package.format("0.4.7") + moved + "\n"
+        )
 
     def test_an_unreadable_paths_list_fails_the_stamp(self, tmp_path: Path) -> None:
         with pytest.raises(StampError, match="must be a list of paths"):
