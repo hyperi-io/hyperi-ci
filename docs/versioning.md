@@ -125,6 +125,26 @@ generated commit list. The GitHub Release body carries the same rendered entry:
 so one supplement reaches one release. Write the next one when there is
 something to say. An absent file changes nothing.
 
+### Name a release
+
+A name is optional and belongs to one version. List it in `.hyperi-ci.yaml` before that version releases, or before its first candidate where `release.candidates` is on:
+
+```yaml
+release:
+  names:
+    0.5.10: sandline
+```
+
+The GA's GitHub title becomes `grippo v0.5.10 sandline` and its notes open with `This is grippo v0.5.10 sandline.` A prerelease keeps the plain title. The tag, the artefacts, the registries and `CHANGELOG.md` never carry the name.
+
+A name is one line of printable ASCII, up to 40 characters. Quote one that YAML reads as something else, such as `"on"`. A bad entry fails `hyperi-ci check` and every CI stage. A release that jumps past a named version warns, because that name would never show.
+
+A repo that cuts its own releases gets the same title from the command, and the notes line with `--notes`:
+
+```bash
+hyperi-ci release-title --product DFE --version 2.2.2 --name "Richie Benaud"
+```
+
 ## After the release lands
 
 Two steps close the loop, both idempotent and both `continue-on-error` -- a

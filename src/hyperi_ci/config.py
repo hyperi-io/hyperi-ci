@@ -21,6 +21,7 @@ import yaml
 
 from hyperi_ci import classification
 from hyperi_ci.project_config import find_config
+from hyperi_ci.release_names import names_problems
 from hyperi_ci.vocabulary import (
     CONFIG_NAMESPACE,
     LEGACY_CONFIG_NAMESPACE,
@@ -202,6 +203,8 @@ def _not_a_mapping(path: str, value: Any, section: dict[str, Any]) -> str:
     written = f"`{path}: {json.dumps(value, default=str)}` is not a mapping"
     if value is False and "enabled" in section:
         return f"{written} -- to turn it off write `{path}: {{enabled: false}}`"
+    if not section:
+        return f"{written} -- write a mapping, or delete it"
     keys = ", ".join(sorted(str(key) for key in section))
     return f"{written} -- write a mapping of its keys ({keys}), or delete it"
 
@@ -372,9 +375,10 @@ def load_config(
         Merged CIConfig instance.
 
     Raises:
-        ConfigError: The project file is not a mapping, or sets a section
-            defaults.yaml ships as a mapping to a non-mapping value. An empty
-            section warns and takes the shipped defaults instead.
+        ConfigError: The project file is not a mapping, sets a section
+            defaults.yaml ships as a mapping to a non-mapping value, or holds a
+            bad ``release.names`` entry. An empty section warns and takes the
+            shipped defaults instead.
 
     """
     global _config_cache
@@ -416,6 +420,12 @@ def load_config(
             if path and path[0] == LEGACY_CONFIG_NAMESPACE:
                 path = [CONFIG_NAMESPACE, *path[1:]]
             _set_nested(config, path, _parse_env_value(value))
+
+    release = config.get("release")
+    if isinstance(release, dict):
+        problems = names_problems(release.get("names", {}))
+        if problems:
+            raise ConfigError("\n".join(problems))
 
     if report_removed:
         report_deprecated_config(deprecated_keys)
