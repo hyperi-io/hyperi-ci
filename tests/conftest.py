@@ -6,8 +6,10 @@
 # Copyright: (c) 2026 HYPERI PTY LIMITED
 
 import functools
+import re
 import shutil
 import struct
+import sys
 import urllib.error
 import urllib.request
 from collections.abc import Callable
@@ -377,8 +379,27 @@ def packaged_label_manifest(monkeypatch: pytest.MonkeyPatch) -> None:
     labels._default_org.cache_clear()
 
 
+# Skips a platform can't avoid. The macOS runner installs no pinned Linux build,
+# and any reason not matched here is a gap worth a warning.
+_UNAVOIDABLE_SKIPS = {
+    "linux": re.compile(r"asserts the non-Linux branch"),
+    "darwin": re.compile(
+        r"\bLinux\b"
+        r"|\b(alint|gitleaks|kube-linter|kubeconform|kustomize|lychee|osv-scanner|tofu)\b"
+        r"|needs (/bin/true, objcopy and readelf|an x86_64 host with strip|ldd and dpkg)"
+    ),
+}
+_CHECKED_ELSEWHERE = "the build matrix is checked by its env below"
+
+
+def unexpected_skip(reason: str, platform: str = sys.platform) -> bool:
+    """Say whether a skip for ``reason`` is lost coverage on ``platform``."""
+    known = _UNAVOIDABLE_SKIPS.get(platform)
+    return _CHECKED_ELSEWHERE not in reason and not (known and known.search(reason))
+
+
 def pytest_terminal_summary(terminalreporter: pytest.TerminalReporter) -> None:
-    """Name every skipped test in CI, where a skip is a coverage gap.
+    """Name every avoidable skipped test in CI, where a skip is a coverage gap.
 
     A skip is invisible in a green run -- "6 skipped" scrolls past and nobody
     reads which six. In CI that matters: every tool is meant to be present, so
@@ -391,7 +412,12 @@ def pytest_terminal_summary(terminalreporter: pytest.TerminalReporter) -> None:
     """
     if not is_ci():
         return
-    skipped = terminalreporter.stats.get("skipped", [])
+    skipped: list[tuple[str, str]] = []
+    for report in terminalreporter.stats.get("skipped", []):
+        detail = getattr(report, "longrepr", None)
+        reason = str(detail[2]) if isinstance(detail, tuple) else ""
+        if unexpected_skip(reason):
+            skipped.append((report.nodeid, reason))
     if not skipped:
         return
     print(
@@ -399,8 +425,5 @@ def pytest_terminal_summary(terminalreporter: pytest.TerminalReporter) -> None:
         f"A skipped test is untested code, not a passing one. "
         f"Every tool is meant to be present on a runner."
     )
-    for report in skipped:
-        reason = ""
-        if isinstance(getattr(report, "longrepr", None), tuple):
-            reason = str(report.longrepr[2])
-        print(f"::warning::skipped: {report.nodeid} -- {reason}")
+    for nodeid, reason in skipped:
+        print(f"::warning::skipped: {nodeid} -- {reason}")

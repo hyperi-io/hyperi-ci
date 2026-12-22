@@ -248,9 +248,8 @@ jobs:
         if: matrix.os == 'linux'
         uses: ./.github/actions/setup-osv-scanner
 
-      - name: Install the real-binary test tools (Linux only)
-        # The quality stage's own pinned installers fetch Linux assets only.
-        if: matrix.os == 'linux'
+      - name: Install the real-binary test tools
+        # macOS gets helm alone: the other pinned assets are Linux builds.
         run: uv run --no-sources python scripts/install-test-tools.py
 
       - name: Run tests

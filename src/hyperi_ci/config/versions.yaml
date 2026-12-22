@@ -359,6 +359,7 @@ tools:
     sha256:
       amd64: 86584a54def73570558f66f5111cc53dfed56689637ae32c1201205d494f54fb
       arm64: 31c5794dd55c66a51e6b7d2e2ac7a114ae8b1de41ff1d9ba51748ac973b06a08
+      darwin-arm64: d3870437e1e95b67f8edbde964156c84a26503f560821d40c542441658934fba
   # native_deps.ensure_aws_cli installs the versioned zip for the R2 upload. The
   # detached signature (not a digest here) is the integrity anchor. Tags are
   # bare semver on the v2 branch and the repo cuts no GitHub Releases, so

@@ -502,6 +502,12 @@ class OsReleaseTool:
 
 
 _OS_RELEASE_TOOLS: dict[str, OsReleaseTool] = {
+    "helm": OsReleaseTool(
+        url="https://get.helm.sh/helm-{version}-{asset}.tar.gz",
+        assets={("Darwin", "arm64"): "darwin-arm64"},
+        member="{asset}/helm",
+        tarball=True,
+    ),
     "protoc": OsReleaseTool(
         url=(
             "https://github.com/protocolbuffers/protobuf/releases/download/"
