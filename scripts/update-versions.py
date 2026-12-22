@@ -1091,6 +1091,7 @@ def _runtime_drift(versions: dict, today: date) -> list[tuple[str, str]]:
     lookups = {
         "llvm": ("latest llvm-project release", _latest_llvm_major),
         "node": ("latest LTS", lambda: _latest_node_lts(today)),
+        "node-tagger": ("latest LTS", lambda: _latest_node_lts(today)),
         "go": ("go.dev stable", _latest_go),
     }
     out: list[tuple[str, str]] = []

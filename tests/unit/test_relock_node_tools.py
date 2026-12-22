@@ -83,6 +83,7 @@ def test_a_plain_relock_writes_both_locks_and_the_tagger_manifest(
 ) -> None:
     assert relock._relock_all(TODAY.date()) == 0
     assert len(npm.calls) == 2
+    assert all("--engine-strict" in call["cmd"] for call in npm.calls)
     assert relock.LOCKFILE.is_file()
     assert relock.SEMANTIC_RELEASE_LOCKFILE.is_file()
     committed = json.loads(
