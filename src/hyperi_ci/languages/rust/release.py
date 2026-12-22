@@ -95,17 +95,6 @@ def _metadata(root: Path) -> dict[str, Any]:
         raise CargoMetadataError(f"unreadable cargo metadata: {exc}") from exc
 
 
-def _binaries(root: Path) -> list[str]:
-    """Return the crate's binary targets, failing rather than guessing.
-
-    Raises:
-        CargoMetadataError: cargo could not answer, so a library crate cannot
-            be told from a binary application.
-
-    """
-    return binary_targets(_metadata(root))
-
-
 def crates_io_packages(meta: dict[str, Any]) -> list[dict[str, Any]]:
     """Return the workspace packages crates.io takes: no ``publish`` key, or one naming it."""
     return [
@@ -178,15 +167,19 @@ def _publishes_crate(config: CIConfig, root: Path) -> bool:
     """Say whether this project ships a crate to a registry at all.
 
     Raises:
-        CargoMetadataError: See :func:`_binaries`.
+        CargoMetadataError: See :func:`_metadata`.
 
     """
-    if _binaries(root):
+    meta = _metadata(root)
+    if binary_targets(meta):
         info("Binary application -- skipping crate registry publish")
         info("Binary artifacts will be uploaded by the generic binary publisher")
         return False
     if not config.destination_for("cargo"):
         info("No Rust publish destinations configured")
+        return False
+    if not crates_io_packages(meta):
+        info("Every crate sets publish = false -- skipping crate registry publish")
         return False
     return True
 
