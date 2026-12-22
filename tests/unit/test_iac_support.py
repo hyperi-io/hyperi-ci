@@ -42,12 +42,12 @@ def _touch(path: Path, text: str = "") -> Path:
 
 
 def _alive(pid: int) -> bool:
-    """Report whether ``pid`` is a running (not zombie) process."""
+    """Report whether ``pid`` still runs: a killed one reads Z, then X while reaped."""
     try:
         stat = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8")
     except OSError:
         return False
-    return stat.rsplit(")", 1)[-1].split()[0] != "Z"
+    return stat.rsplit(")", 1)[-1].split()[0] not in ("Z", "X")
 
 
 def _stat(pid: int) -> str:
