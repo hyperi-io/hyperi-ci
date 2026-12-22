@@ -2461,6 +2461,10 @@ fake = json.loads((side / "fake.json").read_text())
 pattern = os.environ.get("GUNGRAUN_FILTER", "")
 with open(side / "calls.log", "a") as log:
     log.write(pattern + "\\n")
+with open(side / "seen.log", "a") as log:
+    log.write(json.dumps([sys.argv, sorted(os.environ.items())]) + "\\n")
+if fake.get("exit"):
+    sys.exit(fake["exit"])
 call = len((side / "calls.log").read_text().splitlines())
 keys = {"W1/a": "instr::app::f::a", "W1/c": "instr::app::f::c"}
 wanted = pattern.replace("\\\\", "")
@@ -2752,6 +2756,39 @@ def test_a_raised_p_reads_both_sides_again_at_it(tmp_path: Path) -> None:
     assert _calls(out / "after") == ["", *[_COLD_KEY] * 3, *once, *once]
     assert runs.seq["before"]["W1/c"] == [1, 4]
     assert runs.ticks["after"]["W1/c"] == [[_cpu(450, busy=3)]] * 2
+
+
+def test_every_side_sees_the_same_command_and_environment(tmp_path: Path) -> None:
+    sides = (*br.SIDES, *br.FLOOR_SIDES, *br.RECHECK_SIDES)
+    for name in sides:
+        _cold_side(tmp_path, name, ticks=400)
+    br._run_all(tmp_path, sides, 1, sides)
+    seen = {
+        name: (tmp_path / name / "seen.log").read_text(encoding="utf-8")
+        for name in sides
+    }
+    assert len(set(seen.values())) == 1
+    assert str(tmp_path / bb.RUN_DIR / "bin" / "app") in seen["before"]
+
+
+def test_a_failed_side_goes_back_and_is_named(tmp_path: Path) -> None:
+    for name in br.SIDES:
+        _cold_side(tmp_path, name, ticks=400, exit=3 if name == "after" else 0)
+    with pytest.raises(br.ReuseError, match=r"^after/app: gungraun exited 3$"):
+        br._run_all(tmp_path, br.SIDES, 1)
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["after", "before"]
+
+
+def test_reuse_moves_back_the_side_a_killed_run_left(
+    repo: Path, tmp_path: Path
+) -> None:
+    rev = _commit(repo, {"W1/a": 100.0}, ["W1/a"])
+    out = tmp_path / "bundle"
+    assert _build(repo, rev, rev, out) == 0
+    (out / "after").rename(out / bb.RUN_DIR)
+    assert br.reuse(out, repeats=1)[0] == 0
+    assert (out / "after" / bb.MANIFEST).is_file()
+    assert not (out / bb.RUN_DIR).exists()
 
 
 _FLOOR_WARNING = (

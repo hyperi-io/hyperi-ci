@@ -4,6 +4,10 @@ What each read of a [bench table](rust-bench.md) run must meet before its arm is
 
 ---
 
+## Run path
+
+Every side is moved to `DIR/running` while it runs, then back. The path a process is given sits in its arguments and environment, and a different one alone can move an instruction count by 2%.
+
 ## Fingerprints
 
 Each arm's `observed` or `result` BENCH_ROW carries a `fingerprint` of the input it read, any JSON scalar compared as text. An arm fails when one side's repeats disagree, or when a side reports none. `--allow-no-fingerprint` passes the last case with a status note, for a repo that doesn't emit one yet.

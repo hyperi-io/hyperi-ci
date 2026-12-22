@@ -56,6 +56,8 @@ from hyperi_ci.languages.rust.bench_bundle import (
     check_sums,
     harness,
     missing_lock,
+    restore_run_dir,
+    run_dir,
 )
 from hyperi_ci.languages.rust.bench_config import (
     ROW_PREFIX,
@@ -202,6 +204,7 @@ class SideRun:
         observed: The ids teardown or a metric reported.
         ticks: The pinned CPUs' ticks teardown observed per row id.
         hosts: The host teardown observed per row id, None when it wrote none.
+        side: The side's name, which its directory doesn't have while it runs.
 
     """
 
@@ -212,6 +215,7 @@ class SideRun:
     observed: set[str] = field(default_factory=set)
     ticks: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
     hosts: dict[str, Mapping[str, str] | None] = field(default_factory=dict)
+    side: str = ""
 
 
 @dataclass(slots=True)
@@ -706,9 +710,7 @@ def _gungraun_into(
         run_env[FILTER_ENV] = pattern
     result = run_cmd(cmd, check=False, capture=True, env=run_env)
     if result.returncode != 0:
-        raise ReuseError(
-            f"{side_dir.name}/{source}: gungraun exited {result.returncode}"
-        )
+        raise ReuseError(f"{run.side}/{source}: gungraun exited {result.returncode}")
     for inventory in sorted(home.glob(f"*{INVENTORY_SUFFIX}")):
         _collect(run, source, inventory_lines(inventory))
     if rows.is_file():
@@ -718,7 +720,7 @@ def _gungraun_into(
     counts = gungraun_counts(result.stdout or "", n_of, key_ids(run.meta))
     # A filter aimed at one bench target matches nothing in the others.
     if not counts and not (pattern or os.environ.get(FILTER_ENV)):
-        raise ReuseError(f"{side_dir.name}/{source}: gungraun reported no benchmark")
+        raise ReuseError(f"{run.side}/{source}: gungraun reported no benchmark")
     for row_id, value in counts.items():
         run.values[row_id] = value
         run.observed.add(row_id)
@@ -804,19 +806,19 @@ def _cold_read(
     parts: list[SideRun] = []
     target = count or 1
     while len(parts) < target:
-        part = SideRun()
+        part = SideRun(side=run.side)
         _gungraun_into(part, side_dir, source, env, pattern)
         if row_id not in part.values:
-            raise ReuseError(f"{side_dir.name}/{source}: {row_id} ran alone reads none")
+            raise ReuseError(f"{run.side}/{source}: {row_id} ran alone reads none")
         check_cold_flag(row_id, part.meta[row_id])
         parts.append(part)
-        if len(parts) == target and _grows(row_id, parts, count, side_dir.name):
+        if len(parts) == target and _grows(row_id, parts, count, run.side):
             target += 1
     prints = {p.fingerprints[row_id] for p in parts if row_id in p.fingerprints}
     if len(prints) > 1:
-        raise ReuseError(f"{side_dir.name}: {row_id}'s fingerprint changed by process")
+        raise ReuseError(f"{run.side}: {row_id}'s fingerprint changed by process")
     short = _short(row_id, parts)
-    _set_processes(row_id, len(parts), count, plan, side_dir.name, short=short)
+    _set_processes(row_id, len(parts), count, plan, run.side, short=short)
     run.meta[row_id].update(parts[0].meta[row_id])
     run.fingerprints.pop(row_id, None)
     if prints:
@@ -972,7 +974,7 @@ def read_proof(side_dir: Path) -> tuple[dict[str, dict[str, int]], str]:
         "PATH": f"{runner.parent}{os.pathsep}{os.environ.get('PATH', '')}",
         gungraun.RUNNER_ENV: str(runner),
     }
-    run = SideRun()
+    run = SideRun(side=side_dir.name)
     try:
         _gungraun_into(run, side_dir, PROOF, env, PROOF_FILTER, proof_dir / PROOF)
     except (
@@ -1028,9 +1030,11 @@ def fixtures_env(side_dir: Path) -> dict[str, str]:
 
 
 def run_side(
-    side_dir: Path, block: BenchBlock, plan: ColdPlan | None = None
+    side_dir: Path, block: BenchBlock, plan: ColdPlan | None = None, name: str = ""
 ) -> SideRun:
     """Run every source of one side once.
+
+    ``name`` is the side's name, the directory's own by default.
 
     Every source gets ``BENCH_FIXTURES`` from ``fixtures_env``. A gungraun
     source also gets ``BENCH_ROWS_FILE``, emptied before the run and read after it.
@@ -1041,7 +1045,7 @@ def run_side(
     """
     if plan is None:
         plan = ColdPlan()
-    run = SideRun()
+    run = SideRun(side=name or side_dir.name)
     runner_dir = side_dir / "runner"
     shared = fixtures_env(side_dir)
     env = {
@@ -1060,7 +1064,7 @@ def run_side(
             )
             if result.returncode != 0:
                 raise ReuseError(
-                    f"{side_dir.name}/{source.name}: run exited {result.returncode}"
+                    f"{run.side}/{source.name}: run exited {result.returncode}"
                 )
             _collect(run, source.name, (result.stdout or "").splitlines())
             continue
@@ -1069,7 +1073,7 @@ def run_side(
             check_cold_flag(row_id, run.meta[row_id])
             if not bench_tsv.is_cold(run.meta[row_id]):
                 continue
-            if plan.skips(row_id, side_dir.name, run.fingerprints.get(row_id)):
+            if plan.skips(row_id, run.side, run.fingerprints.get(row_id)):
                 run.values.pop(row_id, None)
                 run.ticks.pop(row_id, None)
                 continue
@@ -1078,7 +1082,7 @@ def run_side(
         static, seen = meta.get(STATIC_VIEW), meta.get("view_id")
         if static is not None and seen is not None and str(static) != str(seen):
             raise ReuseError(
-                f"{side_dir.name}: {row_id} observed view id {seen}, "
+                f"{run.side}: {row_id} observed view id {seen}, "
                 f"its static inventory says {static}"
             )
     return run
@@ -1542,7 +1546,8 @@ def _read_sides(
     count = start
     for _ in range(repeats):
         for side in order:
-            run = run_side(out / side, blocks[side], plan)
+            with run_dir(out, side) as running:
+                run = run_side(running, blocks[side], plan, side)
             if plan.restart:
                 return runs
             count += 1
@@ -2369,6 +2374,7 @@ def reuse(
     provisional unless the job held the bench lease.
     """
     started = datetime.now(UTC)
+    restore_run_dir(out)
     try:
         load_1m = bench_load.saved_load(out)
     except bench_load.LoadError as exc:

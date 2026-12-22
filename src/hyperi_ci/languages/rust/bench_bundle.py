@@ -28,7 +28,8 @@ import re
 import shutil
 import tarfile
 import tomllib
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -51,6 +52,9 @@ FLOOR_SIDES = ("floor-2", "floor-3")
 # Both revisions rebuilt in one fresh path, to settle a delta near the build floor.
 RECHECK_SIDES = ("recheck-before", "recheck-after")
 SRC_DIR = ".bench-src"
+# Every side runs from this one path, because a different path alone can move an
+# instruction count by 2%.
+RUN_DIR = "running"
 # The overlay moves the crates whose names start with this, and nothing else.
 GUNGRAUN_FAMILY = "gungraun"
 LOCK = "Cargo.lock"
@@ -423,6 +427,25 @@ def check_sums(directory: Path) -> list[str]:
     return bad
 
 
+@contextmanager
+def run_dir(out: Path, side: str) -> Iterator[Path]:
+    """Move a side to ``out/running`` while it runs, then back."""
+    running = out / RUN_DIR
+    (out / side).rename(running)
+    try:
+        yield running
+    finally:
+        running.rename(out / side)
+
+
+def restore_run_dir(out: Path) -> None:
+    """Move back a side that a killed run left in ``out/running``."""
+    running = out / RUN_DIR
+    if running.is_dir():
+        manifest = json.loads((running / MANIFEST).read_text(encoding="utf-8"))
+        running.rename(out / manifest["side"])
+
+
 def missing_lock(directory: Path) -> bool:
     """Say whether a side built from a cargo tree lacks its effective lockfile."""
     manifest = json.loads((directory / MANIFEST).read_text(encoding="utf-8"))
@@ -736,7 +759,7 @@ def build_only(
             shutil.rmtree(repo / src_dir, ignore_errors=True)
     # Rebuilds left by an earlier run would be read as this one's.
     stale = (() if build_floor else FLOOR_SIDES) + (() if recheck else RECHECK_SIDES)
-    for name in stale:
+    for name in (RUN_DIR, *stale):
         shutil.rmtree(out / name, ignore_errors=True)
     success(f"  bench table: {len(sides)} side(s) built into {out}")
     return 0
