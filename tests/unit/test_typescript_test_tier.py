@@ -126,6 +126,47 @@ class TestTheChoiceIsSaid:
         assert "::warning" not in capsys.readouterr().out
 
 
+class TestCoverageFlag:
+    """The package manager gives the flag to the script's last command."""
+
+    @pytest.mark.parametrize(
+        ("script", "wanted"),
+        [
+            ("vitest run", True),
+            ("node_modules/.bin/jest", True),
+            ("playwright test && vitest run", True),
+            ("vitest run --project playwright", True),
+            # Wrappers pass the flag on to the packages they run.
+            ("turbo run test", True),
+            ("npx nx run-many --targets=ci:unit", True),
+            ("playwright test || true", True),
+            ('vitest run "unbalanced', True),
+            ("", True),
+            ('playwright test --grep-invert "@content|@fold"', False),
+            ('playwright test --grep ""', False),
+            ("playwright test > out.log 2>&1", False),
+            ("env SITE_URL=https://example.com npx playwright test", False),
+            ("node_modules/.bin/playwright test", False),
+            ("vitest run && playwright test", False),
+            ("vitest run;cypress run", False),
+        ],
+    )
+    def test_script_decides_the_flag(
+        self, calls: _Calls, script: str, wanted: bool
+    ) -> None:
+        _package({"test": script})
+        assert ts_test.run(_CONFIG, extra_env={"TEST_TIER": "core"}) == 0
+        flag = ["--", "--coverage"] if wanted else []
+        assert calls.commands == [["npm", "run", "test", *flag]]
+        assert any("Coverage: not requested" in m for m in calls.logged) is not wanted
+
+    def test_configured_runner_beats_the_script(self, calls: _Calls) -> None:
+        _package({"test": "playwright test"})
+        config = CIConfig(_raw={"test": {"typescript": {"runner": "vitest"}}})
+        assert ts_test.run(config, extra_env={"TEST_TIER": "core"}) == 0
+        assert calls.commands == [["npm", "run", "test", "--", "--coverage"]]
+
+
 class TestVitePlusRunsVitest:
     """`vp test` is Vitest, so a Vite+ project keeps the vitest coverage flag."""
 
