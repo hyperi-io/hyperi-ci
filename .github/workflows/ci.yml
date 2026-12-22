@@ -248,6 +248,14 @@ jobs:
         if: matrix.os == 'linux'
         uses: ./.github/actions/setup-osv-scanner
 
+      - name: Set up Go (gofmt tests, macOS only)
+        # The Linux image has gofmt on PATH.
+        if: matrix.os == 'macos'
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: stable
+          cache: false
+
       - name: Install the real-binary test tools
         # macOS gets helm alone: the other pinned assets are Linux builds.
         run: uv run --no-sources python scripts/install-test-tools.py
