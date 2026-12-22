@@ -24,6 +24,7 @@ _SPEC.loader.exec_module(itt)
 def test_only_cache_installs_reach_github_path(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setattr(itt.sys, "platform", "linux")
     cache = tmp_path / "cache"
     installed = cache / "native-tools" / "alint" / "v1-amd64-0123456789ab"
     found = {"lychee": "/usr/bin/lychee", "alint": str(installed / "alint")}
@@ -39,6 +40,7 @@ def test_only_cache_installs_reach_github_path(
 def test_nothing_installed_writes_nothing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setattr(itt.sys, "platform", "linux")
     github_path = tmp_path / "github_path"
     monkeypatch.setenv("GITHUB_PATH", str(github_path))
     monkeypatch.setattr(itt, "install_root", lambda: tmp_path / "native-tools")
@@ -64,6 +66,7 @@ def test_only_a_required_tool_fails_the_step(
     found: dict[str, str],
     expected: int,
 ) -> None:
+    monkeypatch.setattr(itt.sys, "platform", "linux")
     monkeypatch.delenv("GITHUB_PATH", raising=False)
     monkeypatch.setattr(itt, "install_root", lambda: tmp_path / "native-tools")
     monkeypatch.setattr(itt, "ci_binary", found.get)
