@@ -284,7 +284,8 @@ class TestFindingCliCalls:
     def test_a_shell_variable_and_an_unpinned_uvx_are_calls(self) -> None:
         text = _workflow(
             "      - run: $HYPERCI_INSTALL run quality\n"
-            "      - run: uvx --python 3.14 --refresh hyperi-ci gate-check\n"
+            "      - run: uvx --python 3.14 --refresh --exclude-newer P7D"
+            " --exclude-newer-package scalo=P0D hyperi-ci gate-check\n"
         )
         assert _args(text) == [("run", "quality"), ("gate-check",)]
 

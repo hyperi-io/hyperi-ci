@@ -222,6 +222,7 @@ def _jobs_saving_the_uv_cache(workflow_name: str) -> list[str]:
     [
         *(f"workflows/{name}" for name in LANGUAGE_WORKFLOWS),
         "workflows/iac-ci.yml",
+        "workflows/linux-repo.yml",
         "workflows/_release-tail.yml",
         "actions/setup-runtime/action.yml",
     ],
@@ -237,7 +238,8 @@ def test_the_cli_install_holds_third_party_deps_to_the_cooldown(rel: str) -> Non
     exempt = {
         flags[i + 1] for i, f in enumerate(flags) if f == "--exclude-newer-package"
     }
-    assert exempt == {"hyperi-ci=P0D", "scalo=P0D"}, rel
+    # scalo needs a recent grippo, so holding grippo back holds scalo back too.
+    assert exempt == {"hyperi-ci=P0D", "scalo=P0D", "grippo=P0D"}, rel
 
 
 class TestOneJobSavesTheUvCache:
