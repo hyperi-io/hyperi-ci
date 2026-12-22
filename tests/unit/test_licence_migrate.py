@@ -201,6 +201,43 @@ def test_a_manifest_moving_to_its_spdx_ref_lists_only_old_licences(
     assert migration.leftovers == leftovers
 
 
+@pytest.mark.parametrize(
+    ("header", "leftovers"),
+    [
+        pytest.param(
+            "// Copyright 2025 HyperSec Pty Ltd\n"
+            "// SPDX-License-Identifier: LicenseRef-HyperSec-EULA\n",
+            ["src/main.rs:2"],
+            id="former-name",
+        ),
+        pytest.param(
+            "// License:   Proprietary\n// Copyright: (c) 2025 HYPERSEC PTY LTD\n",
+            ["src/main.rs:1"],
+            id="one-of-our-licences-is-listed-once",
+        ),
+        pytest.param("// Copyright 2025 HyperSec Pty Ltd\n", [], id="names-no-licence"),
+        pytest.param(
+            "// Copyright 2025 Someone Else\n// SPDX-License-Identifier: MIT\n",
+            [],
+            id="third-party",
+        ),
+    ],
+)
+def test_a_former_name_header_is_listed_and_not_changed(tmp_path, header, leftovers):
+    files = _repo(
+        tmp_path,
+        {
+            "Cargo.toml": _CARGO.replace("FSL-1.1-ALv2", "Proprietary"),
+            "src/main.rs": header,
+        },
+    )
+    migration = plan(
+        tmp_path, files, licenses.outbound("product"), OWN, fetch=lambda s: {}
+    )
+    assert "src/main.rs" not in migration.writes
+    assert migration.leftovers == leftovers
+
+
 def test_a_missing_bundle_file_gets_this_year(tmp_path):
     migration = plan(
         tmp_path, [], licenses.outbound("product"), OWN, fetch=lambda source: _BUNDLE
