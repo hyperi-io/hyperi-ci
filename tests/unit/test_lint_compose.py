@@ -77,6 +77,13 @@ class TestDiscovery:
         _write(tmp_path / "docker-compose.yml", _NOT_COMPOSE)
         assert discover_compose_files(tmp_path) == []
 
+    def test_only_a_compose_named_file_is_kept_when_broken(
+        self, tmp_path: Path
+    ) -> None:
+        _write(tmp_path / "compose.yaml", "services:\n  app: [\n")
+        _write(tmp_path / "deploy" / "compose" / "app.yaml", "{{ template }}: [\n")
+        assert [p.name for p in discover_compose_files(tmp_path)] == ["compose.yaml"]
+
     def test_custom_merge_tag_does_not_hide_a_fragment(self, tmp_path: Path) -> None:
         _write(tmp_path / "docker-compose.override.yml", _FRAGMENT)
         assert [p.name for p in discover_compose_files(tmp_path)] == [
