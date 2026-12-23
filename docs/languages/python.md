@@ -28,6 +28,8 @@ flowchart LR
 Python publishes to public PyPI only. A legacy `publish.target` in
 `.hyperi-ci.yaml` is read by nothing and warns.
 
+The upload is refused when a wheel or sdist in `dist/` isn't at the release version. PyPI already holds an older version, so its upload would be skipped and the release would pass with nothing shipped.
+
 ## Where the source is
 
 A `src/` holding Python scans `src/`. A flat layout (`mypkg/` or `scripts/` at the root) scans each top-level directory holding Python. Ruff S and D, vulture and coverage need no setting. [quality-gate-tools.md](../quality-gate-tools.md) has the full rule.

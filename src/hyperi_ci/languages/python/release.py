@@ -13,8 +13,24 @@ the command line is readable by any process on the runner.
 
 import os
 from collections.abc import Sequence
+from pathlib import Path
 
-from hyperi_ci.common import error, info, run_cmd, success, warn
+from packaging.utils import (
+    InvalidSdistFilename,
+    InvalidWheelFilename,
+    parse_sdist_filename,
+    parse_wheel_filename,
+)
+from packaging.version import InvalidVersion, Version
+
+from hyperi_ci.common import (
+    error,
+    info,
+    resolve_release_version,
+    run_cmd,
+    success,
+    warn,
+)
 from hyperi_ci.config import CIConfig
 from hyperi_ci.languages._build_common import run_destinations
 
@@ -49,6 +65,32 @@ def publish_pypi(files: Sequence[str] = ()) -> int:
     return 0
 
 
+def _version_problems(dist: Path, version: str) -> list[str]:
+    """Name each distribution in ``dist`` that does not carry ``version``.
+
+    PyPI already holds a stale version, so its upload reads as a skip and the
+    release passes with nothing shipped.
+    """
+    try:
+        wanted = Version(version)
+    except InvalidVersion:
+        return [f"{version} is not a version PyPI accepts"]
+    problems = []
+    for path in sorted([*dist.glob("*.whl"), *dist.glob("*.tar.gz")]):
+        try:
+            parsed = (
+                parse_wheel_filename(path.name)
+                if path.suffix == ".whl"
+                else parse_sdist_filename(path.name)
+            )
+        except (InvalidWheelFilename, InvalidSdistFilename) as exc:
+            problems.append(str(exc))
+            continue
+        if parsed[1] != wanted:
+            problems.append(f"{path.name} is not version {version}")
+    return problems
+
+
 def run(config: CIConfig, extra_env: dict[str, str] | None = None) -> int:
     """Run Python publish stage.
 
@@ -64,6 +106,12 @@ def run(config: CIConfig, extra_env: dict[str, str] | None = None) -> int:
     if not destinations:
         info("No Python publish destinations configured")
         return 0
+
+    version = resolve_release_version()
+    problems = _version_problems(Path("dist"), version) if version else []
+    if problems:
+        error(f"Refusing to publish: {'. '.join(problems)}")
+        return 1
 
     info(f"Publishing Python package to: {', '.join(destinations)}")
 
