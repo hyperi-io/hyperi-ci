@@ -38,7 +38,7 @@ def no_ambient_tokens(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def _config(**destinations: object) -> CIConfig:
-    return CIConfig(_raw={"publish": {"destinations_oss": destinations}})
+    return CIConfig(_raw={"publish": {"destinations": destinations}})
 
 
 def _rust_lib(tmp_path: Path) -> Path:

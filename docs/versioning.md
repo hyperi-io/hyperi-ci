@@ -179,9 +179,8 @@ credential.
 | Cloudflare R2 | warns here, because a repo with no binaries in `dist/` never uploads. A release that has binaries fails at the R2 upload, since R2 is the only binary destination by default |
 
 A Rust binary app is never asked for a crates.io token: its publish handler
-returns early whatever `release.destinations.cargo` says (the old
-`publish.destinations_oss.cargo` still resolves). Outside CI the whole check
-is a no-op.
+returns early whatever `release.destinations.cargo` says. Outside CI the whole
+check is a no-op.
 
 ## Forcing a release
 

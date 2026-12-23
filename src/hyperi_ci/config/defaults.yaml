@@ -540,7 +540,7 @@ release:
   # this many days old, then a warning. 0 warns on any unreleased work.
   unreleased_warn_days: 7
 
-  # Destination mapping (OSS only). Was `destinations_oss`, which still works.
+  # Destination mapping (OSS only).
   #
   # Set any artefact to `false` in a project's .hyperi-ci.yaml to opt out
   # of publishing it while keeping the rest -- e.g. a private Python service

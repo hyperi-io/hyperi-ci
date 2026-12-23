@@ -83,7 +83,7 @@ class TestCIConfig:
         config = CIConfig(
             _raw={
                 "publish": {
-                    "destinations_oss": {
+                    "destinations": {
                         "python": "pypi",
                         "container": "ghcr",
                     },
@@ -99,7 +99,7 @@ class TestCIConfig:
         config = CIConfig(
             _raw={
                 "publish": {
-                    "destinations_oss": {
+                    "destinations": {
                         "python": False,
                         "container": "ghcr",
                     },
@@ -115,7 +115,7 @@ class TestCIConfig:
             _raw={
                 "publish": {
                     "target": "internal",
-                    "destinations_oss": {"python": "pypi"},
+                    "destinations": {"python": "pypi"},
                 },
             },
         )

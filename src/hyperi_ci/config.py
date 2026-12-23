@@ -35,6 +35,7 @@ from hyperi_ci.vocabulary import (
     report_carry_overs,
     report_deprecated_config,
     report_removed_keys,
+    retired_destination_problems,
 )
 
 _CONFIG_DIR = Path(__file__).resolve().parent / "config"
@@ -152,22 +153,14 @@ class CIConfig:
     def publish_destinations(self) -> list[dict[str, str]]:
         """Return the destination map to publish to (OSS only)."""
         dest = self.setting("release.destinations")
-        dest = dict(dest) if isinstance(dest, dict) else {}
-        # Merged, not a fallback, because the defaults always populate
-        # `destinations`. Only a project sets `destinations_oss` (the old
-        # spelling), so its entry wins.
-        legacy = self.get("release.destinations_oss", {})
-        if isinstance(legacy, dict):
-            dest.update(legacy)
-        return [dest] if dest else []
+        return [dict(dest)] if isinstance(dest, dict) and dest else []
 
     def destination_for(self, artifact_type: str) -> list[str]:
         """Get publish destination(s) for a specific artifact type.
 
         A falsy destination (``false`` / ``null`` / empty) is an opt-out, e.g.
         ``release.destinations.python: false`` for a private Python service that
-        ships only its GHCR container. The older ``publish.destinations_oss``
-        spelling still works.
+        ships only its GHCR container.
 
         Args:
             artifact_type: One of python, npm, cargo, container, binaries, go.
@@ -375,10 +368,11 @@ def load_config(
         Merged CIConfig instance.
 
     Raises:
-        ConfigError: The project file is not a mapping, sets a section
-            defaults.yaml ships as a mapping to a non-mapping value, or holds a
-            bad ``release.names`` entry. An empty section warns and takes the
-            shipped defaults instead.
+        ConfigError: The project file is not a mapping, sets the removed
+            ``destinations_oss`` map, sets a section defaults.yaml ships as a
+            mapping to a non-mapping value, or holds a bad ``release.names``
+            entry. An empty section warns and takes the shipped defaults
+            instead.
 
     """
     global _config_cache
@@ -398,7 +392,7 @@ def load_config(
         if loaded and not isinstance(loaded, dict):
             raise ConfigError(f"{name}: the file must be a mapping of settings")
         if loaded:
-            problems: list[str] = []
+            problems = retired_destination_problems(loaded)
             checked = _check_sections(loaded, config, "", problems)
             if problems:
                 raise ConfigError("\n".join(f"{name}: {p}" for p in problems))
