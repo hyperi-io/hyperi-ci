@@ -555,7 +555,13 @@ def _refresh_badges(project_dir: Path, language: str) -> bool:
     public = seen.returncode == 0 and seen.stdout.strip().upper() == "PUBLIC"
     library, package = _library_package(project_dir, language)
     facts = badges.RepoFacts(
-        owner, repo, public, language, library, package if library else ""
+        owner,
+        repo,
+        public,
+        language,
+        library,
+        package=package if library else "",
+        license_id=_licence_in(_read_head(project_dir / "LICENSE", 2000)) or "",
     )
     text = readme.read_text(encoding="utf-8")
     if badges.unmarked_row(text):
