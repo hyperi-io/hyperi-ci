@@ -145,6 +145,8 @@ A repo that cuts its own releases gets the same title from the command, and the 
 hyperi-ci release-title --product DFE --version 2.2.2 --name "Richie Benaud"
 ```
 
+The command also takes a stack hotfix, `2.2.2-fix.1`, which keeps its release's name. A candidate is rejected.
+
 ## After the release lands
 
 Two steps close the loop, both idempotent and both `continue-on-error` -- a

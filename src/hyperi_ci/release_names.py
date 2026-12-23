@@ -17,6 +17,8 @@ MAX_NAME_LENGTH = 40
 
 _NUMBER = r"(?:0|[1-9][0-9]*)"
 _VERSION = re.compile(rf"{_NUMBER}\.{_NUMBER}\.{_NUMBER}")
+# A stack hotfix ships as a GA under its release's name.
+_NAMED = re.compile(rf"{_VERSION.pattern}(?:-fix\.[1-9][0-9]*)?")
 
 
 @dataclass(frozen=True, slots=True)
@@ -73,15 +75,18 @@ def name_release(product: str, version: str, name: str) -> NamedRelease:
 
     Args:
         product: What the name belongs to, a repo or a stack.
-        version: ``X.Y.Z`` or ``vX.Y.Z``, shown as given.
+        version: ``X.Y.Z``, or ``X.Y.Z-fix.N`` for a stack hotfix, with or without
+            a leading ``v``. Shown as given.
         name: The release name.
 
     Raises:
         ValueError: The product or name breaks the naming rule, or the version is
             not a GA version.
     """
-    if not _VERSION.fullmatch(version.removeprefix("v")):
-        raise ValueError(f"{version!r} is not an X.Y.Z release, so it takes no name")
+    if not _NAMED.fullmatch(version.removeprefix("v")):
+        raise ValueError(
+            f"{version!r} is not an X.Y.Z or X.Y.Z-fix.N release, so it takes no name"
+        )
     if problem := _text_problem(product):
         raise ValueError(f"the product {problem}")
     if problem := _name_problem(name):
