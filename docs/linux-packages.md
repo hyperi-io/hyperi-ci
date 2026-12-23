@@ -27,7 +27,7 @@
 | `project` | repository name | R2 prefix |
 | `runner` | the runner map's `private.linux-x64` at `jobs.default`, whatever the repo's visibility | Must reach OpenBao, so an ARC x64 runner |
 
-Two publishes for one repository and channel queue rather than race, because each rewrites the index from what R2 holds.
+Two publishes for one repository and channel queue rather than race, because each rewrites the index from what R2 holds. A publish fails when R2 lacks a file it uploaded, and then the fix is to run it again.
 
 ## Keys
 

@@ -531,16 +531,26 @@ def _upload_r2(
     return 0
 
 
-def _prune_r2_latest(
-    keep: set[str], aws_env: dict[str, str], endpoint: str, latest_prefix: str
-) -> None:
-    """Delete every key under ``latest_prefix`` whose name is not in ``keep``.
+class R2ListError(Exception):
+    """An R2 prefix could not be listed."""
 
-    Nested keys (``latest/manifests/x``) are never in ``keep``, so they go too.
-    A failure warns and leaves the stale keys, as the upload already landed.
+
+def list_r2_keys(prefix: str, aws_env: dict[str, str], endpoint: str) -> set[str]:
+    """Return the name of every object under an R2 prefix, relative to it.
+
+    Args:
+        prefix: ``s3://<bucket>/<path>/``, with the trailing slash.
+        aws_env: The credentials and AWS config the CLI runs with.
+        endpoint: R2's S3 endpoint.
+
+    Returns:
+        The names, empty when the prefix holds nothing.
+
+    Raises:
+        R2ListError: The CLI failed, or printed something other than a listing.
+
     """
-    bucket, _, prefix = latest_prefix.removeprefix("s3://").partition("/")
-    info(f"  Pruning stale keys from latest/: {latest_prefix}")
+    bucket, _, path = prefix.removeprefix("s3://").partition("/")
     # The CLI follows every page and prints one merged document.
     listing = run_cmd(
         [
@@ -550,7 +560,7 @@ def _prune_r2_latest(
             "--bucket",
             bucket,
             "--prefix",
-            prefix,
+            path,
             "--output",
             "json",
             "--endpoint-url",
@@ -561,24 +571,38 @@ def _prune_r2_latest(
         env=aws_env,
     )
     if listing.returncode != 0:
-        warn("  Failed to list latest/ -- stale keys left in place")
-        return
+        raise R2ListError(f"could not list {prefix}")
     try:
         contents = json.loads(listing.stdout or "{}").get("Contents") or []
-        keys = [entry["Key"] for entry in contents]
-    except (ValueError, AttributeError, TypeError, KeyError):
-        warn("  Unreadable latest/ listing -- stale keys left in place")
+        return {entry["Key"].removeprefix(path) for entry in contents}
+    except (ValueError, AttributeError, TypeError, KeyError) as exc:
+        raise R2ListError(f"unreadable listing of {prefix}") from exc
+
+
+def _prune_r2_latest(
+    keep: set[str], aws_env: dict[str, str], endpoint: str, latest_prefix: str
+) -> None:
+    """Delete every key under ``latest_prefix`` whose name is not in ``keep``.
+
+    Nested keys (``latest/manifests/x``) are never in ``keep``, so they go too.
+    A failure warns and leaves the stale keys, as the upload already landed.
+    """
+    info(f"  Pruning stale keys from latest/: {latest_prefix}")
+    try:
+        held = list_r2_keys(latest_prefix, aws_env, endpoint)
+    except R2ListError as exc:
+        warn(f"  {exc} -- stale keys left in place")
         return
 
-    stale = sorted(key for key in keys if key.removeprefix(prefix) not in keep)
-    for key in stale:
+    for name in sorted(held - keep):
+        key = f"{latest_prefix}{name}"
         result = run_cmd(
-            ["aws", "s3", "rm", f"s3://{bucket}/{key}", "--endpoint-url", endpoint],
+            ["aws", "s3", "rm", key, "--endpoint-url", endpoint],
             check=False,
             env=aws_env,
         )
         if result.returncode != 0:
-            warn(f"  Failed to remove stale s3://{bucket}/{key} -- continuing")
+            warn(f"  Failed to remove stale {key} -- continuing")
 
 
 def publish_binaries(config: CIConfig) -> int:
