@@ -640,6 +640,37 @@ class TestTreeUnchanged:
         assert _tree_state(root) == before
 
     @needs["tofu"]
+    @pytest.mark.parametrize(
+        ("project", "body", "tests"),
+        [
+            # A run block's source is relative to the module, not to tests/.
+            pytest.param(".", "./aws", "mod/tests", id="test-file-in-tests"),
+            pytest.param(".", "./aws", "mod", id="test-file-beside-the-module"),
+            pytest.param("mod", "./aws", "mod/tests", id="module-above-the-project"),
+        ],
+    )
+    def test_a_module_only_a_test_calls_is_staged(
+        self, tmp_path: Path, project: str, body: str, tests: str
+    ) -> None:
+        for path, text in {
+            "mod/main.tf": 'variable "x" {\n  default = "a"\n}\n',
+            "mod/aws/main.tf": 'module "b" {\n  source = "../../bucket"\n}\n',
+            "bucket/main.tf": 'variable "y" {\n  default = "b"\n}\n',
+            f"{tests}/c.tftest.hcl": (
+                f'run "c" {{\n  command = plan\n  module {{\n    source = "{body}"\n'
+                "  }\n}\n"
+            ),
+        }.items():
+            (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
+            (tmp_path / path).write_text(text, encoding="utf-8")
+        # Reached twice, through its parent and on its own.
+        (tmp_path / "mod" / "aws" / "NOTES").symlink_to("main.tf")
+        root = _committed(tmp_path)
+        before = _tree_state(root)
+        assert lint_iac.run(root / project, _cfg(), dimensions=("tofu",)) == 0
+        assert _tree_state(root) == before
+
+    @needs["tofu"]
     def test_a_file_the_module_reads_from_its_parent_is_staged(
         self, tmp_path: Path
     ) -> None:

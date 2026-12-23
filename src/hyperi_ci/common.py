@@ -566,22 +566,28 @@ def stage_tree(
 ) -> Path:
     """Copy ``start`` and every path ``refs`` reaches from it under ``stage``.
 
-    Each copy keeps its path relative to ``root``, so relative references
-    resolve in the copy as they do in the tree. Returns the copy of ``start``.
+    Each copy keeps its path relative to ``root``, or to the nearest directory
+    above it that holds every path reached, so relative references resolve in
+    the copy as they do in the tree. Returns the copy of ``start``.
     """
-    base = root.resolve()
-
-    def place(path: Path) -> Path:
-        if path.is_relative_to(base):
-            return stage / path.relative_to(base)
-        return stage / "outside" / path.name
-
-    queue, seen = [start.resolve()], set()
+    queue, reached = [start.resolve()], set()
     while queue:
         current = queue.pop()
-        if current in seen:
+        if current in reached or not current.exists():
             continue
-        seen.add(current)
+        reached.add(current)
+        if current.is_dir():
+            queue += refs(current)
+    holders = [p if p.is_dir() else p.parent for p in reached]
+    base = Path(os.path.commonpath([root.resolve(), *holders]))
+
+    def place(path: Path) -> Path:
+        return stage / path.relative_to(base)
+
+    # Parents first, so a path its parent's copy brought along is not copied twice.
+    for current in sorted(reached):
+        if current != base and place(current).exists():
+            continue
         if current.is_dir():
             shutil.copytree(
                 current,
@@ -590,7 +596,6 @@ def stage_tree(
                 dirs_exist_ok=True,
                 ignore=ignore,
             )
-            queue += refs(current)
         elif current.is_file():
             place(current).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(current, place(current))
