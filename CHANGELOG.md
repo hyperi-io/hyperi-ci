@@ -3,6 +3,37 @@
 Rendered by CI and committed back at the end of a release -- do not edit by
 hand. Release notes also appear on the GitHub Releases page, one per tag.
 
+## [2.17.73](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.72...v2.17.73) (2026-12-23)
+
+### Bug Fixes
+
+* **ci:** check workflow calls against the published CLI ([33e95cd](https://github.com/hyperi-io/hyperi-ci/commit/33e95cd88567eecf1adef0fa065239cef0469130))
+* **ci:** exempt grippo from the CLI install cooldown ([8414ab1](https://github.com/hyperi-io/hyperi-ci/commit/8414ab13aa7212cb7b8edee8b7056ea131df0ee8))
+* **ci:** keep the fleet sweep's canary wait inside its token ([6cbc130](https://github.com/hyperi-io/hyperi-ci/commit/6cbc1309556dede252c00dfbd5ccf1e8ff5f2b13))
+* **ci:** run the chart tests on macOS with the pinned helm ([825e694](https://github.com/hyperi-io/hyperi-ci/commit/825e694ca6b3137987265286ca52f726446829d5)), closes [#1207](https://github.com/hyperi-io/hyperi-ci/issues/1207)
+* **ci:** run the gofmt tests on macOS ([f641707](https://github.com/hyperi-io/hyperi-ci/commit/f6417079f05b5360f204dcc7722de0ecdb5330c7))
+* **config:** stop reading the old destination keys ([d70971b](https://github.com/hyperi-io/hyperi-ci/commit/d70971b7344b2605bdb9fb8ffc9b5eccff931c33)), closes [#151](https://github.com/hyperi-io/hyperi-ci/issues/151)
+* **docs:** correct how a major ships and who owns the release config ([25efe4e](https://github.com/hyperi-io/hyperi-ci/commit/25efe4e8d0ad461a6f4ff2abbaa6ed16dc5770f8))
+* **iac:** copy the modules a tofu test calls ([109f39d](https://github.com/hyperi-io/hyperi-ci/commit/109f39dcbc9365c083c4656f9455baa84b280aa9))
+* **iac:** fail on a compose file that isn't valid YAML ([830fcdf](https://github.com/hyperi-io/hyperi-ci/commit/830fcdfb06adb7636cebe72ebf0a468ecad4e2b6)), closes [#791](https://github.com/hyperi-io/hyperi-ci/issues/791)
+* **iac:** say when a lint-iac check never ran ([dc1caff](https://github.com/hyperi-io/hyperi-ci/commit/dc1caff962bd24f54ac0dfa2f552e1ddeabc1f1b)), closes [#1188](https://github.com/hyperi-io/hyperi-ci/issues/1188)
+* **init:** pass publish credentials only where read ([187f646](https://github.com/hyperi-io/hyperi-ci/commit/187f646cd0f064462faf6370578c1708c0fd9578)), closes [#934](https://github.com/hyperi-io/hyperi-ci/issues/934)
+* **init:** show the BUSL licence in the badge row ([adfef32](https://github.com/hyperi-io/hyperi-ci/commit/adfef3251627fb57855b9ced551541e2eabfcc82))
+* **licences:** list headers under the HyperSec name in a migration ([34ebf8a](https://github.com/hyperi-io/hyperi-ci/commit/34ebf8aaa47fe9b573dcd3fe39810912f9fccba8)), closes [#919](https://github.com/hyperi-io/hyperi-ci/issues/919)
+* **linux-repo:** sign SHA384SUMS as well as SHA256SUMS ([f3b2c9b](https://github.com/hyperi-io/hyperi-ci/commit/f3b2c9bc1a8c392c34aba18042f4ce5f72ea3b9f))
+* **linux-repo:** stop a publish deleting its index ([aff67af](https://github.com/hyperi-io/hyperi-ci/commit/aff67af9b693122f328f9e2b2aa1918486b8b83a))
+* **python:** test the highest of several lower bounds ([e9a3b54](https://github.com/hyperi-io/hyperi-ci/commit/e9a3b5423d9dc6aa79a1f3bbefac4613bf0aa0b5))
+* **quality:** use project Python and repo location ([fab3676](https://github.com/hyperi-io/hyperi-ci/commit/fab36764527ce93d8a83cd29d7a71c1490098789))
+* **release:** show an optional release name on the GitHub release ([66b07c5](https://github.com/hyperi-io/hyperi-ci/commit/66b07c594aece16a33aec0202f4589de25d5ba8d))
+* **release:** tag npm prereleases, check PyPI files ([d6dc6c4](https://github.com/hyperi-io/hyperi-ci/commit/d6dc6c412038b35335dc51f93dd21631d6cb12a5))
+* **rust:** apply three missing bench verdict rules ([55baed7](https://github.com/hyperi-io/hyperi-ci/commit/55baed7fc41fbb4f26fa76e82fd698ef7174148f))
+* **rust:** leave the runner image's SCCACHE_DIR alone on ARC ([8ec6c44](https://github.com/hyperi-io/hyperi-ci/commit/8ec6c444c7a55a81e2afd58dfe7fd9bc36f1e5b2))
+* **rust:** run every bench side from one path ([4108e02](https://github.com/hyperi-io/hyperi-ci/commit/4108e02ac18e214b8022b86008eaa6cb50abcd8f))
+* **rust:** settle build-mule bench rows whose job held the lease ([6a90c3b](https://github.com/hyperi-io/hyperi-ci/commit/6a90c3bc3f64f38a42f7a86f12a35b9f6e7d23e3))
+* **rust:** stamp a binding's pin on the crate it wraps ([ebe968f](https://github.com/hyperi-io/hyperi-ci/commit/ebe968faa293878eeb315b8a56f3fa71e200824d)), closes [#1126](https://github.com/hyperi-io/hyperi-ci/issues/1126)
+* **tests:** stop two tests failing on a loaded host ([60dc67c](https://github.com/hyperi-io/hyperi-ci/commit/60dc67c5268c82110a8658dbc28c54c181b47297)), closes [#704](https://github.com/hyperi-io/hyperi-ci/issues/704) [#831](https://github.com/hyperi-io/hyperi-ci/issues/831)
+* **typescript:** keep --coverage off Playwright ([f140175](https://github.com/hyperi-io/hyperi-ci/commit/f1401750c341a75409f9c82475c3763e99f7f684))
+
 ## [2.17.72](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.71...v2.17.72) (2026-12-21)
 
 ### Bug Fixes
