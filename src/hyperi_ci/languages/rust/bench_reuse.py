@@ -20,6 +20,7 @@ corpora. Pinning, the lease and the load check stay with the caller.
 
 import csv
 import fnmatch
+import hashlib
 import io
 import json
 import math
@@ -516,13 +517,31 @@ def unrequested(
     return skipped
 
 
+def host_id(hostname: str) -> str:
+    """Return the id that stands in for ``hostname``, empty when it is empty.
+
+    A public repo commits the reads file, so the name itself is never written.
+    """
+    if not hostname:
+        return ""
+    return f"host-{hashlib.sha384(hostname.encode('utf-8')).hexdigest()[:8]}"
+
+
 def records(
     lines: Iterator[str] | Sequence[str],
 ) -> Iterator[tuple[str, dict[str, Any]]]:
-    """Yield (record kind, fields) for every BENCH_ROW line, each one validated."""
+    """Yield (record kind, fields) for every BENCH_ROW line, each one validated.
+
+    A ``host`` has its ``hostname`` replaced by its ``host_id``.
+    """
     for line in lines:
         if line.startswith(ROW_PREFIX):
-            yield parse_record(line)
+            kind, data = parse_record(line)
+            host = data.get("host")
+            if isinstance(host, dict) and "hostname" in host:
+                name = host_id(str(host["hostname"]))
+                data = {**data, "host": {**host, "hostname": name}}
+            yield kind, data
 
 
 def fingerprints(output: str) -> dict[str, str]:
@@ -962,8 +981,8 @@ def read_proof(side_dir: Path) -> tuple[dict[str, dict[str, int]], str]:
     """Run the harness proof's setup_only arms once and return its reads-file fields.
 
     Returns ``counter_floor`` and ``burnt_floor``, each ``{host: count}``, and
-    why there's no reading, empty when there is one. The host is the bare arm's
-    observed ``hostname``, else this machine's.
+    why there's no reading, empty when there is one. The host is the ``host_id``
+    the bare arm observed, else this machine's.
     """
     proof_dir = side_dir / PROOF
     runner = side_dir / "runner" / gungraun.RUNNER
@@ -1007,7 +1026,7 @@ def read_proof(side_dir: Path) -> tuple[dict[str, dict[str, int]], str]:
         counts[arm] = round(value)
         if arm == "bare":
             host = str((run.hosts.get(found[0]) or {}).get("hostname") or "")
-    host = host or socket.gethostname()
+    host = host or host_id(socket.gethostname())
     fields = {
         "counter_floor": {host: counts["bare"]},
         "burnt_floor": {host: counts["burnt"]},
