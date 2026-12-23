@@ -476,3 +476,68 @@ cel v0.16.1 (https://github.com/x/cel#0a1b2c3) (*)
 )
 def test_the_feature_digest_ignores_versions_only(other: str, same: bool) -> None:
     assert (bb.feature_set_digest(_TREE) == bb.feature_set_digest(other)) is same
+
+
+@pytest.mark.parametrize(
+    ("manifest", "config", "profile", "expected"),
+    [
+        pytest.param("", "", "release", (3, False, 16), id="release-defaults"),
+        pytest.param("", "", "bench", (3, False, 16), id="bench-inherits-release"),
+        pytest.param("", "", "dev", (0, False, 256), id="dev-defaults"),
+        pytest.param(
+            "[profile.release]\nlto = 'fat'\ncodegen-units = 1\n",
+            "",
+            "bench",
+            (3, "fat", 1),
+            id="inherited",
+        ),
+        pytest.param(
+            "[profile.release]\nlto = 'fat'\n"
+            "[profile.perf]\ninherits = 'release'\nlto = 'thin'\nopt-level = 's'\n",
+            "",
+            "perf",
+            ("s", "thin", 16),
+            id="custom-over-its-parent",
+        ),
+        pytest.param(
+            "[profile.release]\nlto = 'fat'\ncodegen-units = 1\n",
+            "[profile.release]\nlto = 'off'\n",
+            "release",
+            (3, "off", 1),
+            id="cargo-config-wins-by-key",
+        ),
+        pytest.param("[profile.release\n", "", "release", (3, False, 16), id="broken"),
+    ],
+)
+def test_a_sides_profile_settings_are_the_ones_cargo_uses(
+    tmp_path: Path, manifest: str, config: str, profile: str, expected: tuple
+) -> None:
+    (tmp_path / "Cargo.toml").write_text(manifest, encoding="utf-8")
+    (tmp_path / ".cargo").mkdir()
+    (tmp_path / ".cargo" / "config.toml").write_text(config, encoding="utf-8")
+    got = bb.profile_settings(tmp_path, profile)
+    assert (got["opt-level"], got["lto"], got["codegen-units"]) == expected
+
+
+@pytest.mark.parametrize(
+    ("env", "expected"),
+    [
+        pytest.param({}, {"build": ["-O"], "target.x": "-C lto"}, id="config"),
+        pytest.param({"RUSTFLAGS": ""}, {}, id="the-environment-wins"),
+        pytest.param({"CARGO_ENCODED_RUSTFLAGS": "-O"}, {}, id="encoded"),
+    ],
+)
+def test_a_sides_config_rustflags_count_when_the_environment_sets_none(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, env: dict, expected: dict
+) -> None:
+    for name in ("RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS"):
+        monkeypatch.delenv(name, raising=False)
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+    (tmp_path / ".cargo").mkdir()
+    (tmp_path / ".cargo" / "config.toml").write_text(
+        "[build]\nrustflags = ['-O']\njobs = 2\n[target.x]\nrustflags = '-C lto'\n"
+        "[target.y]\nlinker = 'mold'\n",
+        encoding="utf-8",
+    )
+    assert bb.config_rustflags(tmp_path) == expected
