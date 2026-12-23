@@ -966,6 +966,7 @@ def download_to_file(
     *,
     max_time: int = _CURL_MAX_TIME,
     extra: Sequence[str] = (),
+    has_fallback: bool = False,
 ) -> bool:
     """Fetch a release artefact into ``dest`` without reading it into memory.
 
@@ -979,19 +980,22 @@ def download_to_file(
         max_time: Seconds one attempt may take in all, for an asset the default
             cannot move.
         extra: More curl options, such as a ``-H`` header.
+        has_fallback: The caller has another source, so a failure is logged as
+            info and leaves no error annotation on a run that passes.
 
     Returns:
         True when ``dest`` holds a non-empty body, else False after logging why.
 
     """
+    report = info if has_fallback else error
     try:
         result = curl_fetch(url, dest, max_time=max_time, extra=extra)
     except OSError as exc:
-        error(f"Failed to download {name} ({exc})")
+        report(f"Failed to download {name} ({exc})")
         return False
     if result.returncode == 0 and dest.is_file() and dest.stat().st_size > 0:
         return True
-    error(f"Failed to download {name} (curl exit {result.returncode})")
+    report(f"Failed to download {name} (curl exit {result.returncode})")
     with contextlib.suppress(OSError):
         dest.unlink(missing_ok=True)
     return False

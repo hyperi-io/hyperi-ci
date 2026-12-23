@@ -420,7 +420,7 @@ def fetch_apk_tool(dest: Path) -> Path:
     base = f"{_ALPINE_CDN}/{tool_field(name, 'alpine')}/main/x86_64"
     url = f"{base}/{name}-{tool_version(name)}.apk"
     package = dest / f"{name}.apk"
-    if not download_to_file(name, url, package):
+    if not download_to_file(name, url, package, has_fallback=True):
         url = _fetch_current_apk(name, base, package)
     elif sha256_file(package) != tool_sha256(name, "x86_64"):
         raise RepoError(f"{url} does not match the pinned sha256")

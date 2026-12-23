@@ -18,7 +18,7 @@ from pathlib import Path
 
 import pytest
 
-from hyperi_ci import linux_repo
+from hyperi_ci import common, linux_repo
 from hyperi_ci.common import run_cmd
 from hyperi_ci.linux_repo import (
     ALPINE_KEY,
@@ -275,6 +275,34 @@ def test_alpine_key_ships_as_a_public_key() -> None:
     assert ALPINE_KEY.read_text(encoding="utf-8").startswith(
         "-----BEGIN PUBLIC KEY-----"
     )
+
+
+@pytest.mark.parametrize("index_there", [True, False])
+def test_a_dropped_pin_is_an_error_only_when_the_fallback_fails(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, index_there: bool
+) -> None:
+    errors: list[str] = []
+
+    def curl(url: str, dest: Path, **_kw: object) -> subprocess.CompletedProcess:
+        found = index_there and url.endswith("/APKINDEX.tar.gz")
+        if found:
+            dest.write_bytes(b"index")
+        return subprocess.CompletedProcess(["curl"], 0 if found else 22, "", "")
+
+    def unsigned(*_a: object) -> dict[str, str]:
+        raise RepoError("reached the index")
+
+    monkeypatch.setattr(linux_repo.platform, "machine", lambda: "x86_64")
+    monkeypatch.setattr(common, "curl_fetch", curl)
+    monkeypatch.setattr(common, "error", errors.append)
+    monkeypatch.setattr(linux_repo, "apk_index_entry", unsigned)
+
+    fault = "reached the index" if index_there else "could not download"
+    with pytest.raises(RepoError, match=fault):
+        linux_repo.fetch_apk_tool(tmp_path)
+
+    failed = [] if index_there else ["Failed to download APKINDEX (curl exit 22)"]
+    assert errors == failed
 
 
 PRIMARY = "sec:u:255:22:AAAA:1:::u:::scSC:::{serial}:::ed25519:::0:\nfpr:::::::::PRIMARYFPR:\n"
