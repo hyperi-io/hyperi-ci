@@ -101,6 +101,7 @@ Code: `languages/typescript/`.
 - Lint and types: the `lint` script runs if present, reported under the tools its body calls: `eslint`, `oxlint`, or both as `oxlint+eslint` at the stricter of their modes. Vite+'s `vp lint` counts as oxlint, `vp fmt` as Oxfmt and `vp check` as both, and the `format:check` script is labelled the same way. With no script, `npx eslint .` runs for a flat (ESLint 9+) or legacy config, and `npx oxlint` for an oxlint config or devDependency, or `npx vp lint` when `vite-plus` is a devDependency. Type checking prefers a `typecheck` or `check-types` script over `tsc --noEmit`, so monorepo tooling stays in charge.
 - Test: the runner is the one the `test` script's last command names, else vitest or jest from `devDependencies` (default vitest), overridable with `test.typescript.runner`. Playwright and Cypress get no `--coverage`, because both exit 1 on it. A `test:<tier>` script runs when it exists, else `test`.
 - Publish: `npm pack` runs in a job with no secrets. The tarball is then published with `--ignore-scripts` from an empty directory, so neither package scripts nor the repo's `.npmrc` see the token.
+- Prerelease: npm refuses one with no dist-tag. `1.2.0-beta.1` goes out under `beta`, a version whose label isn't a word goes under `next`, and `publishConfig.tag` in `package.json` overrides both.
 
 ### npm Config Pollution
 
