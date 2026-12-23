@@ -41,7 +41,7 @@ from hyperi_ci.config import load_org_config
 from hyperi_ci.native_deps import apt_install, ensure_aws_cli
 from hyperi_ci.native_tools import sha256_file
 from hyperi_ci.openbao import OpenBaoError, read_to_file
-from hyperi_ci.release.binaries import classic_s3_config
+from hyperi_ci.release.binaries import R2ListError, classic_s3_config, list_r2_keys
 from hyperi_ci.versions import tool_field, tool_sha256, tool_version
 
 _REPO_TOOLS = ["apt-utils", "createrepo-c", "rpm", "gnupg"]
@@ -602,11 +602,35 @@ class _R2:
         self.sync(f"{self.prefix}/{fmt}/", str(local))
 
     def upload(self, fmt: str, local: Path) -> None:
+        """Make R2's copy of ``fmt`` match ``local``, its index files last.
+
+        Stale keys are deleted by name, never with ``sync --delete``. R2 lists
+        ``Packages.gz`` before ``Packages`` and the CLI expects the reverse, so
+        that sync uploads and deletes ``Packages`` at the same time.
+
+        Raises:
+            RepoError: A command failed, or R2 lacks a file after the upload.
+            R2ListError: R2's copy could not be listed.
+
+        """
         remote = f"{self.prefix}/{fmt}/"
         skip = [arg for pattern in _METADATA[fmt] for arg in ("--exclude", pattern)]
         self.sync(str(local), remote, *skip)
         self.sync(str(local), remote)
-        self.sync(str(local), remote, "--delete")
+        built = {
+            path.relative_to(local).as_posix()
+            for path in local.rglob("*")
+            if path.is_file()
+        }
+        held = list_r2_keys(remote, self.env, self.endpoint)
+        if missing := sorted(built - held):
+            raise RepoError(f"{remote} lacks {', '.join(missing)} after the upload")
+        for name in sorted(held - built):
+            _out(
+                ["aws", "s3", "rm", f"{remote}{name}", "--endpoint-url", self.endpoint]
+                + ["--only-show-errors"],
+                env=self.env,
+            )
 
 
 @dataclass(frozen=True, slots=True)
@@ -678,7 +702,7 @@ def publish(packages_dir: Path, target: Target) -> int:
                 prefix=f"s3://{org.r2_bucket}/{target.project}",
             )
             _publish(Path(tmp), r2, found, target, listings)
-    except (RepoError, OpenBaoError) as exc:
+    except (RepoError, R2ListError, OpenBaoError) as exc:
         error(str(exc))
         return 1
     for fmt, ext in (("apt", "deb"), ("rpm", "rpm"), ("apk", "apk")):
