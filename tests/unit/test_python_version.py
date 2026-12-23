@@ -34,9 +34,9 @@ class TestRequiresPythonFloor:
             ("~=3.12", "3.12"),
             ("==3.12.*", "3.12"),
             (">=3.9,<3.13", "3.9"),
-            # Several lower bounds: the lowest is the oldest interpreter the
-            # project promises, so it is the one CI has to prove.
-            (">=3.10,>=3.12", "3.10"),
+            # Every clause must hold, so 3.10 is ruled out.
+            (">=3.10,>=3.12", "3.12"),
+            (">=3.12,>=3.9,<4", "3.12"),
         ],
     )
     def test_reads_the_lower_bound(
