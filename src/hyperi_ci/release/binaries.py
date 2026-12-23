@@ -14,6 +14,7 @@ import filecmp
 import json
 import os
 import shutil
+import subprocess
 import tempfile
 from collections.abc import Generator
 from contextlib import contextmanager
@@ -32,9 +33,12 @@ from hyperi_ci.common import (
     warn,
 )
 from hyperi_ci.config import CIConfig, load_org_config
+from hyperi_ci.description_source import repo_slug
 from hyperi_ci.native_deps import ensure_aws_cli
 from hyperi_ci.release.charts import release_notes as chart_release_notes
 from hyperi_ci.release_branches import effective_release_channel
+from hyperi_ci.release_names import NamedRelease, name_release, skipped_versions
+from hyperi_ci.seed import existing_version_tags
 from hyperi_ci.stamp import CHANGELOG_ENTRY_HEADING, CHANGELOG_FILE, repo_paths
 from hyperi_ci.tools import missing_tool_notice
 
@@ -151,18 +155,45 @@ UNOPTIMIZED_RELEASE_BANNER = (
 )
 
 
+def _named_release(config: CIConfig, version: str, channel: str) -> NamedRelease | None:
+    """Render the name ``release.names`` gives this version. None off the GA."""
+    if channel != "release":
+        return None
+    name = config.setting("release.names").get(version)
+    if name is None:
+        return None
+    repo = repo_slug() or Path.cwd().name
+    return name_release(repo.rpartition("/")[2], f"v{version}", name)
+
+
+def _warn_skipped_names(config: CIConfig, version: str, channel: str) -> None:
+    """Warn about a named version this GA jumped over, so its name isn't lost."""
+    names = config.setting("release.names")
+    if channel != "release" or not names:
+        return
+    for skipped in skipped_versions(names, existing_version_tags(), version):
+        warn(
+            f"release.names lists {skipped} ({names[skipped]}), but this release is "
+            f"{version}, so that name never shows. Move it to a coming version or "
+            f"delete it."
+        )
+
+
 @contextmanager
-def _release_notes_flags(version: str, config: CIConfig) -> Generator[list[str]]:
+def _release_notes_flags(
+    version: str, config: CIConfig, named: NamedRelease | None = None
+) -> Generator[list[str]]:
     """Yield gh flags carrying the release body.
 
-    The body is the unoptimised-build banner, the matching CHANGELOG.md entry
-    and the chart digest table, in that order, above GitHub's generated
-    notes. Yields no flags when all three are empty.
+    The body is the release name line, the unoptimised-build banner, the
+    matching CHANGELOG.md entry and the chart digest table, in that order, above
+    GitHub's generated notes. Yields no flags when all four are empty.
 
     Args:
         version: Version being released, matched against the changelog.
         config: Merged CI config. The banner reads ``build.skip_optimize``
             from it, as the build and image label do, so all three agree.
+        named: The release's name, when it has one.
 
     """
     changelog = Path(CHANGELOG_FILE)
@@ -172,7 +203,8 @@ def _release_notes_flags(version: str, config: CIConfig) -> Generator[list[str]]
             version, changelog.read_text(encoding="utf-8", errors="replace")
         )
     banner = UNOPTIMIZED_RELEASE_BANNER if skip_optimize(config) else None
-    sections = [s for s in (banner, entry, chart_release_notes()) if s]
+    name_line = named.notes_line if named else None
+    sections = [s for s in (name_line, banner, entry, chart_release_notes()) if s]
     if not sections:
         yield []
         return
@@ -291,6 +323,50 @@ def stage_release_assets(config: CIConfig) -> int:
     return 0
 
 
+def _gh_release_create(
+    config: CIConfig, version: str, channel: str, files: list[Path]
+) -> subprocess.CompletedProcess[str]:
+    """Run ``gh release create`` for ``v{version}`` with ``files`` attached."""
+    tag = f"v{version}"
+    named = _named_release(config, version, channel)
+    latest_flags = _latest_flags(version)
+    with _release_notes_flags(version, config, named) as notes_flags:
+        cmd = ["gh", "release", "create", tag]
+        cmd.extend(["--title", named.title if named else tag, "--generate-notes"])
+        cmd.extend(notes_flags)
+        cmd.extend(_resolve_gh_release_flags(channel))
+        cmd.extend(latest_flags)
+        cmd.extend(str(path) for path in files)
+        return run_cmd(cmd, check=False, capture=True)
+
+
+def _correct_title(config: CIConfig, version: str, channel: str) -> None:
+    """Read a named release's title back and put its name on it if it's missing.
+
+    The release has shipped by now, so a failure warns rather than failing it.
+    """
+    named = _named_release(config, version, channel)
+    if named is None:
+        return
+    tag = f"v{version}"
+    shown = run_cmd(
+        ["gh", "release", "view", tag, "--json", "name", "--jq", ".name"],
+        check=False,
+        capture=True,
+    )
+    if shown.returncode == 0 and shown.stdout.strip() == named.title:
+        return
+    edited = run_cmd(
+        ["gh", "release", "edit", tag, "--title", named.title],
+        check=False,
+        capture=True,
+    )
+    if edited.returncode != 0:
+        warn(f"Could not set the title of {tag} to '{named.title}': {edited.stderr}")
+        return
+    info(f"  Set the title of {tag} to '{named.title}'")
+
+
 def create_github_release(config: CIConfig) -> int:
     """Create a GitHub Release for the current version, with `release.assets`.
 
@@ -313,22 +389,16 @@ def create_github_release(config: CIConfig) -> int:
 
     channel = _resolve_channel(config, version)
     tag = f"v{version}"
-    latest_flags = _latest_flags(version)
 
     info(f"Creating GitHub Release {tag}")
-    with _release_notes_flags(version, config) as notes_flags:
-        cmd = ["gh", "release", "create", tag, "--title", tag, "--generate-notes"]
-        cmd.extend(notes_flags)
-        cmd.extend(_resolve_gh_release_flags(channel))
-        cmd.extend(latest_flags)
-        cmd.extend(str(path) for path in assets)
-        result = run_cmd(cmd, check=False, capture=True)
+    result = _gh_release_create(config, version, channel, assets)
     if result.returncode != 0:
         if "already exists" in result.stderr:
             # Re-running at the tag's commit is idempotent; any other commit
             # means a stale version resolved and would overwrite `latest` (#105).
             if _release_targets_head(tag):
                 info(f"  GH Release {tag} already exists at HEAD -- idempotent re-run")
+                _correct_title(config, version, channel)
                 return _upload_release_assets(tag, assets)
             error(
                 f"GH Release {tag} already exists at a commit other than HEAD -- "
@@ -343,6 +413,8 @@ def create_github_release(config: CIConfig) -> int:
         return result.returncode
 
     success(f"Created GitHub Release {tag}")
+    _correct_title(config, version, channel)
+    _warn_skipped_names(config, version, channel)
     return 0
 
 
@@ -373,16 +445,9 @@ def _upload_binaries_github(
         return 1
 
     tag = f"v{version}"
-    latest_flags = _latest_flags(version)
     info(f"Publishing {len(artifacts)} artifact(s) to GitHub Release {tag}")
 
-    with _release_notes_flags(version, config) as notes_flags:
-        cmd = ["gh", "release", "create", tag, "--title", tag, "--generate-notes"]
-        cmd.extend(notes_flags)
-        cmd.extend(_resolve_gh_release_flags(channel))
-        cmd.extend(latest_flags)
-        cmd.extend(str(f) for f in artifacts)
-        result = run_cmd(cmd, check=False, capture=True)
+    result = _gh_release_create(config, version, channel, artifacts)
     if result.returncode != 0:
         if "already exists" in result.stderr:
             if not _release_targets_head(tag):

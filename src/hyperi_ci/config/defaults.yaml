@@ -565,6 +565,10 @@ release:
   # file that is missing fails the release rather than shipping a broken pin.
   assets: []
 
+  # Release names by version, e.g. `0.5.10: sandline`. That GA's GitHub title
+  # becomes `<repo> v0.5.10 sandline`. An unlisted version keeps the plain title.
+  names: {}
+
   # For committed files that carry the version where hyperi-ci cannot see it,
   # such as a generated OpenAPI spec. `stamp-version` runs `stamp_cmd` from the
   # repo root after it writes VERSION and the manifest -- in the Build job and
