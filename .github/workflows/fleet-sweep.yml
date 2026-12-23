@@ -69,10 +69,10 @@ jobs:
   sweep:
     name: Fleet sweep
     runs-on: ${{ fromJSON(vars.HYPERCI_RUNNERS || '{}')[(github.event.pull_request.head.repo.fork || github.event.repository.visibility == 'public') && 'public' || 'private']['linux-x64'].light }}
-    # Above the canary wait (90), the sweep (50) and the collect (50) plus setup,
+    # Above the two canary waits (50 each), the sweep (50) and the collect (50) plus setup,
     # so a hung fixture is reported by the sweep, with its run id, rather than
     # killed by the job.
-    timeout-minutes: 210
+    timeout-minutes: 220
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -108,8 +108,9 @@ jobs:
           permission-actions: read
 
       - name: Wait for the runner-image canary
-        # Before the dispatch token is minted: an App token lives 60 minutes, and
-        # a canary wait inside its life left the sweep unable to read its runs.
+        # Before the dispatch token is minted: an App token lives 60 minutes, so
+        # each wait stays under that and a longer canary gets a second token.
+        id: canary-wait
         env:
           CANARY_GH_TOKEN: ${{ steps.canary.outputs.token }}
           ONLY: ${{ inputs.only }}
@@ -118,7 +119,33 @@ jobs:
           uv run --no-sources python scripts/sweep-fleet.py \
             --only "$ONLY" \
             --language "$LANGUAGE" \
-            --canary-only
+            --canary-only \
+            --canary-timeout-minutes 50 \
+            --canary-hand-over
+
+      - name: Mint a second runner-image canary read token
+        id: canary-again
+        if: steps.canary-wait.outputs.canary == 'running'
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          client-id: ${{ vars.GH_APP_CLIENT_ID }}
+          private-key: ${{ secrets.GH_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: hyperi-infra
+          permission-actions: read
+
+      - name: Wait on for a long runner-image canary
+        if: steps.canary-wait.outputs.canary == 'running'
+        env:
+          CANARY_GH_TOKEN: ${{ steps.canary-again.outputs.token }}
+          ONLY: ${{ inputs.only }}
+          LANGUAGE: ${{ inputs.language }}
+        run: |
+          uv run --no-sources python scripts/sweep-fleet.py \
+            --only "$ONLY" \
+            --language "$LANGUAGE" \
+            --canary-only \
+            --canary-timeout-minutes 50
 
       - name: Mint a fleet dispatch token
         # GITHUB_TOKEN is scoped to this repo, so it can neither start a run on
