@@ -480,10 +480,29 @@ def test_runtime_packages_reads_pins_and_sets_aside_other_platforms():
         "Typing_Extensions==4.16.0 ; python_version >= '3.0'\n"
         "gitdep @ git+https://example.invalid/gitdep@abc123\n"
     )
-    pins, elsewhere = runtime_packages(export)
+    pins, elsewhere = runtime_packages(export, "3.15.3")
     # A git or URL reference ships too, and takes its version from the install.
     assert pins == {"anyio": "4.15.1", "typing-extensions": "4.16.0", "gitdep": ""}
     assert elsewhere == ["colorama"]
+
+
+@pytest.mark.parametrize(
+    ("python_version", "pins", "elsewhere"),
+    [
+        ("3.13.9", {"scalo": "2.30.0", "backport": "1.0"}, []),
+        ("3.14.0", {"scalo": "2.31.21"}, ["backport"]),
+        ("3.15.0rc1", {"scalo": "2.31.21"}, ["backport"]),
+    ],
+)
+def test_runtime_packages_reads_markers_for_the_projects_python(
+    python_version, pins, elsewhere
+):
+    export = (
+        "scalo==2.30.0 ; python_full_version < '3.14'\n"
+        "scalo==2.31.21 ; python_full_version >= '3.14'\n"
+        "backport==1.0 ; python_version < '3.14'\n"
+    )
+    assert runtime_packages(export, python_version) == (pins, elsewhere)
 
 
 def test_a_direct_reference_is_judged_with_its_installed_version(policy):

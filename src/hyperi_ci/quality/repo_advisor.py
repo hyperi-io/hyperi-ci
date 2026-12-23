@@ -14,7 +14,9 @@ alint skips without installing; on CI the ``versions.yaml`` pin is downloaded.
 alint's root-only manifest rules fire for any ecosystem found anywhere in the
 tree (issue #75). When the primary language is known, a generated layer turns
 off the other ecosystems' root-only rules, plus ``rust-cargo-lock-exists`` for
-a Rust library with no bin target.
+a Rust library with no bin target. A project in a subdirectory of its repo
+also has the whole-repo rules (README, licence, CODEOWNERS) off, because those
+files sit at the repo root.
 
 The runner moves an annotation's ``title=`` and ``file=`` out of the log text,
 so in CI each line's message is prefixed with its rule id and path.
@@ -70,6 +72,17 @@ _ROOT_ONLY_RULES: dict[str, tuple[str, ...]] = {
 }
 
 
+# oss-baseline rules about files a repo has once, at its root.
+_WHOLE_REPO_RULES: tuple[str, ...] = (
+    "oss-readme-exists",
+    "oss-license-exists",
+    "oss-security-policy-exists",
+    "oss-dependency-update-tool",
+    "oss-codeowners-exists",
+    "oss-code-of-conduct-exists",
+    "oss-gitignore-exists",
+)
+
 # Off for a Rust primary with no bin target.
 _RUST_LIBRARY_OFF_RULES: tuple[str, ...] = ("rust-cargo-lock-exists",)
 
@@ -108,32 +121,43 @@ def _with_location(line: str) -> str:
     return f"::{level}{props or ''}::{escape_command_data(prefix)}{data}"
 
 
+def _is_subproject(project_dir: Path) -> bool:
+    """Return True when the project sits below its git repo's root."""
+    root = project_dir.resolve()
+    if (root / ".git").exists():
+        return False
+    return any((parent / ".git").exists() for parent in root.parents)
+
+
 def _override_layer(language: str | None, project_dir: Path) -> str | None:
-    """Render the primary-language override config, or None to skip it.
+    """Render the override config for this project, or None to skip it.
 
     The YAML ``extends:`` the shipped default and turns off the root-only rules
     of every group except the primary's, plus :data:`_RUST_LIBRARY_OFF_RULES`
-    for a Rust library. It must be one file: alint 0.13 honours only the first
-    ``-c``.
+    for a Rust library and :data:`_WHOLE_REPO_RULES` for a subproject. It must
+    be one file: alint 0.13 honours only the first ``-c``.
 
     Args:
         language: The resolved primary language.
-        project_dir: Repo root, inspected for Rust bin targets.
+        project_dir: The project's directory, inspected for Rust bin targets.
 
     Returns:
-        The override YAML, or None when the language is unknown.
+        The override YAML, or None when no rule has to go off.
 
     """
     lang = (language or "").strip().lower()
-    if lang not in LANGUAGE_MARKERS:
-        return None
-    primary_group = _ALINT_GROUP.get(lang)
     off: list[str] = []
-    for group, rules in _ROOT_ONLY_RULES.items():
-        if group != primary_group:
-            off.extend(rules)
-    if primary_group == "rust" and rust_is_library(project_dir):
-        off.extend(_RUST_LIBRARY_OFF_RULES)
+    if lang in LANGUAGE_MARKERS:
+        primary_group = _ALINT_GROUP.get(lang)
+        for group, rules in _ROOT_ONLY_RULES.items():
+            if group != primary_group:
+                off.extend(rules)
+        if primary_group == "rust" and rust_is_library(project_dir):
+            off.extend(_RUST_LIBRARY_OFF_RULES)
+    if _is_subproject(project_dir):
+        off.extend(_WHOLE_REPO_RULES)
+    if not off:
+        return None
     return yaml.safe_dump(
         {
             "version": 1,
