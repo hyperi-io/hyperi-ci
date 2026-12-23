@@ -37,7 +37,7 @@ Every row of one `--reuse` carries its `run_id` (UTC start, then 6 hex), `job_id
 - `bench-lease` on every row of a `--fallback-host` run (one on a build mule) whose job didn't hold the bench lease. `hyperi-ai remote run --bench --host MULE` holds it and sets `HYPERI_BENCH_LEASE`. A `--shared` bench job holds none.
 - `owner` on a net row whose short sink read left it provisional
 
-`DIR/performance-reads/<run_id>.json` keeps the run's provenance and every read in run order: side, revision, arm, metric, row kind, value, warm count, `cpus` and host. Net reads sit beside their sink. It's written even when the comparison fails, and commits beside the TSV.
+`DIR/performance-reads/<run_id>.json` keeps the run's provenance and every read in run order: side, revision, arm, metric, row kind, value, warm count, `cpus` and host. The [host id](rust-bench-reads.md#comparable-arms) stands in for the host's name, so a public repo can commit the file. Net reads sit beside their sink. It's written even when the comparison fails, and commits beside the TSV.
 
 ## Rechecks near the build floor
 

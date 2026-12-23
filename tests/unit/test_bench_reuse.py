@@ -127,12 +127,19 @@ def _build(repo: Path, before: str, after: str, out: Path, **kwargs: bool) -> in
 def test_reuse_records_the_saved_reading_and_fails_without_one(
     repo: Path, tmp_path: Path
 ) -> None:
-    rev = _commit(repo, {"W1/a": 100.0}, ["W1/a"])
+    rev = _commit(repo, {"W1/a": 100.0}, ["W1/a"], observed={"W1/a": [_cpu(412)]})
     out = tmp_path / "bundle"
     assert _build(repo, rev, rev, out) == 0
     assert br.reuse(out, repeats=1)[0] == 0
     (reads,) = (out / br.READS_DIR).glob("*.json")
-    assert json.loads(reads.read_text(encoding="utf-8"))["load_1m"] == 0.05
+    text = reads.read_text(encoding="utf-8")
+    log = json.loads(text)
+    assert log["load_1m"] == 0.05
+    # Public repos commit this file, so it has the host's id and never its name.
+    assert [r["host"] for r in log["reads"]] == [
+        {**_HOST, "hostname": br.host_id(_HOST["hostname"])}
+    ] * 4
+    assert _HOST["hostname"] not in text
     (out / bl.LOAD_FILE).unlink()
     assert br.reuse(out, repeats=1) == (1, "")
 
@@ -488,7 +495,7 @@ def test_a_steady_source_needs_equal_fixtures_and_trees(
 
 _NEW = "new baseline, owner's disposition"
 _VIEWS = "view ids differ, owner's disposition"
-_HOST = {"hostname": "bench", "cpu_model": "i7-1255U", "kernel": "7.0.0"}
+_HOST = {"hostname": "bench.example.net", "cpu_model": "i7-1255U", "kernel": "7.0.0"}
 
 
 @pytest.mark.parametrize(
@@ -3160,6 +3167,20 @@ def _proof_side(side: Path, **fake: object) -> None:
 _NO_READING = "no setup proof reading: "
 
 
+_BENCH_ID = br.host_id("bench")
+
+
+@pytest.mark.parametrize(
+    ("hostname", "expected"),
+    [
+        pytest.param("bench", "host-3742c0cf", id="stable-across-releases"),
+        pytest.param("", "", id="unreadable-stays-empty"),
+    ],
+)
+def test_a_host_id(hostname: str, expected: str) -> None:
+    assert br.host_id(hostname) == expected
+
+
 def _floors(host: str, bare: int, burnt: int) -> dict:
     return {"counter_floor": {host: bare}, "burnt_floor": {host: burnt}}
 
@@ -3169,19 +3190,19 @@ def _floors(host: str, bare: int, burnt: int) -> dict:
     [
         pytest.param(
             {"counts": {"bare": 500, "burnt": 500}, "hostname": "bench"},
-            _floors("bench", 500, 500),
+            _floors(_BENCH_ID, 500, 500),
             "",
             id="burnt-equals-bare",
         ),
         pytest.param(
             {"counts": {"bare": 500, "burnt": 900}, "hostname": "bench"},
-            _floors("bench", 500, 900),
+            _floors(_BENCH_ID, 500, 900),
             "",
             id="burnt-differs-still-reads",
         ),
         pytest.param(
             {"counts": {"bare": 500, "burnt": 500}},
-            _floors(socket.gethostname(), 500, 500),
+            _floors(br.host_id(socket.gethostname()), 500, 500),
             "",
             id="no-hostname-takes-this-machine",
         ),
@@ -3242,19 +3263,19 @@ def _harness_lock(*versions: str, name: str = bb.HARNESS) -> str:
         pytest.param(
             {"counts": {"bare": 500, "burnt": 500}},
             None,
-            _floors("bench", 500, 500),
+            _floors(_BENCH_ID, 500, 500),
             id="proof-holds",
         ),
         pytest.param(
             {"counts": {"bare": 500, "burnt": 756}},
             None,
-            _floors("bench", 500, 756),
+            _floors(_BENCH_ID, 500, 756),
             id="gap-at-the-tolerance-holds",
         ),
         pytest.param(
             {"counts": {"bare": 500, "burnt": 757}},
             "inconclusive (unconfirmed: no setup proof reading:"
-            " burnt 757, bare 500 on bench, 257 apart, over 256)",
+            f" burnt 757, bare 500 on {_BENCH_ID}, 257 apart, over 256)",
             {},
             id="gap-past-the-tolerance-voids-every-verdict-and-records-no-floor",
         ),
