@@ -2447,6 +2447,39 @@ def seed_version_cmd(
     typer.echo(f"{version}\t{source}" if show_source else version)
 
 
+@app.command(name="release-title")
+def release_title_cmd(
+    product: Annotated[
+        str, typer.Option("--product", help="Repo or stack the name belongs to")
+    ],
+    version: Annotated[
+        str, typer.Option("--version", help="X.Y.Z or vX.Y.Z, shown as given")
+    ],
+    name: Annotated[
+        str,
+        typer.Option("--name", help="Release name: one ASCII line, 40 characters"),
+    ],
+    notes: Annotated[
+        bool,
+        typer.Option("--notes", help="Print the notes' first line instead"),
+    ] = False,
+) -> None:
+    """Print the GitHub title of a named release.
+
+    For a repo that cuts its own releases. A repo released by hyperi-ci lists
+    its names under `release.names` in .hyperi-ci.yaml instead.
+    """
+    from hyperi_ci.common import error
+    from hyperi_ci.release_names import name_release
+
+    try:
+        named = name_release(product, version, name)
+    except ValueError as exc:
+        error(f"release-title: {exc}")
+        raise typer.Exit(1) from None
+    typer.echo(named.notes_line if notes else named.title)
+
+
 @app.command(name="seed-tag")
 def seed_tag_cmd(
     project_dir: ProjectDirOpt = None,

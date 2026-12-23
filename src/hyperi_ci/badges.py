@@ -42,6 +42,7 @@ class RepoFacts:
         language: hyperi-ci's language name.
         library: The repo ships a library rather than an app.
         package: The registry package name, empty when it publishes none.
+        license_id: The SPDX id of the repo's LICENSE file, empty when unknown.
 
     """
 
@@ -51,6 +52,7 @@ class RepoFacts:
     language: str
     library: bool
     package: str = ""
+    license_id: str = ""
 
 
 def _badge(alt: str, image: str, link: str) -> str:
@@ -85,11 +87,13 @@ def badges(facts: RepoFacts) -> list[str]:
         row.append(
             _badge("Release", f"{_SHIELDS}/github/v/release/{slug}", f"{home}/releases")
         )
-    row.append(
-        _badge(
-            "Licence", f"{_SHIELDS}/github/license/{slug}", f"{home}/blob/main/LICENSE"
-        )
+    # GitHub can't identify BUSL, so github/license has no name to show for it.
+    licence = (
+        "badge/license-BUSL--1.1-blue"
+        if facts.license_id == "BUSL-1.1"
+        else f"github/license/{slug}"
     )
+    row.append(_badge("Licence", f"{_SHIELDS}/{licence}", f"{home}/blob/main/LICENSE"))
     if facts.library and facts.language == "rust" and facts.package:
         crate = f"https://crates.io/crates/{facts.package}"
         row.append(_badge("MSRV", f"{_SHIELDS}/crates/msrv/{facts.package}", crate))

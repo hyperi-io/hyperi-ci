@@ -10,6 +10,19 @@ Each arm's `verdict` follows the standard on the judged deltas: `pass` when the 
 
 An arm's own floor is the spread of its AFTER reads, `100 x (max - min) / median`. `noise_floor` is the larger of that and the floor the BEFORE revision's TSV commits, which `before_noise_floor` shows. The gate, the split check, the control check and the win rule all read `noise_floor`. A row with no noise floor (or no net floor, on a net row) reads `inconclusive (noise floor missing)` or `inconclusive (net floor missing)`, never a floor of 0. An own floor over 1% against a committed one at or under 1% reads `inconclusive (noise floor ... owner's call)`, which needs the owner's disposition at the PR. `DIR/performance.tsv` keeps the AFTER side's own floor.
 
+## Net rows and the whole arm
+
+A [net row](rust-bench-reads.md#sink-arms)'s win or regression counts only when the whole arm's median moves the same way, past the larger of its noise and build floors. A win the whole arm doesn't confirm takes the whole arm's verdict, with "(net win not confirmed by the whole arm)" after it. An unconfirmed `rework` or `owner's call` keeps its verdict and goes to the owner.
+
+## Build facts
+
+A judged row whose sides were built differently names what differs, such as `win (rustc differs, owner's disposition)`:
+
+- `rustc`: the `rustc -vV` output
+- `RUSTFLAGS`: the variable, or the tree's `.cargo/config.toml` flags when it's unset
+- `profile`: its name, opt-level, lto and codegen-units
+- `features`: the source's resolved feature set, versions left out
+
 ## The baseline's lockfiles
 
 A revision that commits no Cargo.lock gets one from `cargo generate-lockfile` before either side builds, so the BEFORE rebuilds for the floor resolve the same versions. When the two lockfiles resolve different gungraun versions, the older side builds with an overlay that moves only the gungraun crates, and `table.tsv` names it. If moving gungraun moves any other entry, the pair is incomparable and the build fails. Each side saves its effective `Cargo.lock`, written after generation and the overlay, which every `--locked` build and the runner install use. `Cargo.original.lock` keeps the committed or generated lockfile for audit, and the manifest's `lockfile` says which. `--reuse` rejects a bundle whose cargo side has no effective `Cargo.lock` as incomplete. A clean `--reuse` with no unconfirmed verdict writes `DIR/performance.tsv`, the AFTER side in the 43 committed columns, ready to review and commit as the next baseline. Pass `--host-class` to fill its CPU class.
