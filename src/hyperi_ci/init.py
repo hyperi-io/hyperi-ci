@@ -197,7 +197,6 @@ def _render_hyperi_ci_yaml(
         "quality": {"enabled": True},
         "test": {"enabled": True},
         "build": {"enabled": True, "strategies": ["native"]},
-        # No `target`: it is inert and removed in December 2026 (#151).
         "release": {"enabled": True, "channel": channel},
     }
 
