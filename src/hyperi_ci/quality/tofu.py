@@ -35,9 +35,18 @@ _LOCAL_SOURCE = re.compile(
 _PARENT_LITERAL = re.compile(r'"(?:\$\{path\.(?:module|root)\}/)?(\.\./[^"$]*)"')
 
 
-def _module_text(directory: Path) -> str:
+_MODULE_FILES = ("*.tf", "*.tofu")
+# init loads these too, and installs the modules their run blocks name.
+_TEST_FILES = tuple(
+    f"{folder}*.{kind}.hcl"
+    for folder in ("", "tests/")
+    for kind in ("tftest", "tofutest")
+)
+
+
+def _module_text(directory: Path, patterns: tuple[str, ...] = _MODULE_FILES) -> str:
     texts: list[str] = []
-    for pattern in ("*.tf", "*.tofu"):
+    for pattern in patterns:
         for tf in sorted(directory.glob(pattern)):
             try:
                 texts.append(tf.read_text(encoding="utf-8", errors="replace"))
@@ -53,12 +62,15 @@ def local_sources(directory: Path) -> list[Path]:
 
 
 def _reaches(directory: Path) -> list[Path]:
-    """Return the local modules and the existing ``../`` paths a module reaches."""
-    parents = [
-        (directory / m).resolve()
-        for m in _PARENT_LITERAL.findall(_module_text(directory))
-    ]
-    return local_sources(directory) + [p for p in parents if p.exists()]
+    """Return the local modules and the existing ``../`` paths a module reaches.
+
+    Its test files count: a ``source`` in one is relative to the module, not to
+    ``tests/``.
+    """
+    text = _module_text(directory, _MODULE_FILES + _TEST_FILES)
+    modules = [(directory / m).resolve() for m in _LOCAL_SOURCE.findall(text)]
+    parents = [(directory / m).resolve() for m in _PARENT_LITERAL.findall(text)]
+    return modules + [p for p in parents if p.exists()]
 
 
 def roots(dirs: list[Path]) -> list[Path]:
