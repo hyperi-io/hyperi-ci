@@ -15,17 +15,15 @@ from hyperi_ci.container.labels import build_oci_labels, labels_to_build_args
 
 def _labels(**given: Any) -> dict[str, str]:
     """Labels of a product image, with ``given`` over the defaults."""
-    return build_oci_labels(
-        **{
-            "repo": "hyperi-io/my-app",
-            "revision": "abc1234",
-            "version": "1.2.3",
-            "title": "My App",
-            "licenses": "BUSL-1.1",
-            "classification": "product",
-            **given,
-        }
-    )
+    fields: dict[str, Any] = {
+        "repo": "hyperi-io/my-app",
+        "revision": "abc1234",
+        "version": "1.2.3",
+        "title": "My App",
+        "licenses": "BUSL-1.1",
+        "classification": "product",
+    }
+    return build_oci_labels(**fields | given)
 
 
 def test_build_oci_labels_basic() -> None:
