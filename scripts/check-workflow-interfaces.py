@@ -506,6 +506,7 @@ _UVX_VALUE_OPTIONS = frozenset(
         "--cache-dir",
         "--python-preference",
         "--exclude-newer",
+        "--exclude-newer-package",
         "--config-file",
         "--directory",
         "--project",
