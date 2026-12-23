@@ -12,6 +12,7 @@ on a credential the publish stage would never have used. So the cases that must
 NOT block are asserted as carefully as the ones that must.
 """
 
+import shutil
 from pathlib import Path
 from unittest.mock import patch
 
@@ -88,6 +89,21 @@ class TestMustNotBlock:
                 project_dir=_rust_lib(tmp_path),
             )
         assert rc == 0
+
+    @pytest.mark.skipif(shutil.which("cargo") is None, reason="needs cargo")
+    @pytest.mark.parametrize(("publish", "rc"), [("false", 0), ("true", 1)])
+    def test_a_crate_that_never_publishes_needs_no_token(
+        self, tmp_path: Path, publish: str, rc: int
+    ) -> None:
+        manifest = _rust_lib(tmp_path) / "Cargo.toml"
+        manifest.write_text(
+            manifest.read_text(encoding="utf-8") + f"publish = {publish}\n",
+            encoding="utf-8",
+        )
+        assert (
+            check_publish_credentials(_config(cargo="crates-io"), project_dir=tmp_path)
+            == rc
+        )
 
     def test_missing_pypi_token_warns_only(self, tmp_path: Path) -> None:
         """The PyPI upload falls back to OIDC trusted publishing."""
