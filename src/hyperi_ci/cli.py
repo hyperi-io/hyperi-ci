@@ -2453,7 +2453,10 @@ def release_title_cmd(
         str, typer.Option("--product", help="Repo or stack the name belongs to")
     ],
     version: Annotated[
-        str, typer.Option("--version", help="X.Y.Z or vX.Y.Z, shown as given")
+        str,
+        typer.Option(
+            "--version", help="X.Y.Z or X.Y.Z-fix.N, v allowed, shown as given"
+        ),
     ],
     name: Annotated[
         str,
