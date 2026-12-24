@@ -27,6 +27,7 @@ import os
 import re
 import shutil
 import tarfile
+import time
 import tomllib
 from collections.abc import Generator, Mapping, Sequence
 from contextlib import contextmanager
@@ -36,7 +37,7 @@ from typing import Any
 
 import yaml
 
-from hyperi_ci.common import error, info, run_cmd, success
+from hyperi_ci.common import error, info, run_cmd, success, warn
 from hyperi_ci.config import CIConfig
 from hyperi_ci.languages.rust import bench_tsv, gungraun
 from hyperi_ci.languages.rust.bench_config import (
@@ -232,10 +233,17 @@ def generate_lock(repo: Path, rev: str) -> str:
         shutil.rmtree(tree, ignore_errors=True)
 
 
+def _dated_now(member: tarfile.TarInfo, dest: str) -> tarfile.TarInfo:
+    """Apply the ``data`` filter and give the file the current time."""
+    return tarfile.data_filter(member, dest).replace(mtime=time.time(), deep=False)
+
+
 def extract(repo: Path, rev: str, dest: Path) -> str:
     """Replace ``dest`` with the tree at ``rev`` and return the full commit id.
 
-    Files take the time of extraction, so cargo rebuilds what changed.
+    Files take the time of extraction. Cargo reuses a build newer than its
+    sources, and its build directory can outlive ``dest``, so a commit's own
+    time would keep the other revision's binary.
     """
     commit = run_cmd(
         ["git", "rev-parse", "--verify", f"{rev}^{{commit}}"],
@@ -262,10 +270,11 @@ def extract(repo: Path, rev: str, dest: Path) -> str:
         raise BundleError(f"git archive {rev} failed")
     shutil.rmtree(dest, ignore_errors=True)
     dest.mkdir(parents=True)
-    # The "data" filter refuses absolute paths, ".." and links out.
+    # _dated_now applies the "data" filter, which refuses absolute paths, ".." and
+    # links out.
     # nosemgrep: trailofbits.python.tarfile-extractall-traversal.tarfile-extractall-traversal
     with tarfile.open(tar_path) as tar:
-        tar.extractall(dest, filter="data")
+        tar.extractall(dest, filter=_dated_now)
     tar_path.unlink()
     return commit.stdout.strip()
 
@@ -303,7 +312,13 @@ def _executable(output: str, target: str) -> Path:
 
 
 def build_gungraun(tree: Path, source: Source, profile: str, dest: Path) -> None:
-    """Build a gungraun bench in ``tree`` and copy its executable to ``dest``."""
+    """Build a gungraun bench in ``tree`` and copy its executable to ``dest``.
+
+    Raises:
+        BundleError: The build failed, or cargo returned an executable older
+            than ``tree``, which another revision or run built.
+
+    """
     cmd = [
         "cargo",
         "bench",
@@ -329,8 +344,14 @@ def build_gungraun(tree: Path, source: Source, profile: str, dest: Path) -> None
         raise BundleError(
             f"{source.name}: cargo bench --no-run failed\n{(result.stderr or '')[-2000:]}"
         )
+    built = _executable(result.stdout or "", source.target)
+    if built.stat().st_mtime < (tree / "Cargo.toml").stat().st_mtime:
+        raise BundleError(
+            f"{source.name}: cargo reused {built}, built before this revision was "
+            "extracted"
+        )
     dest.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(_executable(result.stdout or "", source.target), dest / source.name)
+    shutil.copy2(built, dest / source.name)
 
 
 def harness(lock_text: str) -> tuple[str, str]:
@@ -724,6 +745,20 @@ def build_side(repo: Path, side: Side, out: Path) -> None:
     write_sums(dest)
 
 
+def same_builds(before: Path, after: Path) -> list[str]:
+    """Return each source whose build is byte for byte the same on both sides."""
+    names = []
+    for built in sorted([*(before / "bin").glob("*"), *(before / "cmd").glob("*")]):
+        other = after / built.relative_to(before)
+        if built.is_dir():
+            same = other.is_dir() and fingerprint(built) == fingerprint(other)
+        else:
+            same = other.is_file() and built.read_bytes() == other.read_bytes()
+        if same:
+            names.append(built.name)
+    return names
+
+
 def plan_sides(
     repo: Path,
     before: str,
@@ -815,6 +850,13 @@ def build_only(
     finally:
         for src_dir in {SRC_DIR, f"{SRC_DIR}-lock", *(side.src_dir for side in sides)}:
             shutil.rmtree(repo / src_dir, ignore_errors=True)
+    # Legitimate where the change is outside the bench's code, so not a failure.
+    if before != after:
+        for name in same_builds(*(out / side for side in SIDES)):
+            warn(
+                f"  bench table: {name} builds to the same binary at {before} and "
+                f"{after}, so its rows can only read no change"
+            )
     # Rebuilds left by an earlier run would be read as this one's.
     stale = (() if build_floor else FLOOR_SIDES) + (() if recheck else RECHECK_SIDES)
     for name in (RUN_DIR, *stale):

@@ -252,24 +252,43 @@ _CARGO = """
 import json, os, pathlib, sys
 exe = pathlib.Path.cwd() / "bench-exe"
 exe.write_text(os.environ.get("GUNGRAUN_RUNNER", "unset"))
+if age := os.environ.get("EXE_MTIME"):
+    os.utime(exe, (float(age), float(age)))
 target = sys.argv[sys.argv.index("--bench") + 1]
 print(json.dumps({"executable": str(exe), "target": {"name": target}}))
 """
 
 
-def test_a_gungraun_build_never_bakes_in_the_build_hosts_runner(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+@pytest.fixture
+def fake_cargo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     cargo = bin_dir / "cargo"
     cargo.write_text(f"#!{sys.executable}\n{_CARGO}", encoding="utf-8")
     cargo.chmod(0o755)
     monkeypatch.setenv("PATH", str(bin_dir))
+    (tmp_path / "Cargo.toml").write_text("", encoding="utf-8")
+    return tmp_path
+
+
+_APP = Source(kind="gungraun", name="app", package="p", target="app")
+
+
+def test_a_gungraun_build_never_bakes_in_the_build_hosts_runner(
+    fake_cargo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.setenv("GUNGRAUN_RUNNER", "/build-host/gungraun-runner")
-    source = Source(kind="gungraun", name="app", package="p", target="app")
-    bb.build_gungraun(tmp_path, source, "release", tmp_path / "out")
-    assert (tmp_path / "out" / "app").read_text(encoding="utf-8") == "unset"
+    bb.build_gungraun(fake_cargo, _APP, "release", fake_cargo / "out")
+    assert (fake_cargo / "out" / "app").read_text(encoding="utf-8") == "unset"
+
+
+def test_an_executable_older_than_the_tree_fails(
+    fake_cargo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("EXE_MTIME", "1700000000")
+    with pytest.raises(bb.BundleError, match="built before this revision"):
+        bb.build_gungraun(fake_cargo, _APP, "release", fake_cargo / "out")
+    assert not (fake_cargo / "out").exists()
 
 
 def test_two_gungraun_versions_in_a_lock_fail() -> None:
@@ -360,6 +379,48 @@ def test_plan_sides_puts_the_overlay_on_the_older_side_and_its_floors(
         ("floor-3", "0.21.0"),
     ]
     assert len({s.src_dir for s in sides}) == 3
+
+
+def test_an_extracted_file_is_newer_than_an_earlier_build(
+    repo: Path, tmp_path: Path
+) -> None:
+    _commit(repo, "one", _config())
+    old = {"GIT_COMMITTER_DATE": "1700000000 +0000"}
+    git(repo, "commit", "-q", "--amend", "--no-edit", env=old)
+    built = tmp_path / "built"
+    built.write_text("x", encoding="utf-8")
+    bb.extract(repo, "HEAD", tmp_path / "tree")
+    extracted = [p for p in (tmp_path / "tree").rglob("*") if p.is_file()]
+    assert len(extracted) == 3
+    assert min(p.stat().st_mtime for p in extracted) >= built.stat().st_mtime
+
+
+@pytest.mark.parametrize(
+    ("config", "warned"),
+    [
+        pytest.param(_config(), 0, id="differs"),
+        pytest.param(
+            _config(_BUILD.replace("pathlib.Path('marker').read_text()", "'x'")),
+            1,
+            id="same",
+        ),
+    ],
+)
+def test_two_revisions_building_one_binary_warn(
+    repo: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    config: str,
+    warned: int,
+) -> None:
+    revs = [_commit(repo, marker, config) for marker in ("one", "two")]
+    lines: list[str] = []
+    monkeypatch.setattr(bb, "warn", lines.append)
+    assert bb.build_only(repo, revs[0], revs[1], tmp_path / "bundle") == 0
+    assert len(lines) == warned
+    assert all("rows builds to the same binary" in line for line in lines)
+    assert bb.build_only(repo, revs[0], revs[0], tmp_path / "bundle") == 0
+    assert len(lines) == warned
 
 
 _CRATE = '[package]\nname = "demo"\nversion = "0.1.0"\nedition = "2024"\n'
