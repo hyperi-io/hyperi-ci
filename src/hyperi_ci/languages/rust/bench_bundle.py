@@ -233,11 +233,6 @@ def generate_lock(repo: Path, rev: str) -> str:
         shutil.rmtree(tree, ignore_errors=True)
 
 
-def _dated_now(member: tarfile.TarInfo, dest: str) -> tarfile.TarInfo:
-    """Apply the ``data`` filter and give the file the current time."""
-    return tarfile.data_filter(member, dest).replace(mtime=time.time(), deep=False)
-
-
 def extract(repo: Path, rev: str, dest: Path) -> str:
     """Replace ``dest`` with the tree at ``rev`` and return the full commit id.
 
@@ -270,11 +265,12 @@ def extract(repo: Path, rev: str, dest: Path) -> str:
         raise BundleError(f"git archive {rev} failed")
     shutil.rmtree(dest, ignore_errors=True)
     dest.mkdir(parents=True)
-    # _dated_now applies the "data" filter, which refuses absolute paths, ".." and
-    # links out.
+    now = time.time()
+    # The "data" filter refuses absolute paths, ".." and links out.
     # nosemgrep: trailofbits.python.tarfile-extractall-traversal.tarfile-extractall-traversal
     with tarfile.open(tar_path) as tar:
-        tar.extractall(dest, filter=_dated_now)
+        members = [m.replace(mtime=now, deep=False) for m in tar]
+        tar.extractall(dest, members=members, filter="data")
     tar_path.unlink()
     return commit.stdout.strip()
 
