@@ -338,10 +338,10 @@ tools:
   # Alpine's static apk for linux_repo.py, from the `alpine` branch. A revision
   # Alpine dropped falls back to the one its signed APKINDEX lists.
   apk-tools-static:
-    version: 3.0.14-r0
+    version: 3.0.15-r0
     alpine: v3.24
     sha256:
-      x86_64: b85a83f15bffe8bf0e273f958342455702812b0c8c6fc6a674e435efc081cb65
+      x86_64: faa51811a01dac892d233192b8e11c56795f93aa97ddf1f7642e93146e358e99
   # sign.py signs GHCR images and SHA256SUMS keyless with it. Digests from
   # upstream's cosign_checksums.txt.
   cosign:
