@@ -8,6 +8,7 @@
 import functools
 import re
 import shutil
+import ssl
 import struct
 import sys
 import urllib.error
@@ -222,7 +223,9 @@ def fake_urlopen(
     asked: list[str] = []
     sleeps: list[float] = []
 
-    def urlopen(request: urllib.request.Request, timeout: float) -> _Response:
+    def urlopen(
+        request: urllib.request.Request, timeout: float, context: ssl.SSLContext
+    ) -> _Response:
         asked.append(request.full_url)
         if not outcomes:
             raise urllib.error.URLError("no route to host")

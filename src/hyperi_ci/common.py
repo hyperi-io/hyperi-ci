@@ -43,6 +43,7 @@ from scalo.logger.scrub import ScrubConfig, SecretsConfig
 from hyperi_ci.ci_env import is_ci as is_ci
 from hyperi_ci.repo_path import RepoPathError, confine
 from hyperi_ci.version_source import latest_tag_version
+from hyperi_ci.web_tls import web_context
 
 if TYPE_CHECKING:
     from hyperi_ci.config import CIConfig
@@ -744,7 +745,7 @@ _CURL_HTTP_ERROR = 22
 _CURL_TIMED_OUT = 28
 # The protocols a fetch and its redirects may use.
 _CURL_PROTOCOLS = "=https"
-# scalo's strong profile is TLS 1.3 only. These hosts serve TLS 1.2 at most.
+# These hosts serve TLS 1.2 at most.
 TLS12_ONLY_HOSTS = frozenset({"apt.llvm.org"})
 
 
@@ -1009,7 +1010,9 @@ URL_ERRORS = (OSError, http.client.HTTPException)
 
 
 def _url_read_once(request: urllib.request.Request, timeout: float) -> bytes:
-    with urllib.request.urlopen(request, timeout=timeout) as resp:  # noqa: S310  # nosec B310  # nosemgrep: dynamic-urllib-use-detected -- callers pass fixed https URLs
+    with urllib.request.urlopen(  # noqa: S310  # nosemgrep: dynamic-urllib-use-detected -- callers pass fixed https URLs
+        request, timeout=timeout, context=web_context()
+    ) as resp:
         return resp.read()
 
 
