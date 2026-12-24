@@ -24,7 +24,7 @@ from hyperi_ci.config import CIConfig, shipped_default
 from hyperi_ci.languages import quality_common
 from hyperi_ci.languages.python import quality
 from hyperi_ci.languages.python import test as py_test
-from hyperi_ci.versions import tool_version
+from hyperi_ci.versions import runtime_version, tool_version
 
 
 def _touch(root: Path, *files: str) -> None:
@@ -426,12 +426,17 @@ class TestSrcLayoutIsByteIdentical:
         # The project declares no Python, so vulture takes the running one.
         python = f"{sys.version_info.major}.{sys.version_info.minor}"
 
+        pin = f"ruff=={tool_version('ruff')}"
+        ruff = [
+            "uvx", "--python", runtime_version("python"), "--exclude-newer", "P7D",
+            "--exclude-newer-package", "ruff=P0D", "--from", pin, "ruff", "check",
+        ]  # fmt: skip
         assert _scan(argvs, "--select", "S") == [
-            "uv", "run", "ruff", "check", "--select", "S",
+            *ruff, "--select", "S",
             "--output-format=concise", "src/", "--extend-exclude=vendor",
         ]  # fmt: skip
         assert _scan(argvs, "--select", "D") == [
-            "uv", "run", "ruff", "check", "--select", "D",
+            *ruff, "--select", "D",
             "--output-format=concise", "src/", "--extend-exclude=vendor",
         ]  # fmt: skip
         assert _scan(argvs, "vulture") == [

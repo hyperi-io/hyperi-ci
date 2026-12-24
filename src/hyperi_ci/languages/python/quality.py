@@ -371,7 +371,7 @@ def _ruff_format_takes_extend_exclude() -> bool:
     """
     try:
         result = run_cmd(
-            resolve_tool_cmd(["ruff", "--version"], via="uv"),
+            resolve_tool_cmd(["ruff", "--version"], via="uvx", spec=_tool_spec("ruff")),
             check=False,
             capture=True,
         )
@@ -404,13 +404,14 @@ def _build_ruff_format_cmd(
     return cmd
 
 
-def _ty_spec() -> str:
-    """Return the ty requirement: the project's locked ty, else versions.yaml's pin.
+def _tool_spec(name: str) -> str:
+    """Return the tool's requirement: the project's locked version, else versions.yaml's pin.
 
-    A project that locks ty gets the type errors its own ty reports.
+    A local run and CI then report the same findings, whatever is on PATH and
+    wherever the project declares the tool.
     """
-    locked = packages_from_toml_lock(Path("uv.lock")).get("ty")
-    return f"ty=={locked or tool_version('ty')}"
+    locked = packages_from_toml_lock(Path("uv.lock")).get(name)
+    return f"{name}=={locked or tool_version(name)}"
 
 
 def run(config: CIConfig, extra_env: dict[str, str] | None = None) -> int:
@@ -434,6 +435,8 @@ def run(config: CIConfig, extra_env: dict[str, str] | None = None) -> int:
     exclude_args = _build_exclude_args("ruff", excludes)
     output_fmt = ["--output-format=github"] if os.environ.get("GITHUB_ACTIONS") else []
 
+    ruff_spec = _tool_spec("ruff")
+
     test_paths = get_test_paths(config)
     test_ignore = get_test_ignore("python", config)
 
@@ -447,7 +450,8 @@ def run(config: CIConfig, extra_env: dict[str, str] | None = None) -> int:
         + prod_exclude
         + _ruff_ignore_flag(ruff_user_ignores),
         mode,
-        via="uv",
+        via="uvx",
+        spec=ruff_spec,
     )
 
     # Test pass: relaxed rules, same mode.
@@ -459,7 +463,8 @@ def run(config: CIConfig, extra_env: dict[str, str] | None = None) -> int:
                 f"ruff check ({tp})",
                 ["ruff", "check", tp] + output_fmt + ignore_flag + exclude_args,
                 mode,
-                via="uv",
+                via="uvx",
+                spec=ruff_spec,
             )
 
     # Own mode, not ruff check's: sharing the key would force a project to relax
@@ -475,7 +480,8 @@ def run(config: CIConfig, extra_env: dict[str, str] | None = None) -> int:
         "ruff format",
         _build_ruff_format_cmd(excludes, extend_exclude=format_extend_exclude),
         resolve_tool_mode("ruff_format", config, language="python"),
-        via="uv",
+        via="uvx",
+        spec=ruff_spec,
         hint=_RUFF_FORMAT_MASK_HINT,
     )
 
@@ -485,7 +491,7 @@ def run(config: CIConfig, extra_env: dict[str, str] | None = None) -> int:
         ["ty", "check"],
         resolve_tool_mode("ty", config, language="python"),
         via="uv-with",
-        spec=_ty_spec(),
+        spec=_tool_spec("ty"),
     )
 
     sources = get_python_source_paths(config)
@@ -499,7 +505,8 @@ def run(config: CIConfig, extra_env: dict[str, str] | None = None) -> int:
         ),
         resolve_tool_mode("ruff_security", config, language="python"),
         sources,
-        via="uv",
+        via="uvx",
+        spec=ruff_spec,
     )
 
     mode = resolve_tool_mode("pip_audit", config, language="python")
@@ -513,7 +520,7 @@ def run(config: CIConfig, extra_env: dict[str, str] | None = None) -> int:
         "D", sources, excludes, ruff_user_ignores, repo_ruff_ignores
     )
     had_failure |= not _run_source_tool(
-        "ruff docstrings", ruff_doc_cmd, mode, sources, via="uv"
+        "ruff docstrings", ruff_doc_cmd, mode, sources, via="uvx", spec=ruff_spec
     )
 
     mode = resolve_tool_mode("vulture", config, language="python")
