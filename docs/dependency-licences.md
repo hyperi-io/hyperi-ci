@@ -65,7 +65,7 @@ quality:
         reason: "third_party/miniz/LICENSE is the MIT text; the files carry no headers"
 ```
 
-Our own packages (dfe-schemas and the like declare BUSL-1.1, which the table holds for a human) take `licence: LicenseRef-HyperI` in an override. Package metadata claiming that id stays ask, so a squatted name cannot pass as ours. A per-repo `policy` block is no longer read and warns.
+Our own packages (dfe-schemas and the like declare BUSL-1.1, which the table holds for a human) take `licence: LicenseRef-HyperI` in an override. Package metadata claiming that id stays ask, so a squatted name cannot pass as ours. A Rust crate cargo fetched from a `hyperi-io` GitHub repo needs no override when it declares `LicenseRef-HyperI` or `LicenseRef-BUSL-1.1-HyperI`, because cargo records the source. The same licence on a crates.io crate stays ask, and a fork in the org is judged on the licence it carries. A per-repo `policy` block is no longer read and warns.
 
 `hyperi-ci licenses judge <licence> --mode <mode> --json`, run in the repo, prints the verdict an override naming that licence gets: `{licence, spdx, mode, verdict, obligations, rule, override_only, policy}`. `policy` is the digest `licenses.json` carries. `override_only` is true for a first-party id. A malformed override or an unknown mode exits 2.
 

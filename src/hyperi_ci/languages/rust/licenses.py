@@ -152,6 +152,22 @@ def licence_files(package: Mapping[str, Any]) -> list[Path]:
     return _crate_files(package, _LICENCE_PREFIXES)
 
 
+def from_our_repo(package: Mapping[str, Any], policy: Policy) -> bool:
+    """Return True when cargo fetched the crate from one of the policy's own repos.
+
+    Cargo records the source itself, so a crate can't claim one it lacks.
+    """
+    source = str(package.get("source") or "")
+    return any(
+        re.match(
+            rf"git\+(https://|ssh://git@){re.escape(org)}/[\w-][\w.-]*([?#]|$)",
+            source,
+            re.I,
+        )
+        for org in policy.first_party_repos
+    )
+
+
 def findings_for(
     packages: Sequence[Mapping[str, Any]],
     policy: Policy,
@@ -179,9 +195,12 @@ def findings_for(
             if raw:
                 # crates.io reads the legacy `MIT/Apache-2.0` form as an OR.
                 raw = _SLASH.sub(" OR ", str(raw))
+        ours = override is None and from_our_repo(package, policy)
         spdx, verdict, obligations, rule = judge(
-            raw, Mode.STATIC, policy, override=override is not None
+            raw, Mode.STATIC, policy, override=ours or override is not None
         )
+        if ours and rule == "first-party":
+            evidence = f"license, from {package['source']}"
         if rule == "undeclared":
             files = licence_files(package)
             if files:
