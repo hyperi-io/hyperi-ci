@@ -344,7 +344,9 @@ def warn_on_pin_drift(name: str) -> None:
     """Warn when the ``name`` on PATH is not the version ``versions.yaml`` pins.
 
     CI installs and asserts the pin, but a local run uses whatever is on PATH.
-    An absent tool is the missing-tool path's business and stays quiet here.
+    CI's pin comes from main and can be ahead of this release's, so there a
+    difference is logged as info. An absent tool is the missing-tool path's
+    business and stays quiet here.
     """
     exe = shutil.which(name)
     if exe is None:
@@ -354,8 +356,10 @@ def warn_on_pin_drift(name: str) -> None:
     if output is None:
         warn(f"  {name}: could not read the version of {exe} -- hyperi-ci pins {pin}")
         return
-    if not matches_pin(pin, output):
-        warn(
-            f"  {name}: {exe} reports '{output.splitlines()[0]}' but hyperi-ci "
-            f"pins {pin}, so this result can differ from CI's"
-        )
+    if matches_pin(pin, output):
+        return
+    found = f"  {name}: {exe} reports '{output.splitlines()[0]}'"
+    if is_ci():
+        info(f"{found}, the workflow's own pin, and this hyperi-ci pins {pin}")
+    else:
+        warn(f"{found} but hyperi-ci pins {pin}, so this result can differ from CI's")
