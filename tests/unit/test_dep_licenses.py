@@ -285,6 +285,15 @@ def test_overrides_need_name_licence_and_reason(raw):
         parse_overrides(raw)
 
 
+@pytest.mark.parametrize("word", ["license", "licence"])
+def test_both_spellings_of_an_answer_read(word):
+    entry = {word: "MIT", f"{word}_file": "vendor/LICENSE", "reason": "r"}
+    (override,) = parse_overrides([{"name": "x", **entry}])
+    assert (override.licence, override.licence_file) == ("MIT", "vendor/LICENSE")
+    (copied,) = vendored_licenses.parse_vendored([{"path": "vendor", **entry}])
+    assert copied.licence == "MIT"
+
+
 def test_golden_lgpl_with_no_metadata_asks_and_quotes_the_licence_file(policy):
     findings = findings_for(
         [_GOLDEN_LGPL], {"pysigma-backend-clickhouse": "1.1.1"}, policy, []

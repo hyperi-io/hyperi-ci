@@ -148,7 +148,7 @@ def ensure_pm_available(pm: str, project_dir: Path | None = None) -> bool:
     if user_dir.is_dir():
         os.environ["PATH"] = str(user_dir) + os.pathsep + os.environ.get("PATH", "")
         found = shutil.which(pm)
-        if found and (not pinned or found.startswith(str(user_dir))):
+        if found and (not pinned or Path(found).is_relative_to(user_dir)):
             info(f"  {pm} found in {user_dir}")
             return True
 

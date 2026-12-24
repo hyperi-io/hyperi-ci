@@ -374,7 +374,7 @@ def packaged_label_manifest(monkeypatch: pytest.MonkeyPatch) -> None:
     Every label function would otherwise ask the real org's `.github` repo. A
     test of the lookup sets the path back and serves GitHub's answers itself.
     """
-    monkeypatch.setenv("HYPERCI_ISSUES_LABELS_PATH", "")
+    monkeypatch.setenv("HYPERCI_ISSUES_LABELS_PATH", '""')
     # A config cached by an earlier test predates the variable.
     monkeypatch.setattr(config, "_config_cache", None)
     labels._read_org.cache_clear()

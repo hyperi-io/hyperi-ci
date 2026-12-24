@@ -118,7 +118,7 @@ flowchart LR
 
 *Figure 3. L4 Detail -- Config cascade.* Up: L2 Services -- hyperi-ci split.
 
-`load_config()` in `config.py` builds it from the bottom up: shipped defaults, then the project file, then `HYPERCI_*` variables. A variable maps to a key path by splitting on `_`, so `HYPERCI_QUALITY_PYTHON_RUFF` sets `quality.python.ruff`. CLI flags such as `check --strict` work by exporting a `HYPERCI_*` variable.
+`load_config()` in `config.py` builds it from the bottom up: shipped defaults, then the project file, then `HYPERCI_*` variables. `__` separates the keys in a variable's name, so `HYPERCI_TEST__MIN_COVERAGE` sets `test.min_coverage`. A name with no `__` splits on every `_`, so `HYPERCI_QUALITY_PYTHON_RUFF` still sets `quality.python.ruff`. An empty variable counts as unset, and `'""'` sets an empty string. CLI flags such as `check --strict` work by exporting a `HYPERCI_*` variable.
 
 A key `defaults.yaml` ships as a mapping takes only a mapping in the project file. Left empty (`release:`) it warns and the shipped mapping applies. Any other value (`release: false`) fails the load and names the fix, here `release: {enabled: false}`, because read past, every key below it would keep its shipped default.
 
