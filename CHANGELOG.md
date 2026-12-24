@@ -3,6 +3,17 @@
 Rendered by CI and committed back at the end of a release -- do not edit by
 hand. Release notes also appear on the GitHub Releases page, one per tag.
 
+## [2.17.77](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.76...v2.17.77) (2026-12-24)
+
+### Bug Fixes
+
+* **ci:** read the right release in the interface gate ([06a8ffe](https://github.com/hyperi-io/hyperi-ci/commit/06a8ffe4dcf90ec89815f29410e0c4f1f9aa703a))
+* **config:** let an env variable name a key with an underscore ([0d9fa19](https://github.com/hyperi-io/hyperi-ci/commit/0d9fa1951e80a57a7fd1656fc03c74f6f619cbee))
+* **deps:** drop the Intel macOS sccache and protoc ([4eaa6e8](https://github.com/hyperi-io/hyperi-ci/commit/4eaa6e83bfc7079fccf2141dca038343584760f9))
+* **quality:** run opt-in clippy on beta Rust on scheduled runs ([e3049a4](https://github.com/hyperi-io/hyperi-ci/commit/e3049a4d15f424a8dd4aedb05846f8ed022e1e61))
+* **quality:** stop warning about CI's own tool pins ([46f96ac](https://github.com/hyperi-io/hyperi-ci/commit/46f96ace272f591d72b5bb8004b3b764ace2c841))
+* **tls:** use scalo's public-web profile for fetches ([709016a](https://github.com/hyperi-io/hyperi-ci/commit/709016ae4214ca6d05a9874b01006fc6f15de21b))
+
 ## [2.17.76](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.75...v2.17.76) (2026-12-24)
 
 ### Bug Fixes
