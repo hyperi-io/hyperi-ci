@@ -202,6 +202,7 @@ hyperi-ci refuses to report success from a rule-less scan: `blocking` fails the 
 - A local `hyperi-ci check` reads `~/.config/hyperi-ci/blocked-words`.
 - With no list (a fork PR, or a caller not passing the secret) no scan runs, and CI warns.
 - A finding prints the file and line, the commit or the PR field, never the word.
+- On a public repo the CI log gives only the number of places, because a file and line would lead any reader to the word. To see them, put the list in `~/.config/hyperi-ci/blocked-words` and run `hyperi-ci check --quick` in a clone. A local run can't see the PR title or body, so read those too.
 - A `quality.ignore` entry with `tool: blocked-words` leaves a path out of the file scan, such as test data copied from another project. Its `id` is the repo-relative path and its `reason` is required. Commit messages and PR text are still scanned.
 - PR text is read from the event that started the run, so a title edit after that is checked on the next push.
 
