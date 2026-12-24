@@ -109,6 +109,7 @@ class Policy:
         exceptions: ``WITH`` exceptions that clear their base licence.
         obligations: SPDX id prefix to what ships beyond the notice.
         digest: sha256 of the table, so a citation names the table it used.
+        first_party_repos: ``host/org`` prefixes our own repos are under.
 
     """
 
@@ -117,6 +118,7 @@ class Policy:
     exceptions: frozenset[str]
     obligations: Mapping[str, tuple[str, ...]]
     digest: str
+    first_party_repos: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -177,6 +179,7 @@ def load_policy(path: Path | None = None) -> Policy:
         exceptions=frozenset(str(e) for e in raw.get("exceptions") or ()),
         obligations={k: tuple(v) for k, v in (raw.get("obligations") or {}).items()},
         digest=hashlib.sha256(text.encode("utf-8")).hexdigest(),
+        first_party_repos=tuple(raw.get("first_party_repos") or ()),
     )
 
 
@@ -339,8 +342,8 @@ def judge(
             trove classifier name, or several joined with ``"; "``.
         mode: How the dependency reaches what ships.
         policy: The licence table.
-        override: The licence came from a repo override, the only way a
-            first-party id is ok.
+        override: The licence came from a repo override, or the package's
+            source is our own. Only then is a first-party id ok.
 
     Returns:
         ``(spdx, verdict, obligations, rule)``.
@@ -365,7 +368,7 @@ def judge_override(licence: str, mode: Mode, policy: Policy) -> dict[str, Any]:
 
     The answer carries the policy digest, so a caller can tie it to the
     licenses.json report it overrides. ``override_only`` marks a
-    first-party id, ok only because an override named it.
+    first-party id, which package metadata alone can't clear.
     """
     spdx, verdict, obligations, rule = judge(licence, mode, policy, override=True)
     return {

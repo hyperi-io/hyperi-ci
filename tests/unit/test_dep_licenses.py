@@ -265,7 +265,8 @@ def test_the_digest_covers_the_whole_table(tmp_path, policy):
     table = tmp_path / "licensing.yaml"
     text = POLICY_PATH.read_text(encoding="utf-8")
     table.write_text(
-        text.replace("first_party: [LicenseRef-HyperI]", ""), encoding="utf-8"
+        text.replace("first_party: [LicenseRef-HyperI, ", "first_party: ["),
+        encoding="utf-8",
     )
     assert load_policy(table).digest != policy.digest
 
@@ -843,6 +844,53 @@ def test_legacy_slash_crate_licence_reads_as_or(policy, declared, spdx, verdict)
     crate = {"name": "core_detect", "version": "1.0.0", "license": declared}
     (finding,) = rust_licenses.findings_for([crate], policy, [])
     assert (finding.spdx, finding.verdict) == (spdx, verdict)
+
+
+_OURS = "git+https://github.com/hyperi-io/"
+
+
+@pytest.mark.parametrize(
+    ("source", "licence", "rule"),
+    [
+        (f"{_OURS}app?branch=main#1df8", "LicenseRef-BUSL-1.1-HyperI", "first-party"),
+        (f"{_OURS}app.git#1df8", "LicenseRef-HyperI", "first-party"),
+        (
+            "git+ssh://git@github.com/hyperi-io/app#1df8",
+            "LicenseRef-BUSL-1.1-HyperI",
+            "first-party",
+        ),
+        # A fork in the org keeps its own licence's answer.
+        (f"{_OURS}app#1df8", "GPL-3.0-only", "poisons"),
+        (f"{_OURS}app#1df8", "BUSL-1.1", "human"),
+        (f"{_OURS}app#1df8", None, "undeclared"),
+        # Anyone can publish a crate declaring our licence.
+        (
+            "registry+https://github.com/rust-lang/crates.io-index",
+            "LicenseRef-BUSL-1.1-HyperI",
+            "override-only",
+        ),
+        (None, "LicenseRef-BUSL-1.1-HyperI", "override-only"),
+        *(
+            (f"git+{url}#1df8", "LicenseRef-BUSL-1.1-HyperI", "override-only")
+            for url in (
+                "https://github.com/hyperi-io-x/app",
+                "https://github.com/hyperi-io/../x/app",
+                "https://github.com/x/hyperi-io/app",
+                "https://github.com.x.io/hyperi-io/app",
+                "https://x.io/?github.com/hyperi-io/app",
+            )
+        ),
+    ],
+)
+def test_a_crate_is_ours_by_its_source_and_licence(
+    tmp_path, policy, source, licence, rule
+):
+    crate = _crate(tmp_path, "dfe-core", licence) | {"source": source}
+    (finding,) = rust_licenses.findings_for([crate], policy, [])
+    assert finding.rule == rule
+    assert (source is not None and source in finding.evidence) == (
+        rule == "first-party"
+    )
 
 
 def test_rust_notices_carry_crate_licence_and_notice_files(policy, rust_metadata):
