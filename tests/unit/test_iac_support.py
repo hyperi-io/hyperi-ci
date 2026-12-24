@@ -273,19 +273,26 @@ class TestIacToolInstall:
         monkeypatch.setattr(native_tools.shutil, "which", lambda n: f"/usr/bin/{n}")
         assert native_tools.ci_binary("tofu") == "/usr/bin/tofu"
 
-    def test_ci_binary_installs_nothing_off_ci(
+    def test_ci_binary_installs_nothing_off_linux(
         self, monkeypatch: pytest.MonkeyPatch, linux_amd64: dict
     ) -> None:
-        _not_ci(monkeypatch)
+        monkeypatch.setattr(native_tools, "_linux_arch", lambda: None)
         monkeypatch.setattr(native_tools.shutil, "which", lambda n: None)
         assert native_tools.ci_binary("tofu") is None
         assert linux_amd64["urls"] == []
 
-    def test_ci_binary_installs_the_pin_in_ci(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, linux_amd64: dict
+    @pytest.mark.parametrize("ci", [True, False], ids=["ci", "local"])
+    def test_ci_binary_installs_the_pin(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        linux_amd64: dict,
+        ci: bool,
     ) -> None:
         linux_amd64["payload"] = _targz("tofu")
-        monkeypatch.setenv("CI", "true")
+        _not_ci(monkeypatch)
+        if ci:
+            monkeypatch.setenv("CI", "true")
         monkeypatch.setenv("PATH", os.environ.get("PATH", ""))
         monkeypatch.setattr(native_tools.shutil, "which", lambda n: None)
         real_install = native_tools.install_tool

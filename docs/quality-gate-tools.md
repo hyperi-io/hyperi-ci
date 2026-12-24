@@ -278,7 +278,7 @@ Guardrails:
 - Every tool call times out at `iac.timeout_seconds` (600), kills the tool's whole process group, and fails a blocking gate.
 - Checkov, ansible-lint and yamllint run under an `RLIMIT_AS` of `iac.memory_limit_mb` (4096). The Go binaries do not, since they reserve more address space than they use.
 - Nothing plans, applies, installs a chart or starts a cluster.
-- A missing tool warn-skips locally and fails a blocking gate in CI, where helm, tofu and kustomize are fetched at the versions pinned in `versions.yaml`.
+- On Linux a missing helm, tofu or kustomize is fetched at its `versions.yaml` pin. Any other missing tool warn-skips locally and fails a blocking gate in CI.
 
 ## Advisory (non-blocking) checks
 

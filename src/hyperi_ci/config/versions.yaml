@@ -443,6 +443,9 @@ tools:
     version: "2.16"
     pypi: vulture
     pin: .github/workflows/ci.yml
+  ruff:
+    version: "0.17.8"
+    pypi: ruff
   ty:
     version: "1.4.0"
     pypi: ty

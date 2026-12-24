@@ -12,7 +12,7 @@ import pytest
 import yaml
 from typer.testing import CliRunner
 
-from hyperi_ci import common, dispatch
+from hyperi_ci import common, dispatch, tools
 from hyperi_ci import config as config_module
 from hyperi_ci.cli import app
 from hyperi_ci.config import CIConfig
@@ -180,6 +180,27 @@ class TestProjectDirReachesTheHandlers:
         result = CliRunner().invoke(app, ["check", "-C", "proj"])
         assert result.exit_code == 0, result.output
         assert seen == [project.resolve(), project.resolve()]
+
+    @pytest.mark.parametrize("rc", [0, 1], ids=["passes", "fails"])
+    def test_check_ends_by_naming_what_could_not_run(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, rc: int
+    ) -> None:
+        monkeypatch.setattr(tools, "_NOT_RUN", [])
+        monkeypatch.setattr(tools, "_TURNED_OFF", set())
+
+        def _stage(_stage: str, **_kwargs: object) -> int:
+            tools.note_not_run("lychee")
+            tools.note_not_run("semgrep", turned_off=True)
+            return rc
+
+        said: list[str] = []
+        monkeypatch.setattr("hyperi_ci.cli.run_stage", _stage)
+        monkeypatch.setattr(common, "warn", said.append)
+        result = CliRunner().invoke(app, ["check", "-C", str(tmp_path)])
+        assert result.exit_code == rc, result.output
+        assert len(said) == 1
+        assert "lychee" in said[0]
+        assert "semgrep" not in said[0]
 
 
 class TestAnOwedReasonFailsTheStage:

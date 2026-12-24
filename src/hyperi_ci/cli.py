@@ -33,6 +33,7 @@ from hyperi_ci.dispatch import VALID_STAGES, run_stage
 from hyperi_ci.languages.tiering import TIER_EXPORT_ENV, SuiteTier
 from hyperi_ci.memory_scope import run_in_memory_scope
 from hyperi_ci.stamp import SKIP_STAMP_CMD_ENV
+from hyperi_ci.tools import could_not_run
 from hyperi_ci.version_source import build_version
 
 app = typer.Typer(
@@ -293,12 +294,25 @@ def check(
         scoped_rc = run_in_memory_scope()
         if scoped_rc is not None:
             raise typer.Exit(scoped_rc)
+        rc = 0
         for stage in stages:
             rc = run_stage(stage, project_dir=dir_path, local=True)
             if rc != 0:
-                raise typer.Exit(rc)
+                break
+        _name_unchecked()
 
-    raise typer.Exit(0)
+    raise typer.Exit(rc)
+
+
+def _name_unchecked() -> None:
+    """End a local check by naming what could not run here."""
+    from hyperi_ci.common import warn
+
+    if names := could_not_run():
+        warn(
+            f"Not checked here, so CI can still fail on them: {', '.join(names)}. "
+            "The install lines are above."
+        )
 
 
 _SARIF_HELP = (

@@ -28,6 +28,7 @@ from hyperi_ci.languages.python.quality import (
     _build_ruff_format_cmd,
     _build_ruff_select_cmd,
     _repo_ruff_ignores,
+    _tool_spec,
 )
 from hyperi_ci.languages.quality_common import run_gate_tool
 from hyperi_ci.quality.ignores import IgnoreEntry
@@ -118,7 +119,8 @@ class TestTyCommand:
         version = expected or tool_version("ty")
         argvs = [json.loads(line) for line in calls.read_text().splitlines()]
         assert [argv for argv in argvs if "ty" in argv] == [
-            ["uv", "run", "--with", f"ty=={version}", "--", "ty", "check"]
+            ["uv", "run", "--all-extras", "--with", f"ty=={version}"]
+            + ["--", "ty", "check"]
         ]
 
 
@@ -374,13 +376,13 @@ class TestEachPassResolvesAsIntended:
     @pytest.mark.parametrize(
         ("name", "via"),
         [
-            ("ruff check (src)", "uv"),
-            ("ruff check (tests/)", "uv"),
-            ("ruff format", "uv"),
+            ("ruff check (src)", "uvx"),
+            ("ruff check (tests/)", "uvx"),
+            ("ruff format", "uvx"),
             ("ty", "uv-with"),
-            ("ruff security", "uv"),
+            ("ruff security", "uvx"),
             ("pip-audit", "uv"),
-            ("ruff docstrings", "uv"),
+            ("ruff docstrings", "uvx"),
             ("vulture", "uvx"),
         ],
     )
@@ -388,6 +390,16 @@ class TestEachPassResolvesAsIntended:
         passes = _passes(monkeypatch, {})
         assert name in passes, sorted(passes)
         assert passes[name][2] == via
+
+    def test_ruff_runs_at_the_version_the_repo_locks(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.chdir(tmp_path)
+        assert _tool_spec("ruff") == f"ruff=={tool_version('ruff')}"
+        (tmp_path / "uv.lock").write_text(
+            '[[package]]\nname = "ruff"\nversion = "0.16.1"\n', encoding="utf-8"
+        )
+        assert _tool_spec("ruff") == "ruff==0.16.1"
 
 
 class TestRuffFormatBelowTheFlagVersion:
