@@ -256,6 +256,16 @@ def _parse_env_value(value: str) -> Any:
         return value
 
 
+def _env_path(name: str) -> list[str]:
+    """Return the config path a ``HYPERCI_*`` variable names.
+
+    ``__`` separates keys, so a key may hold an underscore. A name with no
+    ``__`` splits on every ``_``, the older form.
+    """
+    rest = name.removeprefix("HYPERCI_").lower()
+    return rest.split("__" if "__" in rest else "_")
+
+
 def _set_nested(config: dict, path: list[str], value: Any) -> None:
     """Set a nested configuration value by path segments."""
     if len(path) == 1:
@@ -407,8 +417,9 @@ def load_config(
             config = merge_deep(config, folded)
 
     for key, value in os.environ.items():
-        if key.startswith("HYPERCI_"):
-            path = key[8:].lower().split("_")
+        # A workflow sets a variable to "" when its input or org variable is unset.
+        if key.startswith("HYPERCI_") and value:
+            path = _env_path(key)
             # Env beats the file, so a legacy path is rewritten, not folded
             # (folding lets the canonical side win).
             if path and path[0] == LEGACY_CONFIG_NAMESPACE:

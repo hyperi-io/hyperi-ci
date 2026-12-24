@@ -183,11 +183,18 @@ def load_policy(path: Path | None = None) -> Policy:
     )
 
 
+def spelled(entry: Mapping[str, Any], key: str) -> str:
+    """Return ``entry[key]`` stripped, reading the older ``licence`` spelling too."""
+    return str(
+        entry.get(key) or entry.get(key.replace("license", "licence")) or ""
+    ).strip()
+
+
 def parse_overrides(raw: Iterable[Any] | None) -> list[Override]:
     """Parse ``quality.dep_licenses.overrides`` from .hyperi-ci.yaml.
 
     Raises:
-        PolicyError: An entry lacks a name, licence or reason.
+        PolicyError: An entry lacks a name, license or reason.
 
     """
     overrides = []
@@ -195,14 +202,14 @@ def parse_overrides(raw: Iterable[Any] | None) -> list[Override]:
         if not isinstance(entry, Mapping):
             raise PolicyError("dep_licenses.overrides: each entry must be a mapping")
         name, licence, reason = (
-            str(entry.get(key) or "").strip() for key in ("name", "licence", "reason")
+            spelled(entry, key) for key in ("name", "license", "reason")
         )
         if not (name and licence and reason):
             raise PolicyError(
-                f"dep_licenses.overrides: {entry!r} needs name, licence and reason"
+                f"dep_licenses.overrides: {entry!r} needs name, license and reason"
             )
         version = entry.get("version")
-        licence_file = str(entry.get("licence_file") or "").strip() or None
+        licence_file = spelled(entry, "license_file") or None
         overrides.append(
             Override(
                 name, licence, reason, str(version) if version else None, licence_file
@@ -573,7 +580,7 @@ def finish(
     return fail(
         f"  dep licences: {len(held)} dependencies poison the licence or need a "
         "human answer. Answer a package in quality.dep_licenses.overrides (name, "
-        "licence, reason), a copied-in file with its vendored entry's licence and "
+        "license, reason), a copied-in file with its vendored entry's license and "
         "reason.",
         mode,
     )

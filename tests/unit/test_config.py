@@ -151,6 +151,34 @@ class TestLoadConfig:
         config = load_config(reload=True, project_dir=tmp_path)
         assert config.get("language") == "golang"
 
+    @pytest.mark.parametrize(
+        ("name", "value", "key", "expected"),
+        [
+            ("HYPERCI_TEST__MIN_COVERAGE", "55", "test.min_coverage", 55),
+            ("HYPERCI_QUALITY__PYTHON__RUFF", "warn", "quality.python.ruff", "warn"),
+            ("HYPERCI_QUALITY_PYTHON_RUFF", "warn", "quality.python.ruff", "warn"),
+            ("HYPERCI_PUBLISH__CHANNEL", "beta", "release.channel", "beta"),
+            ("HYPERCI_TEST__MIN_COVERAGE", "", "test.min_coverage", 80),
+            ("HYPERCI_RELEASE_CHANNEL", "", "release.channel", "release"),
+            ("HYPERCI_ISSUES_LABELS_PATH", '""', "issues.labels.path", ""),
+        ],
+    )
+    def test_env_var_names_a_key_path(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        name: str,
+        value: str,
+        key: str,
+        expected: object,
+    ) -> None:
+        """``__`` keeps an underscore in a key, and an empty value is unset."""
+        for var in [n for n in os.environ if n.startswith("HYPERCI_")]:
+            monkeypatch.delenv(var)
+        monkeypatch.setenv(name, value)
+        config = load_config(reload=True, project_dir=tmp_path)
+        assert config.setting(key) == expected
+
     def test_go_default_targets_are_linux_and_darwin(self, tmp_path: Path) -> None:
         """Go builds Linux and macOS by default."""
         import hyperi_ci.config as cfg_mod
