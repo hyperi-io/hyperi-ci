@@ -20,7 +20,6 @@ import json
 import os
 import re
 import time
-import urllib.error
 import urllib.request
 import uuid
 from collections.abc import Iterable, Mapping, Sequence
@@ -29,7 +28,18 @@ from pathlib import Path
 
 import yaml
 
-from hyperi_ci.common import error, info, run_cmd, success, warn
+from hyperi_ci.common import (
+    URL_ATTEMPTS,
+    URL_ERRORS,
+    backoff,
+    error,
+    info,
+    run_cmd,
+    status_is_final,
+    success,
+    url_read,
+    warn,
+)
 from hyperi_ci.config import OrgConfig
 
 _DOCKER_HUB_HOSTS = ("docker.io/", "index.docker.io/", "registry-1.docker.io/")
@@ -244,34 +254,24 @@ def scan_tree(root: Path, patterns: Sequence[AnnotationPattern]) -> set[Pin]:
     return pins
 
 
-def load_patterns(org: OrgConfig, *, attempts: int = 3) -> list[AnnotationPattern]:
+def load_patterns(org: OrgConfig) -> list[AnnotationPattern]:
     """The shared Renovate regex managers, or none when the config is unreachable."""
-    for attempt in range(1, attempts + 1):
-        try:
-            url = org.mirror_renovate_config
-            # nosemgrep: dynamic-urllib-use-detected -- the https URL comes from the packaged org.yaml
-            with urllib.request.urlopen(url, timeout=20) as resp:  # noqa: S310
-                return renovate_patterns(json.load(resp))
-        except (urllib.error.URLError, TimeoutError, ValueError) as exc:
-            if attempt == attempts:
-                warn(
-                    f"::warning::Renovate config unreadable ({exc}): annotated "
-                    "pins go unchecked, literal and FROM references still count"
-                )
-            else:
-                time.sleep(2 * attempt)
-    return []
+    request = urllib.request.Request(org.mirror_renovate_config)  # noqa: S310
+    try:
+        return renovate_patterns(json.loads(url_read(request, timeout=20)))
+    except (*URL_ERRORS, ValueError) as exc:
+        warn(
+            f"::warning::Renovate config unreadable ({exc}): annotated "
+            "pins go unchecked, literal and FROM references still count"
+        )
+        return []
 
 
-def is_mirrored(pin: Pin, prefix: str) -> bool:
-    """Whether the mirror serves ``pin``, asked anonymously.
+def _manifest_status(pin: Pin, prefix: str) -> int:
+    """GHCR's status for ``pin``'s manifest, or for the token when it grants none.
 
     http.client follows no redirect, so the bearer token never leaves the
     registry.
-
-    Raises:
-        MirrorError: GHCR answered with anything but present or absent, or
-            could not be reached.
     """
     registry, _, path = prefix.partition("/")
     repository = f"{path}/{pin.name}"
@@ -283,22 +283,50 @@ def is_mirrored(pin: Pin, prefix: str) -> bool:
         body = resp.read()
         # GHCR refuses an anonymous token for a package that does not exist.
         if resp.status in (401, 403, 404):
-            return False
-        token = json.loads(body).get("token") if resp.status == 200 else None
+            return 404
+        if resp.status != 200:
+            return resp.status
+        token = json.loads(body).get("token")
         if not token:
-            raise MirrorError(f"{registry} token for {repository}: HTTP {resp.status}")
+            raise ValueError(f"no token in the reply from {registry}")
         headers = {"Authorization": f"Bearer {token}", "Accept": _MANIFEST_TYPES}
         ref = pin.digest or pin.tag
         conn.request("HEAD", f"/v2/{repository}/manifests/{ref}", headers=headers)
         resp = conn.getresponse()
         resp.read()
-    except (OSError, http.client.HTTPException, ValueError) as exc:
-        raise MirrorError(f"{pin.mirrored(prefix)}: {exc}") from exc
+        return resp.status
     finally:
         conn.close()
-    if resp.status in (200, 404):
-        return resp.status == 200
-    raise MirrorError(f"{pin.mirrored(prefix)}: HTTP {resp.status}")
+
+
+def is_mirrored(pin: Pin, prefix: str) -> bool:
+    """Whether the mirror serves ``pin``, asked anonymously.
+
+    A dropped connection, a 5xx, 408 or 429 is asked again, up to
+    ``URL_ATTEMPTS`` times in all.
+
+    Raises:
+        MirrorError: GHCR answered with anything but present or absent, or
+            could not be reached.
+    """
+    attempt = 0
+    while True:
+        attempt += 1
+        final = attempt == URL_ATTEMPTS
+        try:
+            status = _manifest_status(pin, prefix)
+        except (*URL_ERRORS, ValueError) as exc:
+            reason = str(exc) or type(exc).__name__
+        else:
+            if status in (200, 404):
+                return status == 200
+            reason = f"HTTP {status}"
+            final = final or status_is_final(status)
+        if final:
+            raise MirrorError(f"{pin.mirrored(prefix)}: {reason}")
+        delay = backoff(attempt)
+        info(f"{pin.mirrored(prefix)}: {reason}, retrying in {delay:.1f}s")
+        time.sleep(delay)
 
 
 def parse_pins(payload: str) -> list[Pin]:
@@ -420,7 +448,7 @@ def _missing(pins: Iterable[Pin], prefix: str) -> list[Pin]:
             if not is_mirrored(pin, prefix):
                 missing.append(pin)
         except MirrorError as exc:
-            warn(f"::warning::could not check {pin.mirrored(prefix)}: {exc}")
+            warn(f"::warning::could not check {exc}")
     return missing
 
 
