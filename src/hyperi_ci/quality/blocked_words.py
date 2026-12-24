@@ -123,6 +123,13 @@ def may_show_places(payload: dict) -> bool:
     return (payload.get("repository") or {}).get("private") is True
 
 
+def _from_fork(payload: dict) -> bool:
+    """Return True for a fork's own run, or a pull request from one."""
+    head = (payload.get("pull_request") or {}).get("head") or {}
+    repos = (payload.get("repository"), head.get("repo"))
+    return any((repo or {}).get("fork") is True for repo in repos)
+
+
 def run(config: CIConfig, *, root: Path | None = None) -> int:
     """Scan files, commit messages and PR text, and return the exit code.
 
@@ -137,9 +144,10 @@ def run(config: CIConfig, *, root: Path | None = None) -> int:
         return 0
 
     words = load_words()
+    payload = event_payload()
     if not words:
-        # A fork PR gets no secrets, and a caller may not pass this one yet.
-        (warn if is_ci() else info)(
+        # A fork gets no secrets, and a contributor can't act on a warning.
+        (warn if is_ci() and not _from_fork(payload) else info)(
             f"  blocked-words: no list ({ENV_VAR} is unset), so no scan ran. "
             f"Locally, put one entry per line in {LOCAL_FILE_SHOWN}."
         )
@@ -151,7 +159,6 @@ def run(config: CIConfig, *, root: Path | None = None) -> int:
         info(f"  blocked-words: {entry.id} not scanned ({entry.reason})")
     # A fork's upstream-sync merge brings history it does not own.
     commits, _resolved = commits_in_range(first_parent=check_fork(root).fork)
-    payload = event_payload()
     hits = [
         *scan_files(words, root, [e.id for e in ignored]),
         *(f"commit {sha}" for sha in scan_messages(commits, words)),

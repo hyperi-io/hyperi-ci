@@ -227,6 +227,7 @@ def _gate_run(
     from_head: str = "",
     bump: str = "auto",
     private: str = "false",
+    fork: str = "false",
     env: dict[str, str] | None = None,
     returncode: int = 0,
 ) -> tuple[dict[str, str], str]:
@@ -239,6 +240,7 @@ def _gate_run(
             "inputs.from-head": from_head,
             "inputs.bump": bump,
             "github.event.repository.private": private,
+            "github.event.repository.fork": fork,
         },
         repo,
         env=env,
@@ -327,6 +329,27 @@ class TestAScheduledRun:
 
     def test_a_schedule_runs_full(self, released_head: Path) -> None:
         assert _tier("schedule", "false", "core", released_head)["test-tier"] == "full"
+
+
+class TestAContributorsFork:
+    """Syncing a fork can push our release commit, which must not release there."""
+
+    @pytest.mark.parametrize(
+        ("event", "config", "publishes"),
+        [
+            pytest.param("push", "", "false", id="sync"),
+            pytest.param("workflow_dispatch", "", "false", id="dispatch"),
+            pytest.param("push", "classification: product\n", "false", id="product"),
+            pytest.param("push", "classification: fork\n", "true", id="declared-fork"),
+        ],
+    )
+    def test_only_a_declared_fork_releases(
+        self, released_head: Path, event: str, config: str, publishes: str
+    ) -> None:
+        (released_head / ".hyperi-ci.yaml").write_text(config, encoding="utf-8")
+        outputs, stdout = _gate_run(event, released_head, from_head="true", fork="true")
+        assert outputs == {"will-publish": publishes}
+        assert ("tests and releases nothing" in stdout) is (publishes == "false")
 
 
 class TestAMergeQueueEntry:
@@ -1403,6 +1426,18 @@ class TestTheRunnersStep:
         )
         assert error in stdout
         assert stdout.count("::error") == 1
+
+    @pytest.mark.parametrize("fork", ["true", ""], ids=["fork-pr", "own-fork"])
+    def test_a_public_run_with_no_map_takes_free_runners(
+        self, tmp_path: Path, fork: str
+    ) -> None:
+        outputs, stdout = _runners(
+            runner_map="", mode="free", private="false", fork=fork, repo=tmp_path
+        )
+        labels = json.loads(outputs["runners"])
+        assert labels["default"] == "ubuntu-24.04"
+        assert labels["build-arm64"] == "ubuntu-24.04-arm"
+        assert "::error" not in stdout
 
     def test_a_billed_label_no_job_resolves_does_not_fail(self, tmp_path: Path) -> None:
         outputs, _ = _runners(override=json.dumps(_PAID_MAC), repo=tmp_path)

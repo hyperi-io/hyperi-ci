@@ -263,14 +263,16 @@ def _environ_profiles(
 ) -> tuple[RunnerProfile, ...] | None:
     """Return :func:`map_profiles` for the map in the environment.
 
-    None when the environment holds no usable map.
+    None when the environment holds no usable map. A free run without one has
+    the shipped public labels.
     """
     org_text = environ.get(runner_map_module.MAP_VARIABLE, "")
-    if not org_text.strip():
+    pool = "public" if environ.get(MODE_ENV) == "free" else "private"
+    if not org_text.strip() and pool == "private":
         return None
     override = environ.get(runner_map_module.OVERRIDE_VARIABLE, "")
     try:
-        merged, _ = runner_map_module.load(org_text, override)
+        merged, _ = runner_map_module.load(org_text, override, pool)
     except runner_map_module.RunnerMapError as exc:
         warn(f"  runner fit: {exc}")
         return None

@@ -268,3 +268,31 @@ def test_run_leaves_places_out_of_a_public_log(
     for hit in ("notes.txt:2", f"commit {sha}", "PR title names", "PR body names"):
         assert (hit in shown) is places_shown
     assert "4 place(s)" in shown
+
+
+@pytest.mark.parametrize(
+    ("payload", "warned"),
+    [
+        pytest.param({"repository": {"fork": False}}, True, id="our-repo"),
+        pytest.param({"repository": {"fork": True}}, False, id="a-fork"),
+        pytest.param(
+            {"pull_request": {"head": {"repo": {"fork": True}}}}, False, id="fork-pr"
+        ),
+        pytest.param(
+            {"pull_request": {"head": {"repo": None}}}, True, id="deleted-head-repo"
+        ),
+    ],
+)
+def test_a_missing_list_warns_only_where_it_can_be_set(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, payload: dict, warned: bool
+) -> None:
+    event = tmp_path / "event.json"
+    event.write_text(json.dumps(payload), encoding="utf-8")
+    monkeypatch.setenv("GITHUB_EVENT_PATH", str(event))
+    monkeypatch.delenv(bw.ENV_VAR, raising=False)
+    monkeypatch.setattr(bw, "LOCAL_FILE", tmp_path / "absent")
+    monkeypatch.setattr(bw, "is_ci", lambda: True)
+    said: list[str] = []
+    monkeypatch.setattr(bw, "warn", said.append)
+    assert bw.run(load_config(reload=True, project_dir=tmp_path), root=tmp_path) == 0
+    assert bool(said) is warned

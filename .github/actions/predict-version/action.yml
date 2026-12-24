@@ -231,13 +231,21 @@ runs:
         BUMP: ${{ inputs.bump }}
         CONFIG_PYTHON: ${{ steps.reader.outputs.python }}
         REPO_PRIVATE: ${{ github.event.repository.private }}
+        REPO_FORK: ${{ github.event.repository.fork }}
       run: |
         # Every publish passes the declared-classification check first. A
         # refusal fails Plan, so no tag, container or registry upload follows.
+        # Exit 3 is a contributor's fork, which validates and releases nothing.
         publish() {
+          local rc=0
           # The value is a command and its arguments, so it is split on purpose.
           # shellcheck disable=SC2086
-          $CONFIG_PYTHON "$GITHUB_ACTION_PATH/classification_gate.py" || exit 1
+          $CONFIG_PYTHON "$GITHUB_ACTION_PATH/classification_gate.py" || rc=$?
+          if [[ "$rc" == 3 ]]; then
+            echo "will-publish=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          [[ "$rc" == 0 ]] || exit 1
           echo "will-publish=true" >> "$GITHUB_OUTPUT"
         }
 

@@ -5,11 +5,15 @@
 #
 # License:   BUSL-1.1 - HYPERI PTY LIMITED
 # Copyright: (c) 2026 HYPERI PTY LIMITED
-"""Exit 1 when the repo's declared classification forbids publishing.
+"""Exit 1 when the declared classification forbids publishing, 3 on a contributor's fork.
 
 The gate step runs this before it writes ``will-publish=true``, so a refusal
 fails Plan and nothing is tagged, pushed or uploaded. The decision lives in
 ``src/hyperi_ci/classification.py``, loaded by path like ``fork_version.py``.
+
+``REPO_FORK`` carries ``github.event.repository.fork``. A fork that doesn't
+declare ``classification: fork`` is a contributor's copy. Syncing it can push a
+release commit, so exit 3 tells the gate to test it and release nothing.
 
 ``REPO_PRIVATE`` carries ``github.event.repository.private``. Any ``v*`` tag
 in the checkout counts as a prior release. A misspelt
@@ -29,6 +33,8 @@ from pathlib import Path
 _PACKAGE = Path(__file__).resolve().parents[3] / "src" / "hyperi_ci"
 
 _TITLE = "classification"
+
+VALIDATE_ONLY = 3
 
 
 def _load_package() -> None:
@@ -76,6 +82,13 @@ def run() -> int:
         print(
             f"::warning title={_TITLE}::{unreadable}, so a classification declared there is not seen"
         )
+    if os.environ.get("REPO_FORK", "") == "true" and resolution.value != "fork":
+        print(
+            f"::notice title={_TITLE}::This repo is a fork, so the run tests and "
+            "releases nothing. A fork that ships its own releases declares "
+            "`classification: fork` in .hyperi-ci.yaml."
+        )
+        return VALIDATE_ONLY
     refusal = publish_refusal(resolution, private, _released(workspace))
     if refusal:
         print(

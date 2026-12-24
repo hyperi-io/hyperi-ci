@@ -11,7 +11,8 @@
 with ``fromJSON``. The labels come from ``HYPERCI_RUNNERS`` merged with the
 repo's ``HYPERCI_RUNNERS_OVERRIDE`` (``src/hyperi_ci/runner_map.py``). A free
 run takes the ``public`` pool, every other run the ``private`` one. A pull
-request from a fork ignores the override.
+request from a fork ignores the override, and a free run with no map takes the
+shipped public labels.
 
 The step fails when the map is unusable. On a private repo without the
 override's ``allow_paid`` it also fails on a free run, and when a label this
@@ -59,7 +60,7 @@ def run() -> int:
     override = "" if fork_pr else os.environ.get("RUNNERS_OVERRIDE", "")
     os_targets = tuple(os.environ.get("OS_TARGETS", "").split())
     try:
-        runner_map, allow_paid = load(os.environ.get("RUNNERS", ""), override)
+        runner_map, allow_paid = load(os.environ.get("RUNNERS", ""), override, pool)
         labels = resolve(
             runner_map, pool, os.environ.get("RUNNER_LANGUAGE", ""), os_targets
         )

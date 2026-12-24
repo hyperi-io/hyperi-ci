@@ -2263,7 +2263,11 @@ _RUNNER_MAP = {
     "jobs": {"default": "small", "python": {"test": "medium"}},
 }
 
-_MAP = "fromJSON(vars.HYPERCI_RUNNERS || '{}')"
+# A `}}` in the default would close the expression in a parser that ignores quotes.
+_MAP = (
+    "fromJSON(vars.HYPERCI_RUNNERS || "
+    '\'{"public":{"linux-x64":{"light":"ubuntu-24.04"} } }\')'
+)
 _PLAN_RUNNERS = "fromJSON(needs.plan.outputs.runners || '{}')"
 
 
@@ -2370,9 +2374,49 @@ class TestRunnerSelection:
         )
         assert rendered == runner
 
-    def test_no_map_leaves_runs_on_empty(self) -> None:
-        # GitHub then fails the job at startup, unbilled, rather than guess.
-        assert _gh_render(self.PRE_PLAN_CHAIN, {}) is None
+    @pytest.mark.parametrize(
+        ("context", "runner"),
+        [
+            pytest.param(
+                {"github.event.pull_request.head.repo.fork": True},
+                "ubuntu-24.04",
+                id="fork-pr",
+            ),
+            pytest.param(
+                {"github.event.repository.visibility": "public"},
+                "ubuntu-24.04",
+                id="a-contributors-own-fork",
+            ),
+            # GitHub fails the job at startup, unbilled, rather than guess.
+            pytest.param(
+                {"github.event.repository.visibility": "private"}, None, id="private"
+            ),
+            pytest.param({}, None, id="no-payload-repo"),
+        ],
+    )
+    def test_no_map_runs_free_or_not_at_all(
+        self, context: dict[str, object], runner: str | None
+    ) -> None:
+        assert _gh_render(self.PRE_PLAN_CHAIN, context) == runner
+
+    def test_the_built_in_defaults_match_the_shipped_public_pool(self) -> None:
+        shipped = json.loads(
+            (
+                Path(__file__).resolve().parents[2]
+                / "src/hyperi_ci/config/runners.json"
+            ).read_text(encoding="utf-8")
+        )
+        found = set()
+        for path in (
+            Path(__file__).resolve().parents[2] / ".github" / "workflows"
+        ).glob("*.yml"):
+            text = path.read_text(encoding="utf-8")
+            for default in re.findall(r"vars\.HYPERCI_RUNNERS \|\| '([^']+)'", text):
+                assert "}}" not in default, path.name
+                for platform, sizes in json.loads(default).get("public", {}).items():
+                    found.add(platform)
+                    assert sizes == {"light": shipped["public"][platform]["light"]}
+        assert "linux-x64" in found
 
     @pytest.mark.parametrize("workflow_name", [*LANGUAGE_WORKFLOWS, "iac-ci.yml"])
     def test_the_call_override_is_declared(self, workflow_name: str) -> None:
