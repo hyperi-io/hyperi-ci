@@ -24,7 +24,8 @@ because GitHub bills it, unless the repo's override sets ``"allow_paid": true``.
 
 GitHub gives a pull request from a fork no variables, and a contributor's own
 fork has none, so a public run with no map takes the ``public`` pool of the
-shipped ``config/runners.json``. A private run with no map fails.
+shipped ``config/runners.json``. So does every run of a repo outside our org. A
+private run of ours with no map fails.
 
 Both are JSON, so a workflow expression reads them with ``fromJSON`` too. The
 predict-version composite loads this file by path, so it is stdlib only.
@@ -39,6 +40,10 @@ import re
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
+
+#: The org whose private repos never run on a billed GitHub runner. The
+#: composite has no YAML reader, so a test holds this to config/org.yaml.
+HOME_ORG = "hyperi-io"
 
 #: Org variable holding the map.
 MAP_VARIABLE = "HYPERCI_RUNNERS"
@@ -73,6 +78,11 @@ _GITHUB_HOSTED = re.compile(r"^(ubuntu|windows|macos)-(latest|\d)")
 
 class RunnerMapError(ValueError):
     """The runner map is missing, unreadable, or lacks an entry a job needs."""
+
+
+def outside_org(owner: str) -> bool:
+    """Return whether ``owner`` is a known GitHub account other than our org."""
+    return owner.strip().lower() not in ("", HOME_ORG)
 
 
 def _parse(text: str, name: str) -> dict[str, Any]:

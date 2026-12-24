@@ -1328,6 +1328,7 @@ def _runners(
     private: str = "true",
     os_targets: str = "",
     fork: str = "",
+    owner: str = "hyperi-io",
     repo: Path,
     returncode: int = 0,
 ) -> tuple[dict[str, str], str]:
@@ -1343,6 +1344,7 @@ def _runners(
             "steps.targets.outputs.os-targets": os_targets,
         },
         repo,
+        env={"GITHUB_REPOSITORY_OWNER": owner},
         returncode=returncode,
     )
 
@@ -1437,6 +1439,18 @@ class TestTheRunnersStep:
         labels = json.loads(outputs["runners"])
         assert labels["default"] == "ubuntu-24.04"
         assert labels["build-arm64"] == "ubuntu-24.04-arm"
+        assert "::error" not in stdout
+
+    @pytest.mark.parametrize(
+        "runner_map", ["", json.dumps(_MAP)], ids=["no-map", "own-map"]
+    )
+    def test_another_orgs_private_repo_may_pay_for_its_runners(
+        self, tmp_path: Path, runner_map: str
+    ) -> None:
+        outputs, stdout = _runners(
+            runner_map=runner_map, mode="free", owner="acme", repo=tmp_path
+        )
+        assert json.loads(outputs["runners"])["default"] == "ubuntu-24.04"
         assert "::error" not in stdout
 
     def test_a_billed_label_no_job_resolves_does_not_fail(self, tmp_path: Path) -> None:

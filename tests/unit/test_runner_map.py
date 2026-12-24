@@ -10,11 +10,14 @@ from typing import Any
 
 import pytest
 
+from hyperi_ci.config import load_org_config
 from hyperi_ci.runner_map import (
+    HOME_ORG,
     JOB_PLATFORMS,
     RunnerMapError,
     load,
     merge,
+    outside_org,
     paid_entries,
     paid_labels,
     resolve,
@@ -57,6 +60,18 @@ MAP: dict[str, Any] = {
 def test_an_unusable_map_fails_loudly(org: str, override: str, error: str) -> None:
     with pytest.raises(RunnerMapError, match=error):
         load(org, override)
+
+
+@pytest.mark.parametrize(
+    ("owner", "outside"),
+    [("", False), ("hyperi-io", False), ("HyperI-IO", False), ("acme", True)],
+)
+def test_only_a_known_other_account_is_outside_our_org(
+    monkeypatch: pytest.MonkeyPatch, owner: str, outside: bool
+) -> None:
+    monkeypatch.delenv("GITHUB_ORG", raising=False)
+    assert load_org_config(reload=True).github_org == HOME_ORG
+    assert outside_org(owner) is outside
 
 
 def test_a_public_run_with_no_map_takes_the_shipped_public_labels() -> None:

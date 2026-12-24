@@ -668,6 +668,7 @@ runs:
       env:
         REPO_VISIBILITY: ${{ github.event.repository.visibility }}
         FORK_PR: ${{ github.event.pull_request.head.repo.fork }}
+        RUNNERS: ${{ inputs.runners }}
         GITHUB_TOKEN: ${{ inputs.github-token }}
       run: python3 "$GITHUB_ACTION_PATH/runner_mode.py"
 

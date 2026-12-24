@@ -77,13 +77,17 @@ hyperi-ci runner sync           # write the file to the variable, visible to all
 
 Repo visibility picks the pool, and nothing else does. A public repo and a fork PR take `public`, a private or internal repo `private`. Plan resolves it once, in `predict-version`'s `runner_mode.py`, from the event payload, else the repositories API. A repo whose visibility can't be read runs private.
 
-Plan's `runner_labels.py` then resolves every job's label and hands them on as Plan's `runners` output, which the release tail takes as its `runners` input. Plan, Commit messages and Gate's fallback start before that output exists, so their `runs-on` reads `<pool>.linux-x64.light` itself, from the caller's `runners-override` input, else the map. With the map unset, a private run's `runs-on` is empty, and GitHub fails the job at startup without billing it.
+Plan's `runner_labels.py` then resolves every job's label and hands them on as Plan's `runners` output, which the release tail takes as its `runners` input. Plan, Commit messages and Gate's fallback start before that output exists, so their `runs-on` reads `<pool>.linux-x64.light` itself, from the caller's `runners-override` input, else the map. With the map unset, a private run of ours has an empty `runs-on`, and GitHub fails the job at startup without billing it.
 
 ### Contributors' forks
 
 GitHub gives a pull request from a fork no org variables or secrets, and a contributor's own fork has neither. A public run with no map takes the `public` labels hyperi-ci ships, so both run on GitHub's free runners.
 
 Syncing a fork can push our release commit to it. A run in a fork tests and releases nothing, unless the repo declares `classification: fork`.
+
+### Repos outside our org
+
+A repo in another account needs no runner map. Every run takes the `public` labels, a private repo's too, and GitHub bills that repo's owner for a private run. To use your own runners, set `HYPERCI_RUNNERS` to a map with both pools. The ban on billed runners covers our org alone.
 
 ### A workflow hyperi-ci doesn't generate
 

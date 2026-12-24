@@ -2282,7 +2282,9 @@ class TestRunnerSelection:
 
     POOL = (
         "(github.event.pull_request.head.repo.fork || "
-        "github.event.repository.visibility == 'public') && 'public' || 'private'"
+        "github.event.repository.visibility == 'public' || "
+        "(github.repository_owner != 'hyperi-io' && !vars.HYPERCI_RUNNERS)) "
+        "&& 'public' || 'private'"
     )
     PRE_PLAN = (
         f"fromJSON(inputs.runners-override || '{{}}')[{POOL}]['linux-x64'].light || "
@@ -2387,11 +2389,26 @@ class TestRunnerSelection:
                 "ubuntu-24.04",
                 id="a-contributors-own-fork",
             ),
-            # GitHub fails the job at startup, unbilled, rather than guess.
             pytest.param(
-                {"github.event.repository.visibility": "private"}, None, id="private"
+                {
+                    "github.event.repository.visibility": "private",
+                    "github.repository_owner": "acme",
+                },
+                "ubuntu-24.04",
+                id="another-orgs-private-repo",
             ),
-            pytest.param({}, None, id="no-payload-repo"),
+            # GitHub fails our job at startup, unbilled, rather than guess.
+            pytest.param(
+                {
+                    "github.event.repository.visibility": "private",
+                    "github.repository_owner": "hyperi-io",
+                },
+                None,
+                id="our-private-repo",
+            ),
+            pytest.param(
+                {"github.repository_owner": "hyperi-io"}, None, id="no-payload-repo"
+            ),
         ],
     )
     def test_no_map_runs_free_or_not_at_all(
