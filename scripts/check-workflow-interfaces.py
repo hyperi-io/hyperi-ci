@@ -287,7 +287,8 @@ def _tracked_files() -> list[Path]:
 
 def _last_release_tag() -> str | None:
     result = subprocess.run(
-        ["git", "describe", "--tags", "--abbrev=0"],
+        # The static-libs-* releases are tagged on main too.
+        ["git", "describe", "--tags", "--abbrev=0", "--match", "v[0-9]*"],
         capture_output=True,
         text=True,
         encoding="utf-8",
@@ -815,19 +816,32 @@ def cli_invocation_gaps(
 _PYPI_JSON = "https://pypi.org/pypi/hyperi-ci/json"
 
 
-def latest_release() -> tuple[str, str] | None:
-    """The version PyPI serves and the Python it requires, or None when unreachable.
+@dataclass(frozen=True, slots=True)
+class Release:
+    """One hyperi-ci release on PyPI, `wheel` being its URL and sha256."""
 
-    Asked of PyPI rather than left to uv's resolver, which answers from a
-    cached index: for some time after a release an unpinned `uvx --from
-    hyperi-ci` still runs the PREVIOUS version, even under `--refresh`. This
-    gate would then report a shipped subcommand as missing and block every PR.
+    version: str
+    requires_python: str
+    wheel: str
+
+
+def latest_release() -> Release | None:
+    """The release PyPI's JSON API serves, or None when unreachable.
+
+    The gate installs the wheel this names. PyPI caches the package index uv
+    reads apart from this API, so for minutes after a release the two can name
+    different versions, and `hyperi-ci==<this version>` then doesn't resolve.
     """
     try:
         body = url_read(urllib.request.Request(_PYPI_JSON), timeout=15)
-        info = json.loads(body)["info"]
-        return info["version"], info["requires_python"]
-    except (*URL_ERRORS, ValueError, KeyError):
+        data = json.loads(body)
+        wheel = next(f for f in data["urls"] if f["packagetype"] == "bdist_wheel")
+        return Release(
+            version=data["info"]["version"],
+            requires_python=data["info"]["requires_python"],
+            wheel=f"{wheel['url']}#sha256={wheel['digests']['sha256']}",
+        )
+    except (*URL_ERRORS, ValueError, KeyError, StopIteration):
         return None
 
 
@@ -910,14 +924,13 @@ def published_cli_options() -> dict[str, CommandOptions] | None:
     release = latest_release()
     if release is None:
         return None
-    version, requires_python = release
     result = subprocess.run(
         [
             "uvx",
             "--from",
-            f"hyperi-ci=={version}",
+            f"hyperi-ci @ {release.wheel}",
             "--python",
-            requires_python,
+            release.requires_python,
             "python",
             "-c",
             _DUMP_OPTIONS,
@@ -930,7 +943,7 @@ def published_cli_options() -> dict[str, CommandOptions] | None:
     )
     if result.returncode != 0:
         raise CliDumpError(
-            f"hyperi-ci {version} on Python {requires_python} exited "
+            f"hyperi-ci {release.version} on Python {release.requires_python} exited "
             f"{result.returncode}:\n{result.stderr.strip()}"
         )
     try:
