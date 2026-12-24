@@ -14,12 +14,15 @@ regresses vs the last release, so the break never reaches a consumer.
 """
 
 import importlib.util
+import json
 import subprocess
 import urllib.error
 from email.message import Message
 from pathlib import Path
 
 import pytest
+
+from tests.git_helpers import commit, git, init_repo
 
 # What the shared `fake_urlopen` fixture hands back: outcomes, URLs asked, sleeps.
 _Urlopen = tuple[list[Exception | bytes], list[str], list[float]]
@@ -466,19 +469,63 @@ class TestTheOptionTable:
             cwi.parse_option_table(text)
 
 
-_PYPI_BODY = b'{"info": {"version": "9.9.9", "requires_python": ">=3.99"}}'
+_PYPI_BODY = json.dumps(
+    {
+        "info": {"version": "9.9.9", "requires_python": ">=3.99"},
+        "urls": [
+            {
+                "packagetype": "sdist",
+                "url": "https://files.invalid/hyperi_ci-9.9.9.tar.gz",
+                "digests": {"sha256": "aa"},
+            },
+            {
+                "packagetype": "bdist_wheel",
+                "url": "https://files.invalid/hyperi_ci-9.9.9-py3-none-any.whl",
+                "digests": {"sha256": "bb"},
+            },
+        ],
+    }
+).encode()
+_RELEASE = cwi.Release(
+    version="9.9.9",
+    requires_python=">=3.99",
+    wheel="https://files.invalid/hyperi_ci-9.9.9-py3-none-any.whl#sha256=bb",
+)
+
+
+def test_the_baseline_is_the_last_release_not_the_nearest_tag(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    init_repo(tmp_path, seed=True)
+    git(tmp_path, "tag", "v1.2.3")
+    commit(tmp_path, "fix: later")
+    git(tmp_path, "tag", "static-libs-rdkafka1")
+    monkeypatch.setattr(cwi, "_ROOT", tmp_path)
+    assert cwi._last_release_tag() == "v1.2.3"
 
 
 class TestWhatCountsAsPublished:
-    """uv answers "what is the latest" from a cached index, PyPI does not."""
+    """PyPI's JSON API names the release, and its wheel is what gets installed."""
 
     def test_an_unreachable_pypi_returns_none(self, fake_urlopen: _Urlopen) -> None:
         """None is the skip path; a wrong version would fail a clean PR."""
         assert cwi.latest_release() is None
 
-    def test_a_malformed_payload_returns_none(self, fake_urlopen: _Urlopen) -> None:
+    @pytest.mark.parametrize(
+        "body",
+        [
+            pytest.param(b"{}", id="empty"),
+            pytest.param(
+                b'{"info": {"version": "9", "requires_python": ">=3"}, "urls": []}',
+                id="no-wheel",
+            ),
+        ],
+    )
+    def test_a_malformed_payload_returns_none(
+        self, fake_urlopen: _Urlopen, body: bytes
+    ) -> None:
         outcomes, _, _ = fake_urlopen
-        outcomes.append(b"{}")
+        outcomes.append(body)
         assert cwi.latest_release() is None
 
     def test_the_version_and_its_python_come_from_pypi(
@@ -486,7 +533,7 @@ class TestWhatCountsAsPublished:
     ) -> None:
         outcomes, _, _ = fake_urlopen
         outcomes.append(_PYPI_BODY)
-        assert cwi.latest_release() == ("9.9.9", ">=3.99")
+        assert cwi.latest_release() == _RELEASE
 
     def test_one_5xx_is_retried_not_skipped(self, fake_urlopen: _Urlopen) -> None:
         """A single PyPI 503 must not turn the gate into a skip."""
@@ -495,7 +542,7 @@ class TestWhatCountsAsPublished:
             urllib.error.HTTPError(cwi._PYPI_JSON, 503, "busy", Message(), None)
         )
         outcomes.append(_PYPI_BODY)
-        assert cwi.latest_release() == ("9.9.9", ">=3.99")
+        assert cwi.latest_release() == _RELEASE
         assert len(asked) == 2
 
     def test_an_unreachable_pypi_skips_rather_than_fails(
@@ -526,7 +573,7 @@ class TestReadingThePublishedOptions:
 
     @pytest.fixture(autouse=True)
     def _release(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setattr(cwi, "latest_release", lambda: ("9.9.9", ">=3.99"))
+        monkeypatch.setattr(cwi, "latest_release", lambda: _RELEASE)
 
     @pytest.mark.parametrize(
         ("run", "message"),
@@ -562,6 +609,7 @@ class TestReadingThePublishedOptions:
             )
         }
         assert run.cmd[run.cmd.index("--python") + 1] == ">=3.99"
+        assert run.cmd[run.cmd.index("--from") + 1] == f"hyperi-ci @ {_RELEASE.wheel}"
 
 
 _RETIREMENT = """
