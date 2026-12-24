@@ -67,6 +67,7 @@ import yaml
 from hyperi_ci import pin_marker
 from hyperi_ci.channel import COOLDOWN_DAYS
 from hyperi_ci.common import info, warn
+from hyperi_ci.web_tls import web_context
 
 _ROOT = Path(__file__).resolve().parent.parent
 # Inside the package, so it ships in the wheel and runtime reads the SSOT
@@ -941,7 +942,7 @@ def _pypi_releases(package: str) -> list[dict[str, Any]] | None:
         return None
     try:
         with urllib.request.urlopen(  # noqa: S310  # nosemgrep: python.lang.security.audit.dynamic-urllib-use-detected.dynamic-urllib-use-detected
-            f"https://pypi.org/pypi/{package}/json", timeout=15
+            f"https://pypi.org/pypi/{package}/json", timeout=15, context=web_context()
         ) as response:
             data = json.load(response)
     except (OSError, json.JSONDecodeError):
@@ -969,7 +970,7 @@ def _npm_releases(package: str) -> list[dict[str, Any]] | None:
         return None
     try:
         with urllib.request.urlopen(  # noqa: S310  # nosemgrep: python.lang.security.audit.dynamic-urllib-use-detected.dynamic-urllib-use-detected
-            f"https://registry.npmjs.org/{package}", timeout=15
+            f"https://registry.npmjs.org/{package}", timeout=15, context=web_context()
         ) as response:
             data = json.load(response)
     except (OSError, json.JSONDecodeError):
@@ -1051,7 +1052,7 @@ def _latest_node_lts(today: date) -> int | None:
     """
     try:
         with urllib.request.urlopen(  # noqa: S310  # nosemgrep: python.lang.security.audit.dynamic-urllib-use-detected.dynamic-urllib-use-detected
-            _NODE_SCHEDULE_URL, timeout=15
+            _NODE_SCHEDULE_URL, timeout=15, context=web_context()
         ) as response:
             schedule = json.load(response)
         lts = [
@@ -1071,7 +1072,7 @@ def _latest_go() -> str | None:
     """
     try:
         with urllib.request.urlopen(  # noqa: S310  # nosemgrep: python.lang.security.audit.dynamic-urllib-use-detected.dynamic-urllib-use-detected
-            _GO_DL_URL, timeout=15
+            _GO_DL_URL, timeout=15, context=web_context()
         ) as response:
             releases = json.load(response)
         stable = [r["version"] for r in releases if r.get("stable")]

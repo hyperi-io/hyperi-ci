@@ -36,11 +36,11 @@ classifiers = [
 ]
 dependencies = [
     # Pin to >= so transitive resolution can pick up bug fixes / new
-    # features without a manifest edit. Only scalo.logger is imported, so
-    # bump the floor when a fix or API there is needed.
+    # features without a manifest edit. Only scalo.logger and scalo.crypto are
+    # imported, so bump the floor when a fix or API there is needed.
     # No [metrics] extra: hyperi-ci is a CLI, not a long-running service,
     # so it takes scalo's opt-out and skips the Prometheus + OTel SDK stack.
-    "scalo>=2.30.3",
+    "scalo>=2.32.20",
     "packaging>=26.0",
     "pyyaml>=6.0",
     "tomli-w>=1.2.0",

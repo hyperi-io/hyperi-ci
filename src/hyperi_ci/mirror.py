@@ -41,6 +41,7 @@ from hyperi_ci.common import (
     warn,
 )
 from hyperi_ci.config import OrgConfig
+from hyperi_ci.web_tls import web_context
 
 _DOCKER_HUB_HOSTS = ("docker.io/", "index.docker.io/", "registry-1.docker.io/")
 _COMPONENT = r"[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*"
@@ -275,8 +276,8 @@ def _manifest_status(pin: Pin, prefix: str) -> int:
     """
     registry, _, path = prefix.partition("/")
     repository = f"{path}/{pin.name}"
-    # nosemgrep: httpsconnection-detected -- 3.14 verifies the certificate by default
-    conn = http.client.HTTPSConnection(registry, timeout=20)
+    # nosemgrep: httpsconnection-detected -- web_context verifies the certificate
+    conn = http.client.HTTPSConnection(registry, timeout=20, context=web_context())
     try:
         conn.request("GET", f"/token?scope=repository:{repository}:pull")
         resp = conn.getresponse()

@@ -186,7 +186,7 @@ requires-dist = [
     { name = "jsonschema", specifier = ">=4.26.0" },
     { name = "packaging", specifier = ">=26.0" },
     { name = "pyyaml", specifier = ">=6.0" },
-    { name = "scalo", specifier = ">=2.30.3" },
+    { name = "scalo", specifier = ">=2.32.20" },
     { name = "tomli-w", specifier = ">=1.2.0" },
     { name = "tomlkit", specifier = ">=0.15.2" },
     { name = "typer", specifier = ">=0.27" },
