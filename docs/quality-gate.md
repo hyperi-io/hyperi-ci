@@ -70,6 +70,8 @@ A tool may also fail the stage with **zero findings** when it cannot do its job,
 
 `quality.rust.clippy_examples` lints example targets (`cargo clippy --examples`) with the relaxations tests get. It ships `warn`, never runs above `clippy`'s mode, and is skipped when no package has an example.
 
+`quality.rust.clippy_beta: warn` runs clippy a second time on beta Rust, to show the next stable's lints before they fail a pull request. It ships `disabled` and never fails the stage. It runs only on a scheduled run whose Quality job is on a free GitHub runner (a public repo on a plain label such as `ubuntu-24.04`), and any other run logs why it was skipped. The repo's own `ci.yml` needs a `schedule:` trigger.
+
 A `bench:` gungraun package that the workspace's `default-members` leaves out gets its own clippy pass on Linux (`cargo clippy --all-targets -p <package>`), with the source's features and the relaxations tests get. A bare cargo command never reaches it otherwise.
 
 `quality.rust.cargo_lock` runs `cargo metadata --locked` for every tracked `Cargo.lock`, nested ones included, before any other cargo command can rewrite one. CI builds without `--locked`, so a lock left stale by a version bump stays green there and breaks anyone who builds with `--locked`, such as `cargo install` or `maturin build --locked`. It ships `warn`. Fix a finding by running `cargo metadata` beside the lock and committing the rewritten file.

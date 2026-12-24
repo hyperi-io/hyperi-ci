@@ -28,6 +28,7 @@ from pathlib import Path
 import pytest
 import yaml
 
+from hyperi_ci.languages.rust import beta_clippy
 from tests.git_helpers import commit, init_repo
 
 WORKFLOW_DIR = Path(__file__).parent.parent.parent / ".github" / "workflows"
@@ -2468,6 +2469,10 @@ class TestRunnerSelection:
             assert wf["jobs"][job]["env"]["HYPERCI_RUNNER_MODE"] == (
                 "${{ needs.plan.outputs.runner-mode }}"
             )
+
+    def test_quality_tells_the_cli_its_own_runner_label(self) -> None:
+        quality = _load_workflow("rust-ci.yml")["jobs"]["quality"]
+        assert quality["env"][beta_clippy.LABEL_ENV] == quality["runs-on"]
 
 
 class TestReleaseTailRunners:

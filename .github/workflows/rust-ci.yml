@@ -394,6 +394,8 @@ jobs:
     # `free` adds swap before cargo runs (swap.py). Paid runners never see it.
     env:
       HYPERCI_RUNNER_MODE: ${{ needs.plan.outputs.runner-mode }}
+      # clippy_beta runs on a free runner's label only (beta_clippy.py).
+      HYPERCI_RUNNER_LABEL: ${{ fromJSON(needs.plan.outputs.runners || '{}').quality }}
     if: needs.plan.outputs.run-checks == 'true'
     runs-on: ${{ fromJSON(needs.plan.outputs.runners || '{}').quality }}
     defaults:

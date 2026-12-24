@@ -32,10 +32,11 @@ from hyperi_ci.common import (
 from hyperi_ci.config import CIConfig
 from hyperi_ci.languages.quality_common import (
     get_test_ignore,
+    mode_ceiling,
     resolve_tool_mode,
     run_gate_tool,
 )
-from hyperi_ci.languages.rust import licenses
+from hyperi_ci.languages.rust import beta_clippy, licenses
 from hyperi_ci.languages.rust import release as rust_release
 from hyperi_ci.languages.rust._manifest import (
     feature_resolver,
@@ -240,6 +241,9 @@ def run(config: CIConfig, extra_env: dict[str, str] | None = None) -> int:
         )
 
     had_failure |= not run_clippy(config, extra_env)
+    if beta_clippy.ready(config):
+        with mode_ceiling("warn"):
+            run_clippy(config, extra_env, toolchain=beta_clippy.TOOLCHAIN)
 
     deny_advisory_ids = _deny_toml_advisory_ignores()
     if deny_advisory_ids:
@@ -380,7 +384,12 @@ def _outside_default_scope(packages: set[str]) -> set[str]:
     return (packages & member_names) - default_names
 
 
-def run_clippy(config: CIConfig, extra_env: dict[str, str] | None = None) -> bool:
+def run_clippy(
+    config: CIConfig,
+    extra_env: dict[str, str] | None = None,
+    *,
+    toolchain: str = "",
+) -> bool:
     """Run clippy once per feature set: production code strict, tests and benches relaxed.
 
     The tests and benches pass adds the features the ``bench:`` block's
@@ -394,6 +403,8 @@ def run_clippy(config: CIConfig, extra_env: dict[str, str] | None = None) -> boo
     Args:
         config: Merged CI configuration.
         extra_env: ``RUST_FEATURES`` from the stage.
+        toolchain: Rustup toolchain to run on, named in each log line. Empty
+            is the one cargo picks.
 
     Returns:
         False when a blocking pass failed.
@@ -422,16 +433,18 @@ def run_clippy(config: CIConfig, extra_env: dict[str, str] | None = None) -> boo
     shared = _bench_features([s for s in sources if s.package not in outside])
     bench_args = ["--features", ",".join(shared)] if shared else []
     allow_flags = [f"-A{rule}" for rule in test_ignore]
+    clippy = ["cargo", *([f"+{toolchain}"] if toolchain else []), "clippy"]
+    name = f"{toolchain} clippy" if toolchain else "clippy"
 
     passed = True
     if outside:
-        bench_cmd = ["cargo", "clippy", "--all-targets"]
+        bench_cmd = [*clippy, "--all-targets"]
         for package in sorted(outside):
             bench_cmd.extend(["-p", package])
         if own := _bench_features([s for s in sources if s.package in outside]):
             bench_cmd.extend(["--features", ",".join(own)])
         bench_cmd.extend(["--", *deny, *allow_flags, *user_allows])
-        passed &= run_gate_tool("clippy bench crates", bench_cmd, mode)
+        passed &= run_gate_tool(f"{name} bench crates", bench_cmd, mode)
     for feature_set in split_feature_sets(features):
         feature_args = []
         if feature_set == "all":
@@ -439,22 +452,22 @@ def run_clippy(config: CIConfig, extra_env: dict[str, str] | None = None) -> boo
         elif feature_set != "default":
             feature_args.extend(["--features", feature_set])
 
-        prod_cmd = ["cargo", "clippy", *workspace_args, *target_args, *feature_args]
+        prod_cmd = [*clippy, *workspace_args, *target_args, *feature_args]
         prod_cmd.extend(["--", *deny, *user_allows])
-        passed &= run_gate_tool(f"clippy src ({feature_set})", prod_cmd, mode)
+        passed &= run_gate_tool(f"{name} src ({feature_set})", prod_cmd, mode)
 
-        test_cmd = ["cargo", "clippy", *workspace_args, "--tests", "--benches"]
+        test_cmd = [*clippy, *workspace_args, "--tests", "--benches"]
         test_cmd.extend(feature_args)
         if feature_set != "all":
             test_cmd.extend(bench_args)
         test_cmd.extend(["--", *deny, *allow_flags, *user_allows])
-        passed &= run_gate_tool(f"clippy tests ({feature_set})", test_cmd, mode)
+        passed &= run_gate_tool(f"{name} tests ({feature_set})", test_cmd, mode)
 
         if examples_mode != "disabled":
-            example_cmd = ["cargo", "clippy", *workspace_args, "--examples"]
+            example_cmd = [*clippy, *workspace_args, "--examples"]
             example_cmd.extend(feature_args)
             example_cmd.extend(["--", *deny, *allow_flags, *user_allows])
-            label = f"clippy examples ({feature_set})"
+            label = f"{name} examples ({feature_set})"
             passed &= run_gate_tool(label, example_cmd, examples_mode)
     return passed
 
