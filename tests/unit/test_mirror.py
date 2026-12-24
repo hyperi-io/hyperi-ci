@@ -304,7 +304,10 @@ def registry(monkeypatch: pytest.MonkeyPatch) -> Iterator[tuple[str, list[int]]]
         def log_message(self, format: str, *args: object) -> None:
             pass
 
-    monkeypatch.setattr(http.client, "HTTPSConnection", http.client.HTTPConnection)
+    def plain(host: str, *, timeout: float, context: object) -> object:
+        return http.client.HTTPConnection(host, timeout=timeout)
+
+    monkeypatch.setattr(http.client, "HTTPSConnection", plain)
     with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
         threading.Thread(target=server.serve_forever, daemon=True).start()
         yield f"127.0.0.1:{server.server_port}/org/mirror", replies

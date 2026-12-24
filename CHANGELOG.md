@@ -3,6 +3,14 @@
 Rendered by CI and committed back at the end of a release -- do not edit by
 hand. Release notes also appear on the GitHub Releases page, one per tag.
 
+## [2.17.76](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.75...v2.17.76) (2026-12-24)
+
+### Bug Fixes
+
+* **container:** keep HyperI's name off fork images ([a056107](https://github.com/hyperi-io/hyperi-ci/commit/a056107dd5a6225231716af4c36e3cd525bfe15b)), closes [#441](https://github.com/hyperi-io/hyperi-ci/issues/441)
+* **deps:** bump 14 CI tool versions ([e9450c4](https://github.com/hyperi-io/hyperi-ci/commit/e9450c4ae2feba4a86f84d5007f98adfffb09bfd))
+* **quality:** accept our own crates in the Rust licence check ([6ce0abe](https://github.com/hyperi-io/hyperi-ci/commit/6ce0abe379e6c0ed9302555294061671ac0ea3b3))
+
 ## [2.17.75](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.74...v2.17.75) (2026-12-24)
 
 ### Bug Fixes
