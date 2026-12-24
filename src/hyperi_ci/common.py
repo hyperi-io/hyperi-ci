@@ -712,7 +712,7 @@ def run_cmd(
 _RETRY_STATUSES = frozenset({408, 429})
 
 
-def _status_is_final(code: int) -> bool:
+def status_is_final(code: int) -> bool:
     """Whether asking again cannot change an HTTP error status."""
     return code < 500 and code not in _RETRY_STATUSES
 
@@ -800,7 +800,7 @@ def _curl_retryable(result: subprocess.CompletedProcess[str]) -> bool:
     status = (result.stdout or "").strip()
     if result.returncode != _CURL_HTTP_ERROR or not status.isdigit():
         return True
-    return not _status_is_final(int(status))
+    return not status_is_final(int(status))
 
 
 def curl_fetch(
@@ -1047,7 +1047,7 @@ def url_read(
         try:
             return _url_read_once(request, timeout)
         except urllib.error.HTTPError as exc:
-            if _status_is_final(exc.code):
+            if status_is_final(exc.code):
                 raise
             exc.close()
             reason = f"HTTP {exc.code}"

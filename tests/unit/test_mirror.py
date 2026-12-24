@@ -9,15 +9,24 @@
 The fixtures are the shapes the fleet's repos hold on their default branches.
 """
 
+import http.client
+import http.server
 import json
+import threading
+import urllib.error
+from collections.abc import Iterator
+from email.message import Message
 
 import pytest
 
 from hyperi_ci.config import load_org_config
 from hyperi_ci.mirror import (
+    MirrorError,
     Pin,
     dockerhub_name,
     extract,
+    is_mirrored,
+    load_patterns,
     parse_pins,
     parse_ref,
     renovate_patterns,
@@ -260,6 +269,117 @@ def test_pin_refs() -> None:
         Pin("prom/prometheus", "v3").source == "docker://docker.io/prom/prometheus:v3"
     )
     assert pin.mirrored(prefix) == "ghcr.io/hyperi-io/mirror/library/alpine:3.24.2"
+
+
+# A scripted reply that closes the connection without answering.
+DROP = 0
+
+
+@pytest.fixture
+def registry(monkeypatch: pytest.MonkeyPatch) -> Iterator[tuple[str, list[int]]]:
+    """A local registry as ``(prefix, replies)``, one status a request.
+
+    It drops every connection once ``replies`` is empty. Only TLS is taken away.
+    """
+    replies: list[int] = []
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def _reply(self, body: bytes) -> None:
+            status = replies.pop(0) if replies else DROP
+            if status == DROP:
+                self.close_connection = True
+                return
+            self.send_response(status)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            if self.command == "GET":
+                self.wfile.write(body)
+
+        def do_GET(self) -> None:
+            self._reply(b'{"token": "t"}')
+
+        def do_HEAD(self) -> None:
+            self._reply(b"")
+
+        def log_message(self, format: str, *args: object) -> None:
+            pass
+
+    monkeypatch.setattr(http.client, "HTTPSConnection", http.client.HTTPConnection)
+    with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        yield f"127.0.0.1:{server.server_port}/org/mirror", replies
+        server.shutdown()
+
+
+@pytest.mark.parametrize(
+    ("script", "expected", "retries"),
+    [
+        pytest.param([200, 200], True, 0, id="present"),
+        pytest.param([200, 404], False, 0, id="absent-tag-asked-once"),
+        pytest.param([404], False, 0, id="absent-package-asked-once"),
+        pytest.param([403], False, 0, id="no-anonymous-token-asked-once"),
+        pytest.param([DROP, 200, 200], True, 1, id="token-dropped"),
+        pytest.param([200, DROP, 200, 200], True, 1, id="manifest-dropped"),
+        pytest.param([503, 200, 502, 200, 404], False, 2, id="5xx-then-absent"),
+        pytest.param([200, 429, 200, 200], True, 1, id="rate-limited"),
+        pytest.param([200, 400], "HTTP 400", 0, id="final-status-asked-once"),
+        pytest.param([500] * 4, "HTTP 500", 3, id="every-try-5xx"),
+        pytest.param([], "closed connection", 3, id="every-try-dropped"),
+    ],
+)
+def test_is_mirrored_retries_only_what_can_change(
+    registry: tuple[str, list[int]],
+    monkeypatch: pytest.MonkeyPatch,
+    script: list[int],
+    expected: bool | str,
+    retries: int,
+) -> None:
+    prefix, replies = registry
+    replies.extend(script)
+    sleeps: list[float] = []
+    monkeypatch.setattr("hyperi_ci.mirror.time.sleep", sleeps.append)
+    pin = Pin("library/alpine", "3.24.2", ALPINE)
+    if isinstance(expected, str):
+        with pytest.raises(MirrorError, match=expected):
+            is_mirrored(pin, prefix)
+    else:
+        assert is_mirrored(pin, prefix) is expected
+    assert len(sleeps) == retries
+    assert replies == []
+
+
+@pytest.mark.parametrize(
+    ("outcomes", "found", "asks"),
+    [
+        pytest.param(
+            [
+                http.client.RemoteDisconnected("closed"),
+                json.dumps(SHARED).encode(),
+            ],
+            PATTERNS,
+            2,
+            id="dropped-then-served",
+        ),
+        pytest.param(
+            [urllib.error.HTTPError("u", 404, "gone", Message(), None)],
+            [],
+            1,
+            id="absent-asked-once",
+        ),
+        pytest.param([b"not json"], [], 1, id="unparseable"),
+        pytest.param([], [], 4, id="unreachable"),
+    ],
+)
+def test_load_patterns_survives_the_network(
+    fake_urlopen: tuple[list[Exception | bytes], list[str], list[float]],
+    outcomes: list[Exception | bytes],
+    found: list,
+    asks: int,
+) -> None:
+    script, asked, _ = fake_urlopen
+    script.extend(outcomes)
+    assert load_patterns(load_org_config()) == found
+    assert len(asked) == asks
 
 
 _APP = {"HYPERCI_APP_CLIENT_ID": "Iv23x", "HYPERCI_FORK_PR": "false"}
