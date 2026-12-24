@@ -3,6 +3,16 @@
 Rendered by CI and committed back at the end of a release -- do not edit by
 hand. Release notes also appear on the GitHub Releases page, one per tag.
 
+## [2.17.74](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.73...v2.17.74) (2026-12-24)
+
+### Bug Fixes
+
+* **ci:** retry the image mirror's network checks ([0832e75](https://github.com/hyperi-io/hyperi-ci/commit/0832e75ccc00617e064af65567cd0ab2d77d835f))
+* **quality:** keep blocked-word places out of public CI logs ([8353af0](https://github.com/hyperi-io/hyperi-ci/commit/8353af05d85c7712385839754cff94443eba388b))
+* **release:** give a stack hotfix its release name ([2845c17](https://github.com/hyperi-io/hyperi-ci/commit/2845c1789414f2a8e4976e588ed3116abb40a92e))
+* **release:** log a dropped apk-tools pin as info ([55c36b3](https://github.com/hyperi-io/hyperi-ci/commit/55c36b33d086441e8f49d506b478f60f02bff550))
+* **rust:** keep the bench host's name out of the reads file ([54c9f0c](https://github.com/hyperi-io/hyperi-ci/commit/54c9f0c80b71b4dc7bf15eb61bd8313cf2e4a852))
+
 ## [2.17.73](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.72...v2.17.73) (2026-12-23)
 
 ### Bug Fixes
