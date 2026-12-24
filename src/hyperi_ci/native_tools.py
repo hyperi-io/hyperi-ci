@@ -516,7 +516,6 @@ _OS_RELEASE_TOOLS: dict[str, OsReleaseTool] = {
         assets={
             ("Windows", "amd64"): "win64",
             ("Darwin", "arm64"): "osx-aarch_64",
-            ("Darwin", "amd64"): "osx-x86_64",
         },
         member="bin/protoc",
         tree="include",
@@ -529,7 +528,6 @@ _OS_RELEASE_TOOLS: dict[str, OsReleaseTool] = {
         assets={
             ("Windows", "amd64"): "x86_64-pc-windows-msvc",
             ("Darwin", "arm64"): "aarch64-apple-darwin",
-            ("Darwin", "amd64"): "x86_64-apple-darwin",
         },
         member="sccache-{version}-{asset}/sccache",
         tarball=True,

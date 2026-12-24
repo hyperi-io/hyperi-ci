@@ -731,7 +731,6 @@ class TestOsRelease:
         [
             ("Windows", "AMD64", "bin/protoc.exe", "win64"),
             ("Darwin", "arm64", "bin/protoc", "osx-aarch_64"),
-            ("Darwin", "x86_64", "bin/protoc", "osx-x86_64"),
         ],
     )
     def test_the_binary_comes_out_of_the_verified_zip(
@@ -760,13 +759,17 @@ class TestOsRelease:
             f"{tool_version('protoc')}/protoc-{bare}-{asset}.zip"
         ]
 
-    def test_no_zip_for_this_host_downloads_nothing(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    @pytest.mark.parametrize(
+        ("name", "system"),
+        [("protoc", "Linux"), ("protoc", "Darwin"), ("sccache", "Darwin")],
+    )
+    def test_no_archive_for_this_host_downloads_nothing(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, name: str, system: str
     ) -> None:
-        self._host(monkeypatch, "Linux", "x86_64")
+        self._host(monkeypatch, system, "x86_64")
         monkeypatch.setattr(native_tools, "download_to_file", _never)
-        assert not native_tools.has_os_release("protoc")
-        assert native_tools.install_os_release("protoc", tmp_path) is None
+        assert not native_tools.has_os_release(name)
+        assert native_tools.install_os_release(name, tmp_path) is None
 
     def test_a_digest_mismatch_installs_nothing(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
@@ -799,7 +802,6 @@ class TestOsRelease:
         [
             ("Windows", "AMD64", "x86_64-pc-windows-msvc"),
             ("Darwin", "arm64", "aarch64-apple-darwin"),
-            ("Darwin", "x86_64", "x86_64-apple-darwin"),
         ],
     )
     def test_the_binary_comes_out_of_the_verified_tarball(

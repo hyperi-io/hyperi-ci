@@ -304,7 +304,6 @@ tools:
       x86_64: 178e37c0b0d48f8f95f72b6ea9e1f2c1327be93822dc98de36d25c851dc65c80
       aarch64: 3665b29aa28a6bf40eb13cbc559a0597822d3cf6c868015de1dacd8372266918
       aarch64-apple-darwin: 64d017986906adbec6cadbae46d3c43ede9ce9a330c5a79fc4f00aaa80abecb1
-      x86_64-apple-darwin: 6147262d206bc0ab3ceff0bae4abdcbc22e9e0ff9993aea1f1d56217b84157de
       x86_64-pc-windows-msvc: 70c0123db19dca4599c572908846b974c4e1a24525e34a311ce2c6476504ca22
   # The bake runs this rustup-init from static.rust-lang.org/rustup/archive/
   # rather than the sh.rustup.rs script. The toolchains it then installs still
@@ -406,7 +405,6 @@ tools:
     sha256:
       win64: 52c6d9c7e3172f1b4fdd4fe4701f6f743acd95a0cb8cbc8d780cf540ce98ec54
       osx-aarch_64: 72926acc267c6da43ae81b8d1ba099c700a6a453d517e44ee12980f05cd59be5
-      osx-x86_64: 2ae4e1a0ca71e5739b744671869cce9fde774191d49da2fe88a945c2f8429cea
 
   # Quality tools resolved at JOB TIME through uvx / `uv run --with`. Unpinned,
   # each job took whatever PyPI served that morning, so a bad release could
