@@ -3,6 +3,12 @@
 Rendered by CI and committed back at the end of a release -- do not edit by
 hand. Release notes also appear on the GitHub Releases page, one per tag.
 
+## [2.17.75](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.74...v2.17.75) (2026-12-24)
+
+### Bug Fixes
+
+* **bench:** build each revision's own binary for the bench table ([c98360f](https://github.com/hyperi-io/hyperi-ci/commit/c98360ffec6d9e8a05c0d709df5b27ce5a04f9fc))
+
 ## [2.17.74](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.73...v2.17.74) (2026-12-24)
 
 ### Bug Fixes
