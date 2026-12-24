@@ -54,7 +54,7 @@ def serve(
     servers: list[http.server.ThreadingHTTPServer] = []
 
     def start(
-        *, groups: str = "", version: ssl.TLSVersion | None = None, ciphers: str = ""
+        *, groups: str = "", maximum: ssl.TLSVersion | None = None, ciphers: str = ""
     ) -> tuple[str, list[tuple[str, str]]]:
         agreed: list[tuple[str, str]] = []
 
@@ -73,8 +73,9 @@ def serve(
         context.load_cert_chain(cert, key)
         if groups:
             context.set_groups(groups)
-        if version is not None:
-            context.minimum_version = context.maximum_version = version
+        context.minimum_version = ssl.TLSVersion.TLSv1_2
+        if maximum is not None:
+            context.maximum_version = maximum
         if ciphers:
             context.set_ciphers(ciphers)
         server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
@@ -105,7 +106,7 @@ def _read(url: str) -> bytes:
         ),
         pytest.param({"groups": "x25519"}, ("TLSv1.3", "x25519"), id="classical"),
         pytest.param(
-            {"groups": "secp256r1", "version": ssl.TLSVersion.TLSv1_2},
+            {"groups": "secp256r1", "maximum": ssl.TLSVersion.TLSv1_2},
             ("TLSv1.2", "secp256r1"),
             id="tls12",
         ),
@@ -125,7 +126,7 @@ def test_url_read_takes_the_profile_to_the_server(
         pytest.param({"groups": "secp521r1"}, id="group"),
         pytest.param(
             {
-                "version": ssl.TLSVersion.TLSv1_2,
+                "maximum": ssl.TLSVersion.TLSv1_2,
                 "ciphers": "ECDHE-ECDSA-CHACHA20-POLY1305",
             },
             id="cipher",
