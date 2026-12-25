@@ -434,16 +434,33 @@ def fetch_apk_tool(dest: Path) -> Path:
     return tool
 
 
+# These fields come from the caller's packages and reach a path or rpm's Lua,
+# in the job that holds the signing key.
+_FIELD = re.compile(r"[A-Za-z0-9][A-Za-z0-9.+~:^_-]*")
+
+
+def checked_package(path: Path, *fields: str) -> Package:
+    """Return a package whose name, version and arch are plain tokens.
+
+    Raises:
+        RepoError: A field is missing or holds any other character.
+
+    """
+    if len(fields) < 3 or not all(_FIELD.fullmatch(f) for f in fields[:3]):
+        raise RepoError(f"{path.name}: unreadable name, version or arch {fields[:3]!r}")
+    return Package(path, *fields[:3])
+
+
 def _deb(path: Path) -> Package:
     show = "--showformat=${Package}\\n${Version}\\n${Architecture}\\n"
     fields = _out(["dpkg-deb", "--show", show, str(path)]).splitlines()
-    return Package(path, *fields[:3])
+    return checked_package(path, *fields)
 
 
 def _rpm(path: Path) -> Package:
     query = "%{NAME}\\n%{VERSION}-%{RELEASE}\\n%{ARCH}\\n"
     fields = _out(["rpm", "-qp", "--nosignature", "--qf", query, str(path)])
-    return Package(path, *fields.splitlines()[:3])
+    return checked_package(path, *fields.splitlines())
 
 
 def _apk(path: Path, apk: Path, scratch: Path) -> Package:
@@ -455,7 +472,7 @@ def _apk(path: Path, apk: Path, scratch: Path) -> Package:
     entries = parse_apkindex(text)
     if not entries:
         raise RepoError(f"apk index read nothing from {path.name}")
-    return Package(path, entries[0]["P"], entries[0]["V"], entries[0]["A"])
+    return checked_package(path, *(entries[0].get(key, "") for key in "PVA"))
 
 
 def _dpkg_compare(a: str, b: str) -> int:
@@ -664,6 +681,10 @@ def publish(packages_dir: Path, target: Target) -> int:
         Exit code, 0 on success.
 
     """
+    for value in (target.project, target.channel):
+        if not _FIELD.fullmatch(value):
+            error(f"{value!r} is not a plain project or channel name")
+            return 1
     found = {
         ext: sorted(packages_dir.rglob(f"*.{ext}")) for ext in ("deb", "rpm", "apk")
     }

@@ -336,6 +336,8 @@ runs:
       # Forced bumps use the inline semver step below and skip semantic-release.
       if: ${{ steps.gate.outputs.will-publish == 'true' && steps.firstparent.outputs.first-parent != 'true' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.from-head == 'true' && inputs.bump == 'auto')) }}
       uses: hyperi-io/hyperi-ci/.github/actions/setup-semantic-release@main
+      with:
+        project-dir: ${{ inputs.project-dir }}
 
     - name: Predict next version
       # semantic-release --dry-run determines the version tag-and-release will

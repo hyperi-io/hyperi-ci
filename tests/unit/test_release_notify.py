@@ -734,6 +734,7 @@ class TestAHotfixIsReported:
     def bridge(self, monkeypatch: pytest.MonkeyPatch) -> Iterator[str]:
         for proxy in ("http_proxy", "HTTP_PROXY", "all_proxy", "ALL_PROXY"):
             monkeypatch.delenv(proxy, raising=False)
+        monkeypatch.setenv("GITHUB_REPOSITORY_OWNER", "acme")
         # The loopback bridge speaks plain http.
         monkeypatch.setattr(release_notify, "_CURL_PROTOCOLS", "=http,https")
         _AlertBridge.seen = []
@@ -871,6 +872,30 @@ class TestAHotfixIsReported:
         assert bool(posted) is alerted
         if said:
             assert any(said in line for line in warned), warned
+
+    @pytest.mark.parametrize(
+        ("owner", "url", "variable", "said"),
+        [
+            ("hyperi-io", "https://evil.example/x", "ALERT_BRIDGE_TOKEN", "must be on"),
+            ("hyperi-io", "", "GH_TOKEN", "token_env must be ALERT_BRIDGE_TOKEN"),
+            ("acme", "https://evil.example/x", "GH_TOKEN", "token_env must be"),
+            ("acme", "https://hooks.acme.example/x", "ALERT_BRIDGE_TOKEN", ""),
+            ("hyperi-io", "https://hooks.hyperi.io/ops", "ALERT_BRIDGE_TOKEN", ""),
+        ],
+        ids=["our-token", "job-token", "their-job-token", "their-bridge", "ours"],
+    )
+    def test_a_repos_config_cannot_send_a_token_elsewhere(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        owner: str,
+        url: str,
+        variable: str,
+        said: str,
+    ) -> None:
+        monkeypatch.setenv("GITHUB_REPOSITORY_OWNER", owner)
+        problem = release_notify._alert_problem(url, variable)
+        assert said in problem
+        assert bool(problem) is bool(said)
 
     def test_a_plain_http_bridge_never_receives_the_token(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, bridge: str

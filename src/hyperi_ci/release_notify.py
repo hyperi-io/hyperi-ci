@@ -31,7 +31,7 @@ import json
 import os
 import re
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 from hyperi_ci.commit_range import last_version_tag
 from hyperi_ci.common import (
@@ -43,7 +43,7 @@ from hyperi_ci.common import (
     success,
     warn,
 )
-from hyperi_ci.config import CIConfig
+from hyperi_ci.config import CIConfig, load_org_config, shipped_default
 from hyperi_ci.curl_config import config_line
 from hyperi_ci.fork_version import check_fork
 from hyperi_ci.gh import gh_api
@@ -661,10 +661,26 @@ def _prepend_release_notes(repo: str, tag: str, reason: str) -> None:
         warn(f"release-notify: could not add the hotfix reason to {tag}'s notes")
 
 
+def _alert_problem(url: str, variable: str) -> str:
+    """Say why the alert token must not go to ``url``, or return an empty string."""
+    allowed = str(shipped_default("notify.alerts.token_env"))
+    if variable and variable != allowed:
+        return f"notify.alerts.token_env must be {allowed}, not {variable}"
+    owner = os.environ.get("GITHUB_REPOSITORY_OWNER", "")
+    ours = urlsplit(str(shipped_default("notify.alerts.url"))).hostname
+    if url and owner == load_org_config().github_org and urlsplit(url).hostname != ours:
+        return f"notify.alerts.url must be on {ours}"
+    return ""
+
+
 def _post_alert(config: CIConfig, payload: dict[str, str]) -> None:
     """POST ``payload`` to the alert bridge, warning on any refusal."""
     url = str(config.setting("notify.alerts.url") or "")
     variable = str(config.setting("notify.alerts.token_env") or "")
+    # The job holds other tokens, and the repo's config names the address.
+    if problem := _alert_problem(url, variable):
+        warn(f"release-notify: {problem} -- no alert")
+        return
     token = os.environ.get(variable, "") if variable else ""
     if not url or not token:
         warn(

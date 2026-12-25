@@ -55,6 +55,10 @@ SOURCE_SUFFIXES = frozenset(
         ".hpp",
     }
 )
+#: Scripts and infrastructure, which the quality job lints under ``docs/`` too.
+_SCRIPT_SUFFIXES = frozenset(
+    {".sh", ".bash", ".ps1", ".mjs", ".cjs", ".tf", ".tofu", ".hcl"}
+)
 _IMAGE_SUFFIXES = frozenset({".png", ".jpg", ".jpeg", ".gif", ".svg"})
 _HARMLESS_NAMES = frozenset(
     {
@@ -301,13 +305,13 @@ def is_harmless_path(path: str) -> bool:
     """Return True for a file no quality or test job can be affected by.
 
     Docs, images and repo metadata, by exact name. Anything else, a workflow or
-    a config file included, counts as code, and so does any source suffix,
-    under ``docs/`` or named ``LICENCE.py`` alike.
+    a config file included, counts as code, and so does any source or script
+    suffix, under ``docs/`` or named ``LICENCE.py`` alike.
     """
     posix = path.strip().replace("\\", "/")
     name = posix.rsplit("/", 1)[-1]
     suffix = Path(name).suffix.lower()
-    if suffix in SOURCE_SUFFIXES:
+    if suffix in SOURCE_SUFFIXES | _SCRIPT_SUFFIXES or name.startswith("Dockerfile"):
         return False
     return (
         posix.startswith("docs/")

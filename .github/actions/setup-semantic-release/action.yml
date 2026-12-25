@@ -34,6 +34,10 @@ inputs:
     required: false
     # hyperi-ci:pin runtimes.node
     default: "24"
+  project-dir:
+    description: Directory semantic-release runs in, relative to the repo root
+    required: false
+    default: ""
 
 runs:
   using: composite
@@ -67,39 +71,55 @@ runs:
       # execute JS), then package.json `release`, .releaserc*, .config/releaserc*
       # and release.config.*. Plain config files are deleted. Anything inside a
       # file the build ships, or a meta config, fails the run instead.
+      #
+      # The loader searches from the project's directory up to the root, so every
+      # directory between them gets the same treatment.
+      env:
+        PROJECT_DIR: ${{ inputs.project-dir }}
       run: |
-        cd "$GITHUB_WORKSPACE"
-        if compgen -G ".releaserc*" > /dev/null || compgen -G "release.config.*" > /dev/null || compgen -G ".config/releaserc*" > /dev/null
-        then
-          echo "::warning::Ignoring the repo's own semantic-release config (.releaserc* / .config/releaserc* / release.config.*). Every repo releases with the central tagger-only config. Delete the file. Per-repo stamping is release.stamp_cmd in .hyperi-ci.yaml."
-          rm -f .releaserc* release.config.* .config/releaserc*
-        fi
-        if [ -e package.yaml ] || compgen -G ".config/config.*" > /dev/null
-        then
-          echo "::error::package.yaml or .config/config.* is a cosmiconfig meta config, which semantic-release reads ahead of the central config. Remove it."
-          exit 1
-        fi
-        # Parsed from its bytes, never require()d: require follows a symlink and
-        # loads a .js or .cjs target as code.
-        if [ -L package.json ]
-        then
-          echo "::error::package.json is a symlink. The release job reads it, so it must be a regular file."
-          exit 1
-        fi
-        if [ -f package.json ]
-        then
-          rc=0
-          node -e 'let p; try { p = JSON.parse(require("fs").readFileSync("package.json", "utf8")); } catch { process.exit(2); } process.exit(p !== null && typeof p === "object" && ("release" in p || "cosmiconfig" in p) ? 0 : 1)' || rc=$?
-          if [ "$rc" -eq 0 ]
+        root=$(cd "$GITHUB_WORKSPACE" && pwd -P)
+        dir=$(cd "$GITHUB_WORKSPACE/$PROJECT_DIR" && pwd -P)
+        case "$dir/" in
+          "$root"/*) ;;
+          *) echo "::error::project-dir is outside the repo"; exit 1 ;;
+        esac
+        while true
+        do
+          cd "$dir"
+          if compgen -G ".releaserc*" > /dev/null || compgen -G "release.config.*" > /dev/null || compgen -G ".config/releaserc*" > /dev/null
           then
-            echo "::error::package.json has a 'release' or 'cosmiconfig' key, which semantic-release would load ahead of the central config. Remove it."
+            echo "::warning::Ignoring the repo's own semantic-release config (.releaserc* / .config/releaserc* / release.config.*). Every repo releases with the central tagger-only config. Delete the file. Per-repo stamping is release.stamp_cmd in .hyperi-ci.yaml."
+            rm -f .releaserc* release.config.* .config/releaserc*
+          fi
+          if [ -e package.yaml ] || compgen -G ".config/config.*" > /dev/null
+          then
+            echo "::error::package.yaml or .config/config.* is a cosmiconfig meta config, which semantic-release reads ahead of the central config. Remove it."
             exit 1
           fi
-          if [ "$rc" -ne 1 ]
+          # Parsed from its bytes, never require()d: require follows a symlink and
+          # loads a .js or .cjs target as code.
+          if [ -L package.json ]
           then
-            echo "::error::package.json is not valid JSON, so whether it carries a release config cannot be checked."
+            echo "::error::package.json is a symlink. The release job reads it, so it must be a regular file."
             exit 1
           fi
-        fi
-        cp "$GITHUB_ACTION_PATH/default.releaserc.json" .releaserc.json
+          if [ -f package.json ]
+          then
+            rc=0
+            node -e 'let p; try { p = JSON.parse(require("fs").readFileSync("package.json", "utf8")); } catch { process.exit(2); } process.exit(p !== null && typeof p === "object" && ("release" in p || "cosmiconfig" in p) ? 0 : 1)' || rc=$?
+            if [ "$rc" -eq 0 ]
+            then
+              echo "::error::package.json has a 'release' or 'cosmiconfig' key, which semantic-release would load ahead of the central config. Remove it."
+              exit 1
+            fi
+            if [ "$rc" -ne 1 ]
+            then
+              echo "::error::package.json is not valid JSON, so whether it carries a release config cannot be checked."
+              exit 1
+            fi
+          fi
+          cp "$GITHUB_ACTION_PATH/default.releaserc.json" .releaserc.json
+          [ "$dir" != "$root" ] || break
+          dir=$(dirname "$dir")
+        done
         echo "Using the central tagger-only .releaserc.json"

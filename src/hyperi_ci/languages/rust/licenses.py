@@ -126,6 +126,18 @@ def shipped_packages(
     )
 
 
+def _publishable(path: Path, crate_dir: Path) -> bool:
+    """Return True for a file the published notices may quote.
+
+    A crate names its own ``license-file``, so outside the crate and the repo
+    only a file called a licence counts.
+    """
+    real = path.resolve()
+    if any(real.is_relative_to(d.resolve()) for d in (crate_dir, Path.cwd())):
+        return True
+    return real.name.upper().startswith(_LICENCE_PREFIXES + _NOTICE_PREFIXES)
+
+
 def _crate_files(package: Mapping[str, Any], prefixes: tuple[str, ...]) -> list[Path]:
     crate_dir = Path(package["manifest_path"]).parent
     if not crate_dir.is_dir():
@@ -133,7 +145,9 @@ def _crate_files(package: Mapping[str, Any], prefixes: tuple[str, ...]) -> list[
     return sorted(
         path
         for path in crate_dir.iterdir()
-        if path.is_file() and path.name.upper().startswith(prefixes)
+        if path.is_file()
+        and path.name.upper().startswith(prefixes)
+        and _publishable(path, crate_dir)
     )
 
 
@@ -147,8 +161,9 @@ def licence_files(package: Mapping[str, Any]) -> list[Path]:
     """Return the crate's licence files: its ``license-file``, else LICENSE* and the like."""
     declared = package.get("license_file")
     if declared:
-        path = Path(package["manifest_path"]).parent / declared
-        return [path] if path.is_file() else []
+        crate_dir = Path(package["manifest_path"]).parent
+        path = crate_dir / declared
+        return [path] if path.is_file() and _publishable(path, crate_dir) else []
     return _crate_files(package, _LICENCE_PREFIXES)
 
 

@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 import hyperi_ci
-from hyperi_ci.config import load_config
+from hyperi_ci.config import CIConfig, load_config
 from hyperi_ci.languages.python import licenses
 from hyperi_ci.languages.python.licenses import (
     declared_licence,
@@ -283,6 +283,45 @@ def test_the_digest_covers_the_whole_table(tmp_path, policy):
 def test_overrides_need_name_licence_and_reason(raw):
     with pytest.raises(PolicyError):
         parse_overrides(raw)
+
+
+@pytest.mark.parametrize("path", ["/etc/hostname", "../outside", "a/../../b"])
+def test_an_answer_cannot_publish_a_file_outside_the_repo(path):
+    entry = {"name": "x", "license": "MIT", "license_file": path, "reason": "r"}
+    with pytest.raises(PolicyError, match="resolves outside"):
+        parse_overrides([entry])
+
+
+def test_a_copied_in_directory_outside_the_repo_is_refused(policy):
+    vendored = [{"path": "/etc", "mode": "vendored"}]
+    config = CIConfig(_raw={"quality": {"dep_licenses": {"vendored": vendored}}})
+    with pytest.raises(PolicyError, match="resolves outside"):
+        vendored_licenses.scan(config, policy)
+
+
+@pytest.mark.parametrize(
+    ("declared", "target", "quoted"),
+    [
+        ("COPYRIGHT", None, True),
+        ("../LICENSE", None, True),
+        ("../token", None, False),
+        ("LICENSE", "../token", False),
+    ],
+    ids=["own-file", "workspace-licence", "another-file", "link-to-another-file"],
+)
+def test_a_crate_quotes_only_licence_text(
+    tmp_path, monkeypatch, declared, target, quoted
+):
+    crate = tmp_path / "cargo" / "x-1.0.0"
+    crate.mkdir(parents=True)
+    (tmp_path / "repo").mkdir()
+    monkeypatch.chdir(tmp_path / "repo")
+    for path in (crate / "COPYRIGHT", crate / "../LICENSE", crate / "../token"):
+        path.write_text("text", encoding="utf-8")
+    if target:
+        (crate / declared).symlink_to(target)
+    package = {"license_file": declared, "manifest_path": str(crate / "Cargo.toml")}
+    assert bool(rust_licenses.licence_files(package)) is quoted
 
 
 @pytest.mark.parametrize("word", ["license", "licence"])

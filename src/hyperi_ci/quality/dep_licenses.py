@@ -26,6 +26,7 @@ from packaging.licenses import InvalidLicenseExpression, canonicalize_license_ex
 from hyperi_ci import __version__
 from hyperi_ci.common import error, info, warn
 from hyperi_ci.config import CIConfig
+from hyperi_ci.repo_path import RepoPathError, confine
 
 _CONFIG_DIR = Path(__file__).resolve().parents[1] / "config"
 POLICY_PATH = _CONFIG_DIR / "licensing.yaml"
@@ -210,6 +211,12 @@ def parse_overrides(raw: Iterable[Any] | None) -> list[Override]:
             )
         version = entry.get("version")
         licence_file = spelled(entry, "license_file") or None
+        if licence_file:
+            # Its text goes into the notices a release publishes.
+            try:
+                confine(licence_file, Path.cwd(), key="dep_licenses.overrides")
+            except RepoPathError as exc:
+                raise PolicyError(str(exc)) from exc
         overrides.append(
             Override(
                 name, licence, reason, str(version) if version else None, licence_file

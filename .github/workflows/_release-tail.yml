@@ -855,6 +855,8 @@ jobs:
         # version from commits). Forced bumps, a fork and a candidate use tag-head instead.
         if: ${{ (github.event_name == 'push' || (inputs.from-head == 'true' && inputs.bump == 'auto')) && inputs.fork != 'true' && inputs.candidate != 'true' }}
         uses: hyperi-io/hyperi-ci/.github/actions/setup-semantic-release@main
+        with:
+          project-dir: ${{ inputs.project-dir }}
 
       - name: Guard -- predicted tag must not already exist off-HEAD
         # Refuse to tag if the predicted version already exists as a tag pointing
