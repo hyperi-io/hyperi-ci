@@ -9,7 +9,8 @@
 ``prepare`` runs everything that executes the crate's own code
 (cargo-semver-checks, ``cargo package``) before any tag is cut. ``run``
 uploads, and classifies the crate itself even when prepared, so a forged
-``prepared.json`` cannot put a binary application on crates.io.
+``prepared.json`` cannot put a binary application on crates.io. A workspace with
+an application publishes only the crates whose manifest names crates.io.
 
 cargo cannot publish a ``.crate`` it did not pack, so the upload repackages
 with ``--no-verify``, which runs no build script. Upload cargo calls run from
@@ -104,14 +105,28 @@ def crates_io_packages(meta: dict[str, Any]) -> list[dict[str, Any]]:
     ]
 
 
-def _is_multi_crate(root: Path) -> bool:
-    """Say whether the workspace publishes more than one crate to crates.io.
+def registry_crates(meta: dict[str, Any]) -> list[dict[str, Any]]:
+    """Return the packages this workspace publishes to crates.io.
 
-    Raises:
-        CargoMetadataError: See :func:`_metadata`.
-
+    An application leaves ``publish`` unset too, so beside a default binary only
+    ``publish = ["crates-io"]`` counts, as in a ``cargo install`` command's manifest.
     """
-    return len(crates_io_packages(_metadata(root))) > 1
+    packages = crates_io_packages(meta)
+    if binary_targets(meta):
+        return [package for package in packages if package.get("publish")]
+    return packages
+
+
+def _selection(meta: dict[str, Any]) -> list[str]:
+    """Return the cargo args naming the crates to pack, none for a single crate.
+
+    ``--workspace`` would take in the application's own crates, so those
+    workspaces name each package.
+    """
+    packages = registry_crates(meta)
+    if binary_targets(meta):
+        return [arg for package in packages for arg in ("-p", package["name"])]
+    return ["--workspace"] if len(packages) > 1 else []
 
 
 def _on_crates_io(name: str, version: str) -> bool:
@@ -137,7 +152,10 @@ def _on_crates_io(name: str, version: str) -> bool:
 
 
 def workspace_publish_args(
-    packages: list[dict[str, Any]], published: Callable[[str, str], bool]
+    packages: list[dict[str, Any]],
+    published: Callable[[str, str], bool],
+    *,
+    by_name: bool = False,
 ) -> list[str] | None:
     """Return the ``cargo publish`` args for a multi-crate workspace.
 
@@ -146,8 +164,9 @@ def workspace_publish_args(
     finishes the rest.
 
     Args:
-        packages: From :func:`crates_io_packages`.
+        packages: From :func:`registry_crates`.
         published: Answers whether crates.io has a name at a version.
+        by_name: Name each crate rather than publish the whole workspace.
 
     Returns:
         The args, or None when every member is already published.
@@ -156,29 +175,29 @@ def workspace_publish_args(
     done = [p["name"] for p in packages if published(p["name"], p["version"])]
     if len(done) == len(packages):
         return None
-    args = ["publish", "--workspace", "--allow-dirty", "--no-verify"]
     for name in done:
         info(f"  {name} is already on crates.io at this version (skipping)")
-        args += ["--exclude", name]
-    return args
+    flags = ["--allow-dirty", "--no-verify"]
+    if by_name:
+        left = [p["name"] for p in packages if p["name"] not in done]
+        return ["publish", *flags, *(arg for name in left for arg in ("-p", name))]
+    excluded = (arg for name in done for arg in ("--exclude", name))
+    return ["publish", "--workspace", *flags, *excluded]
 
 
-def _publishes_crate(config: CIConfig, root: Path) -> bool:
-    """Say whether this project ships a crate to a registry at all.
-
-    Raises:
-        CargoMetadataError: See :func:`_metadata`.
-
-    """
-    meta = _metadata(root)
-    if binary_targets(meta):
-        info("Binary application -- skipping crate registry publish")
+def _publishes_crate(config: CIConfig, meta: dict[str, Any]) -> bool:
+    """Say whether this project ships a crate to a registry at all."""
+    if binary_targets(meta) and not registry_crates(meta):
+        info(
+            "Binary application -- skipping crate registry publish (a crate that "
+            'should go to crates.io sets publish = ["crates-io"])'
+        )
         info("Binary artifacts will be uploaded by the generic binary publisher")
         return False
     if not config.destination_for("cargo"):
         info("No Rust publish destinations configured")
         return False
-    if not crates_io_packages(meta):
+    if not registry_crates(meta):
         info("Every crate sets publish = false -- skipping crate registry publish")
         return False
     return True
@@ -196,11 +215,11 @@ def package_cmd(config: CIConfig, root: Path) -> list[str] | None:
         CargoMetadataError: See :func:`_metadata`.
 
     """
-    if not _publishes_crate(config, root):
+    meta = _metadata(root)
+    if not _publishes_crate(config, meta):
         return None
-    workspace = ["--workspace"] if _is_multi_crate(root) else []
     # --no-verify matches the upload, which builds nothing and runs no build script.
-    return ["cargo", "package", "--allow-dirty", "--no-verify", *workspace]
+    return ["cargo", "package", "--allow-dirty", "--no-verify", *_selection(meta)]
 
 
 def _stamp_and_check(config: CIConfig) -> int:
@@ -266,13 +285,15 @@ def _publish_crates_io(root: Path) -> int:
         return 1
 
     try:
-        packages = crates_io_packages(_metadata(root))
+        meta = _metadata(root)
     except CargoMetadataError as exc:
         error(f"cargo metadata failed, so the crates cannot be listed: {exc}")
         return 1
+    packages = registry_crates(meta)
+    by_name = bool(binary_targets(meta))
     args: list[str] | None = ["publish", "--allow-dirty", "--no-verify"]
-    if len(packages) > 1:
-        args = workspace_publish_args(packages, _on_crates_io)
+    if by_name or len(packages) > 1:
+        args = workspace_publish_args(packages, _on_crates_io, by_name=by_name)
         if args is None:
             warn("  Every crate is already on crates.io at this version (skipping)")
             return 0
@@ -320,7 +341,7 @@ def _publish_crate(
 ) -> int:
     """Upload the crate when it is a library with a registry destination."""
     try:
-        publishes = _publishes_crate(config, root)
+        publishes = _publishes_crate(config, _metadata(root))
     except CargoMetadataError as exc:
         error(f"cargo metadata failed, so the crate cannot be classified: {exc}")
         return 1
