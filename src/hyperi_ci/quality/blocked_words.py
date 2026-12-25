@@ -23,7 +23,7 @@ from pathlib import Path
 from hyperi_ci.channel import CONFIG_DIR
 from hyperi_ci.ci_env import is_ci
 from hyperi_ci.commit_range import commits_in_range, event_payload
-from hyperi_ci.common import error, info, run_cmd, success, warn
+from hyperi_ci.common import announce, error, info, run_cmd, success, warn
 from hyperi_ci.config import CIConfig
 from hyperi_ci.fork_version import check_fork
 from hyperi_ci.languages.quality_common import resolve_tool_mode
@@ -123,11 +123,26 @@ def may_show_places(payload: dict) -> bool:
     return (payload.get("repository") or {}).get("private") is True
 
 
-def _from_fork(payload: dict) -> bool:
-    """Return True for a fork's own run, or a pull request from one."""
+def _report_no_list(payload: dict) -> None:
+    """Say no scan ran, to whoever can act on it.
+
+    GitHub gives a pull request from a fork no secrets, so its reviewer runs the
+    scan. The owner of a fork has no list to set.
+    """
     head = (payload.get("pull_request") or {}).get("head") or {}
-    repos = (payload.get("repository"), head.get("repo"))
-    return any((repo or {}).get("fork") is True for repo in repos)
+    if (head.get("repo") or {}).get("fork") is True:
+        announce(
+            "A pull request from a fork gets no list. Before merging it, run "
+            "`hyperi-ci check --quick` on the branch.",
+            "blocked words not scanned",
+            level="notice",
+        )
+        return
+    own_fork = (payload.get("repository") or {}).get("fork") is True
+    (warn if is_ci() and not own_fork else info)(
+        f"  blocked-words: no list ({ENV_VAR} is unset), so no scan ran. "
+        f"Locally, put one entry per line in {LOCAL_FILE_SHOWN}."
+    )
 
 
 def run(config: CIConfig, *, root: Path | None = None) -> int:
@@ -146,11 +161,7 @@ def run(config: CIConfig, *, root: Path | None = None) -> int:
     words = load_words()
     payload = event_payload()
     if not words:
-        # A fork gets no secrets, and a contributor can't act on a warning.
-        (warn if is_ci() and not _from_fork(payload) else info)(
-            f"  blocked-words: no list ({ENV_VAR} is unset), so no scan ran. "
-            f"Locally, put one entry per line in {LOCAL_FILE_SHOWN}."
-        )
+        _report_no_list(payload)
         return 0
 
     root = root or Path.cwd()

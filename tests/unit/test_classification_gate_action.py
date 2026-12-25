@@ -25,8 +25,10 @@ SCRIPT = (
 )
 
 
-def _gate(workspace: Path, private: bool) -> subprocess.CompletedProcess[str]:
-    env = dict(os.environ)
+def _gate(
+    workspace: Path, private: bool = False, fork: bool = False, **extra: str
+) -> subprocess.CompletedProcess[str]:
+    env = {**os.environ, "REPO_FORK": str(fork).lower(), **extra}
     env["GITHUB_WORKSPACE"] = str(workspace)
     env["REPO_PRIVATE"] = "true" if private else "false"
     env.pop("PYTHONPATH", None)
@@ -58,6 +60,26 @@ def product_repo(tmp_path: Path) -> Path:
     ):
         run_cmd(["git", *args], capture=True, check=True, cwd=path)
     return path
+
+
+class TestAFork:
+    """A synced release commit must release nothing from someone's fork."""
+
+    def test_it_validates_only(self, product_repo: Path) -> None:
+        result = _gate(product_repo, fork=True)
+        assert result.returncode == 3
+        assert "releases nothing" in result.stdout
+
+    @pytest.mark.skipif(os.geteuid() == 0, reason="root reads any file")
+    def test_a_check_that_breaks_still_releases_nothing(
+        self, product_repo: Path
+    ) -> None:
+        (product_repo / ".hyperi-ci.yaml").unlink()
+        broken = product_repo / ".hyperi-classification"
+        broken.write_text("product", encoding="utf-8")
+        broken.chmod(0)
+        assert _gate(product_repo, fork=True).returncode == 3
+        assert _gate(product_repo).returncode == 0
 
 
 class TestPrivateProduct:

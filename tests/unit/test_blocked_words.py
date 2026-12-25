@@ -271,20 +271,20 @@ def test_run_leaves_places_out_of_a_public_log(
 
 
 @pytest.mark.parametrize(
-    ("payload", "warned"),
+    ("payload", "how"),
     [
-        pytest.param({"repository": {"fork": False}}, True, id="our-repo"),
-        pytest.param({"repository": {"fork": True}}, False, id="a-fork"),
+        pytest.param({"repository": {"fork": False}}, "warn", id="our-repo"),
+        pytest.param({"repository": {"fork": True}}, "info", id="a-fork"),
         pytest.param(
-            {"pull_request": {"head": {"repo": {"fork": True}}}}, False, id="fork-pr"
+            {"pull_request": {"head": {"repo": {"fork": True}}}}, "notice", id="fork-pr"
         ),
         pytest.param(
-            {"pull_request": {"head": {"repo": None}}}, True, id="deleted-head-repo"
+            {"pull_request": {"head": {"repo": None}}}, "warn", id="deleted-head-repo"
         ),
     ],
 )
-def test_a_missing_list_warns_only_where_it_can_be_set(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, payload: dict, warned: bool
+def test_a_missing_list_is_reported_to_whoever_can_act(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, payload: dict, how: str
 ) -> None:
     event = tmp_path / "event.json"
     event.write_text(json.dumps(payload), encoding="utf-8")
@@ -293,6 +293,8 @@ def test_a_missing_list_warns_only_where_it_can_be_set(
     monkeypatch.setattr(bw, "LOCAL_FILE", tmp_path / "absent")
     monkeypatch.setattr(bw, "is_ci", lambda: True)
     said: list[str] = []
-    monkeypatch.setattr(bw, "warn", said.append)
+    for name in ("info", "warn"):
+        monkeypatch.setattr(bw, name, lambda _msg, name=name: said.append(name))
+    monkeypatch.setattr(bw, "announce", lambda *_a, level: said.append(level))
     assert bw.run(load_config(reload=True, project_dir=tmp_path), root=tmp_path) == 0
-    assert bool(said) is warned
+    assert said == [how]

@@ -64,6 +64,7 @@ def run() -> int:
         "PROJECT_SUBDIR", ""
     )
     private = os.environ.get("REPO_PRIVATE", "") == "true"
+    fork = os.environ.get("REPO_FORK", "") == "true"
     try:
         _load_package()
         from hyperi_ci.classification import publish_refusal, resolve_checkout
@@ -74,15 +75,16 @@ def run() -> int:
         return 1
     except Exception as exc:
         print(
-            f"::warning title={_TITLE}::classification check failed ({exc}) -- publishing as undeclared"
+            f"::warning title={_TITLE}::classification check failed ({exc}) -- "
+            f"{'releasing nothing, as a fork' if fork else 'publishing as undeclared'}"
         )
-        return 0
+        return VALIDATE_ONLY if fork else 0
 
     if unreadable:
         print(
             f"::warning title={_TITLE}::{unreadable}, so a classification declared there is not seen"
         )
-    if os.environ.get("REPO_FORK", "") == "true" and resolution.value != "fork":
+    if fork and resolution.value != "fork":
         print(
             f"::notice title={_TITLE}::This repo is a fork, so the run tests and "
             "releases nothing. A fork that ships its own releases declares "

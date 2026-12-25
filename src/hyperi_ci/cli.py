@@ -243,7 +243,13 @@ def check(
     ] = False,
     quick: Annotated[
         bool,
-        typer.Option("--quick", help="Quality checks only (skip tests)"),
+        typer.Option(
+            "--quick",
+            help=(
+                "Quality checks only (skip tests). Runs the commands the repo "
+                "names in `quality.local_gates` and `iac.generated`."
+            ),
+        ),
     ] = False,
     strict: Annotated[
         bool,

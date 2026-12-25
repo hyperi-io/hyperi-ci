@@ -19,8 +19,9 @@ from hyperi_ci.common import env_true, error, info, is_ci, success, warn
 from hyperi_ci.config import CIConfig
 from hyperi_ci.fork_version import check_fork
 from hyperi_ci.gh import gh_run
+from hyperi_ci.release_candidate import HOTFIX_TRAILER
 from hyperi_ci.release_rules import default_type_bump
-from hyperi_ci.vocabulary import trailer_values
+from hyperi_ci.vocabulary import LEGACY_TRAILER_KEY, TRAILER_KEY, trailer_values
 
 # Accepted message types only: which ones release is hyperi_ci.release_rules' call,
 # so `hotfix` / `sec` / `security` are valid but do not bump on their own.
@@ -66,6 +67,20 @@ _MAX_DESCRIPTION_LENGTH = 100
 # branch fails once the squash button rewrites it away (issue #131).
 _ALLOW_FEAT_TRAILER = "Allow-Feat"
 _TRUTHY_TRAILER = frozenset({"true", "1", "yes"})
+
+# Each starts a release or raises its version once a squash lands it on main.
+_RELEASE_TRAILERS = (
+    TRAILER_KEY,
+    LEGACY_TRAILER_KEY,
+    HOTFIX_TRAILER,
+    _ALLOW_FEAT_TRAILER,
+)
+# GitHub starts no run for a push whose message holds one of these.
+_SKIP_CI_RE = re.compile(
+    r"\[(?:skip ci|ci skip|no ci|skip actions|actions skip)\]"
+    r"|^skip-checks:\s*true",
+    re.IGNORECASE | re.MULTILINE,
+)
 
 _PR_API_TIMEOUT_SECONDS = 30
 
@@ -308,6 +323,7 @@ def run(
     - ``pull_request``: branch commits are advisory, since a squash may discard
       them. The line a squash lands is fatal: the PR title, or on a one-commit
       PR under GitHub's default ``COMMIT_OR_PR_TITLE``, that commit's message.
+      From another repo, a commit that would start a release is fatal too.
     - ``merge_group``: fatal; the queue's squash commit is what main becomes.
 
     ``local=True`` runs outside CI over ``<local_base>..HEAD``, fatal, as the
@@ -320,6 +336,46 @@ def run(
     rc, messages = _validate_range()
     if os.environ.get("GITHUB_EVENT_NAME", "") == "pull_request":
         rc = max(rc, _validate_squash_subject(messages))
+        if _from_another_repo():
+            rc = max(rc, _refuse_release_lines())
+    return rc
+
+
+def _from_another_repo() -> bool:
+    """Return True when the pull request's branch lives in a different repo."""
+    head = (event_payload().get("pull_request") or {}).get("head") or {}
+    if "repo" not in head:
+        return False
+    # GitHub sends null for a fork deleted since.
+    source = (head["repo"] or {}).get("full_name")
+    return source != os.environ.get("GITHUB_REPOSITORY", "")
+
+
+def _refuse_release_lines() -> int:
+    """Fail on a message that would release, or skip CI, once a squash lands it.
+
+    The range takes every commit, because ``classification: fork`` narrows it and
+    the pull request itself can declare that.
+    """
+    commits, resolved = commits_in_range()
+    if not resolved:
+        error("Could not read this pull request's commits, so it is not cleared.")
+        return 1
+    rc = 0
+    for commit_hash, message in commits:
+        found = [f"{key}:" for key in _RELEASE_TRAILERS if trailer_values(message, key)]
+        if _has_breaking_change_marker(message):
+            found.append("BREAKING CHANGE:")
+        found += _SKIP_CI_RE.findall(message)
+        if not found:
+            continue
+        rc = 1
+        error(
+            f"[{commit_hash[:8]}] Remove {', '.join(f'`{item}`' for item in found)} "
+            "from this commit message. A squash merge copies it to main, where "
+            "it decides whether CI runs or a release starts, and only a "
+            "maintainer does that."
+        )
     return rc
 
 

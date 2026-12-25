@@ -348,11 +348,14 @@ def fake_qemu(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
     qemu.write_text(_FAKE_QEMU.format(python=sys.executable), encoding="utf-8")
     qemu.chmod(0o755)
     monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
-    monkeypatch.setattr(cpu_floor, "_QEMU_TIMEOUT", 2)
 
     def plan(below: object, at: object, **control: object) -> Path:
         runs = {"Westmere": below, "Haswell": at}
         runs |= {key.replace("_", " "): value for key, value in control.items()}
+        # A crash holds the process while the host's crash handler reads it, so
+        # only a plan that hangs gets the short limit.
+        if "hang" in runs.values():
+            monkeypatch.setattr(cpu_floor, "_QEMU_TIMEOUT", 2)
         (bin_dir / "plan.json").write_text(json.dumps(runs), encoding="utf-8")
         return qemu
 

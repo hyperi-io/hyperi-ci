@@ -113,7 +113,7 @@ An event with no repository in its payload lands on the private pool, which is n
 - The repo variable `HYPERCI_RUNNERS_OVERRIDE` is merged over the org map key by key, so it names only what changes: `gh variable set HYPERCI_RUNNERS_OVERRIDE --repo hyperi-io/<repo> --body '{"jobs":{"rust":{"test":"large"}}}'`.
 - `"allow_paid": true` counts only in the override.
 - A caller's `runners-override` input beats the repo variable.
-- A fork PR ignores both overrides.
+- A fork PR ignores both overrides. Its own workflow files can still name any runner, so read the PR's changes under `.github/` before you approve its run.
 - The `runner-mode`, `runner-default`, `runner-quality`, `runner-test`, `runner-build`, `runner-build-arm64`, `runner-arm64-check` and `test-matrix` inputs are no longer declared by the language workflows, and `config/retired-interfaces.yaml` records each removal. No `GH_RUNNER_*` variable is read.
 
 ### Canary routing
