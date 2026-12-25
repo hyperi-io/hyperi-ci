@@ -3,6 +3,14 @@
 Rendered by CI and committed back at the end of a release -- do not edit by
 hand. Release notes also appear on the GitHub Releases page, one per tag.
 
+## [2.17.78](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.77...v2.17.78) (2026-12-25)
+
+### Bug Fixes
+
+* **quality:** run the same local checks on a fresh machine ([606f5fa](https://github.com/hyperi-io/hyperi-ci/commit/606f5fa69bac22ff4fa6bbc14fadccc025c500b0))
+* **rust:** publish the crates a binary workspace names ([4a6ff9c](https://github.com/hyperi-io/hyperi-ci/commit/4a6ff9cff89d76a430e1c62f1fa21a2656b426c1))
+* **test:** say when pytest-cov is missing ([ea00f3e](https://github.com/hyperi-io/hyperi-ci/commit/ea00f3e41404d2465f6b6dce6316163da8266dd9))
+
 ## [2.17.77](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.76...v2.17.77) (2026-12-24)
 
 ### Bug Fixes
