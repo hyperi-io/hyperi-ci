@@ -252,11 +252,22 @@ def missing_tool_notice(
 
 # Checks that could not run, or were turned off, in this process, oldest first.
 _NOT_RUN: list[str] = []
+_TURNED_OFF: set[str] = set()
 
 
-def note_not_run(name: str) -> None:
-    """Record that the check ``name`` did not run, for a summary to report."""
+def note_not_run(name: str, *, turned_off: bool = False) -> None:
+    """Record that the check ``name`` did not run, for a summary to report.
+
+    ``turned_off`` marks a check the config disabled, which CI skips too.
+    """
     _NOT_RUN.append(name)
+    if turned_off:
+        _TURNED_OFF.add(name)
+
+
+def could_not_run() -> list[str]:
+    """Return each check this machine could not run, once, oldest first."""
+    return [name for name in dict.fromkeys(_NOT_RUN) if name not in _TURNED_OFF]
 
 
 def not_run() -> list[str]:

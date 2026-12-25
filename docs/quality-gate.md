@@ -161,8 +161,10 @@ A tool that is not installed and has no `uv`/`uvx` fallback:
 
 - **In CI** (`CI` env set): a `blocking` tool FAILS - every tool must be
   present, and a silent skip would mask a coverage gap.
-- **Locally**: it warn-skips and carries on, so `hyperi-ci check` still runs
-  whatever IS installed and tells you what it skipped.
+- **Locally**: it warn-skips and carries on, and `hyperi-ci check` ends by naming
+  every check it could not run.
+
+On Linux x86_64 and arm64, a missing release binary (gitleaks, actionlint, hadolint, lychee, the k8s linters, tofu) is fetched at its pin into the hyperi-ci cache, locally as in CI. macOS and Windows use the install line in the message.
 
 This matches the gitleaks stage's existing behaviour (`is_ci()` in
 `src/hyperi_ci/common.py`).
@@ -173,7 +175,7 @@ A missing tool gets a message that says what to do. A single registry (`src/hype
 
 A tool on PATH at a version other than `versions.yaml` gives a local result CI would not.
 
-- **semgrep and the Python tools** (vulture, ty, pip-audit) run the pin through `uvx` / `uv run --with` whenever `uv` is installed, whatever is on PATH. Without `uv` the PATH copy runs, with a warning naming the pin.
+- **semgrep and the Python tools** (ruff, ty, vulture, pip-audit) run the pin through `uvx` / `uv run --with` whenever `uv` is installed, whatever is on PATH. ruff and ty take the version `uv.lock` holds, where it holds one. Without `uv` the PATH copy runs, with a warning naming the pin.
 - ty runs at the version the project's `uv.lock` locks, where it locks one.
 - pip-audit audits the pins in `uv.lock` (`uv export`, then `uvx pip-audit -r`), so an advisory against its own dependencies cannot fail a project that does not use them. A repo with no `uv.lock` is audited as its `.venv` plus pip-audit's dependencies.
 - **cargo-hack** is installed at the pin with `cargo install --locked --version`, and a different version is reinstalled over it.

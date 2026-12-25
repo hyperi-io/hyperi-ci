@@ -116,7 +116,7 @@ No, by design - the failure surface is deliberately narrow:
 - A repo with no Dockerfile, k8s or `.tf` runs nothing new. hadolint and droast skip a repo with no Dockerfile, and the k8s and IaC tools run only when you call `lint-iac`.
 - kubeconform, kube-linter, checkov, tofu and ansible-lint never run in the quality stage. A gitops repo opts in by calling `lint-iac`.
 - hadolint, the one gate that runs by itself, fails on ERROR severity only. Routine Dockerfile warnings (DL3008 unpinned apt, DL4006 pipefail, base-image pinning) show but don't fail. A broken `RUN` shell caught by embedded ShellCheck fails the build.
-- A missing tool never breaks the local loop. `hyperi-ci check` warn-skips a linter that is not installed. In CI hadolint installs itself, and a failed install reports, failing a blocking gate rather than passing it.
+- A missing tool never breaks the local loop. On Linux hadolint and lychee install themselves. Elsewhere `hyperi-ci check` warn-skips a linter that is not installed. In CI a failed install fails a blocking gate rather than passing it.
 - Each tool can be turned off per repo: `quality.hadolint: disabled` (or `warn`), and the same for the others.
 
 **The one real behaviour change:** a project that *has* a Dockerfile whose hadolint

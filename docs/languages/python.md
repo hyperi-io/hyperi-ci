@@ -9,7 +9,7 @@ other languages and have each cost a real failure.
 | Stage | Tools |
 |---|---|
 | quality | `ruff check`, `ruff format --check`, `ruff check --select S` (security), `ty` (typecheck), `pip-audit`, `vulture` |
-| test | `pytest` with coverage |
+| test | `pytest` with coverage, which needs `pytest-cov` in the dev dependencies |
 | build | `uv build` (wheel + sdist) |
 | publish | `uv publish` -> pypi.org |
 
