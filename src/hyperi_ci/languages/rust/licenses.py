@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from hyperi_ci.build_targets import ci_targets
-from hyperi_ci.common import error, info, run_cmd
+from hyperi_ci.common import error, info, run_cmd, warn
 from hyperi_ci.config import CIConfig
 from hyperi_ci.languages.quality_common import emit_tool_output, resolve_tool_mode
 from hyperi_ci.quality.dep_licenses import (
@@ -38,6 +38,7 @@ from hyperi_ci.quality.dep_licenses import (
     quote,
 )
 from hyperi_ci.quality.vendored_licenses import finish_with_copied_in
+from hyperi_ci.repo_path import checkout_root, is_inside
 
 # Every feature, so a crate only a release build turns on is judged too.
 _METADATA = [
@@ -126,16 +127,19 @@ def shipped_packages(
     )
 
 
-def _publishable(path: Path, crate_dir: Path) -> bool:
+def _publishable(path: Path, package: Mapping[str, Any]) -> bool:
     """Return True for a file the published notices may quote.
 
-    A crate names its own ``license-file``, so outside the crate and the repo
-    only a file called a licence counts.
+    A crate names its own ``license-file``, so the file has to come from the
+    crate, its git checkout or our repo.
     """
-    real = path.resolve()
-    if any(real.is_relative_to(d.resolve()) for d in (crate_dir, Path.cwd())):
+    crate_dir = Path(package["manifest_path"]).parent
+    from_registry = str(package.get("source") or "").startswith(("registry", "sparse"))
+    owner = crate_dir if from_registry else checkout_root(crate_dir)
+    if is_inside(path, owner) or is_inside(path, checkout_root()):
         return True
-    return real.name.upper().startswith(_LICENCE_PREFIXES + _NOTICE_PREFIXES)
+    warn(f"  dep licences: {package.get('name')} names {path}, outside its own source")
+    return False
 
 
 def _crate_files(package: Mapping[str, Any], prefixes: tuple[str, ...]) -> list[Path]:
@@ -147,7 +151,7 @@ def _crate_files(package: Mapping[str, Any], prefixes: tuple[str, ...]) -> list[
         for path in crate_dir.iterdir()
         if path.is_file()
         and path.name.upper().startswith(prefixes)
-        and _publishable(path, crate_dir)
+        and _publishable(path, package)
     )
 
 
@@ -161,9 +165,8 @@ def licence_files(package: Mapping[str, Any]) -> list[Path]:
     """Return the crate's licence files: its ``license-file``, else LICENSE* and the like."""
     declared = package.get("license_file")
     if declared:
-        crate_dir = Path(package["manifest_path"]).parent
-        path = crate_dir / declared
-        return [path] if path.is_file() and _publishable(path, crate_dir) else []
+        path = Path(package["manifest_path"]).parent / declared
+        return [path] if path.is_file() and _publishable(path, package) else []
     return _crate_files(package, _LICENCE_PREFIXES)
 
 

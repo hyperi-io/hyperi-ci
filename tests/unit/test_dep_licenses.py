@@ -300,27 +300,57 @@ def test_a_copied_in_directory_outside_the_repo_is_refused(policy):
 
 
 @pytest.mark.parametrize(
-    ("declared", "target", "quoted"),
+    ("path", "refused"),
     [
-        ("COPYRIGHT", None, True),
-        ("../LICENSE", None, True),
-        ("../token", None, False),
-        ("LICENSE", "../token", False),
+        ("../LICENSES/x.txt", False),
+        ("../../x.txt", True),
+        ("../.git/config", True),
     ],
-    ids=["own-file", "workspace-licence", "another-file", "link-to-another-file"],
+    ids=["above-the-project", "above-the-checkout", "git-config"],
 )
-def test_a_crate_quotes_only_licence_text(
-    tmp_path, monkeypatch, declared, target, quoted
+def test_an_answer_stays_in_the_checkout(tmp_path, monkeypatch, path, refused):
+    project = tmp_path / "checkout" / "rust"
+    project.mkdir(parents=True)
+    (tmp_path / "checkout" / ".git").mkdir()
+    monkeypatch.chdir(project)
+    entry = {"name": "x", "license": "MIT", "reason": "r", "license_file": path}
+    if refused:
+        with pytest.raises(PolicyError, match="resolves outside"):
+            parse_overrides([entry])
+    else:
+        assert parse_overrides([entry])[0].licence_file == path
+
+
+@pytest.mark.parametrize(
+    ("source", "declared", "target", "quoted"),
+    [
+        ("registry+x", "COPYRIGHT", None, True),
+        ("registry+x", "../COPYRIGHT", None, False),
+        ("git+x", "../COPYRIGHT", None, True),
+        ("git+x", "../../LICENSE", None, False),
+        ("git+x", "LICENSE", "../../LICENSE", False),
+        ("git+x", "../.git/config", None, False),
+    ],
+    ids=["own-file", "beside-it", "workspace", "above-it", "a-link-out", "git-config"],
+)
+def test_a_crate_quotes_only_its_own_source(
+    tmp_path, monkeypatch, source, declared, target, quoted
 ):
-    crate = tmp_path / "cargo" / "x-1.0.0"
+    crate = tmp_path / "checkout" / "x"
     crate.mkdir(parents=True)
-    (tmp_path / "repo").mkdir()
+    (tmp_path / "checkout" / ".git").mkdir()
+    (tmp_path / "repo" / ".git").mkdir(parents=True)
     monkeypatch.chdir(tmp_path / "repo")
-    for path in (crate / "COPYRIGHT", crate / "../LICENSE", crate / "../token"):
-        path.write_text("text", encoding="utf-8")
+    for name in ("COPYRIGHT", "../COPYRIGHT", "../../LICENSE", "../.git/config"):
+        (crate / name).write_text("text", encoding="utf-8")
     if target:
         (crate / declared).symlink_to(target)
-    package = {"license_file": declared, "manifest_path": str(crate / "Cargo.toml")}
+    package = {
+        "name": "x",
+        "source": source,
+        "license_file": declared,
+        "manifest_path": str(crate / "Cargo.toml"),
+    }
     assert bool(rust_licenses.licence_files(package)) is quoted
 
 

@@ -34,7 +34,7 @@ from hyperi_ci.quality.dep_licenses import (
     judge,
     spelled,
 )
-from hyperi_ci.repo_path import RepoPathError, confine
+from hyperi_ci.repo_path import RepoPathError, checkout_root, confine, is_inside
 from hyperi_ci.versions import tool_version
 
 ECOSYSTEM = "vendored"
@@ -150,7 +150,7 @@ def _read_named(directory: Path, prefixes: Sequence[str]) -> str | None:
         for p in sorted(directory.iterdir())
         if p.is_file()
         and p.name.upper().startswith(tuple(prefixes))
-        and p.resolve().is_relative_to(Path.cwd().resolve())
+        and is_inside(p, checkout_root())
     ]
     return "\n\n".join(t for t in texts if t) or None
 
@@ -179,7 +179,11 @@ def scan(
     problems: list[str] = []
     for entry in parse_vendored(raw):
         try:
-            confine(entry.path, Path.cwd(), key="quality.dep_licenses.vendored")
+            confine(
+                Path.cwd() / entry.path,
+                checkout_root(),
+                key="quality.dep_licenses.vendored",
+            )
         except RepoPathError as exc:
             raise PolicyError(str(exc)) from exc
         root = Path(entry.path)

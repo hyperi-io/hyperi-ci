@@ -19,6 +19,25 @@ class RepoPathError(ValueError):
     """A repo-supplied path resolves outside the root it must stay in."""
 
 
+def checkout_root(start: Path | None = None) -> Path:
+    """Return the nearest directory at or above ``start`` that holds ``.git``.
+
+    A job with a ``project-dir`` runs below the root. Outside a checkout it is
+    ``start`` itself, the working directory by default.
+    """
+    here = (start or Path.cwd()).resolve()
+    return next((d for d in (here, *here.parents) if (d / ".git").exists()), here)
+
+
+def is_inside(path: Path, root: Path) -> bool:
+    """Return True when ``path`` resolves under ``root`` and not into its ``.git``.
+
+    ``.git/config`` can hold the job's token.
+    """
+    real, base = path.resolve(), root.resolve()
+    return real.is_relative_to(base) and ".git" not in real.relative_to(base).parts
+
+
 def confine(path: str | Path, root: Path, *, key: str) -> Path:
     """Resolve ``path`` against ``root`` and refuse it when it lands outside.
 
@@ -34,12 +53,12 @@ def confine(path: str | Path, root: Path, *, key: str) -> Path:
         The resolved absolute path.
 
     Raises:
-        RepoPathError: The resolved path is not ``root`` or inside it.
+        RepoPathError: The resolved path is outside ``root`` or in its ``.git``.
 
     """
     base = root.resolve()
     resolved = (base / path).resolve()
-    if not resolved.is_relative_to(base):
-        msg = f"{key}: {path} resolves outside {base}"
+    if not is_inside(resolved, base):
+        msg = f"{key}: {path} resolves outside {base} or into its .git"
         raise RepoPathError(msg)
     return resolved

@@ -198,11 +198,18 @@ class TestStampPaths:
             ".hyperi-ci.yml",
             ".hyperi-classification",
             ".github/dependabot.yml",
+            "apps/api/.hyperi-ci.yaml",
         ],
     )
     def test_a_file_that_steers_ci_is_refused(self, tmp_path: Path, bad: str) -> None:
         with pytest.raises(ValueError, match="decides what CI runs"):
             self._resolve(tmp_path, [bad])
+
+    def test_a_reserved_name_is_left_for_the_caller_to_skip(
+        self, tmp_path: Path
+    ) -> None:
+        paths = ["openapi.json", ".github/release-notes/NEXT.md"]
+        assert self._resolve(tmp_path, paths) == paths
 
     def test_a_string_is_not_a_list(self, tmp_path: Path) -> None:
         with pytest.raises(ValueError, match="must be a list"):

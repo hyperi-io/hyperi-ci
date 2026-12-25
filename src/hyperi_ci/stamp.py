@@ -186,8 +186,10 @@ def stamp_paths(config: CIConfig, root: Path) -> list[str]:
     key = "release.stamp_paths"
     paths = repo_paths(config.get(key), root, key)
     for name in paths:
-        first, _, rest = name.partition("/")
-        if first == ".github" or (not rest and first.startswith(".hyperi-c")):
+        if name in RESERVED_PATHS:
+            continue
+        parts = name.split("/")
+        if parts[0] == ".github" or parts[-1].startswith(".hyperi-c"):
             msg = f"{key}: {name} decides what CI runs, so a release cannot write it"
             raise ValueError(msg)
     return paths

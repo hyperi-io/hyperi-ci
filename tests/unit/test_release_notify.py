@@ -876,13 +876,35 @@ class TestAHotfixIsReported:
     @pytest.mark.parametrize(
         ("owner", "url", "variable", "said"),
         [
-            ("hyperi-io", "https://evil.example/x", "ALERT_BRIDGE_TOKEN", "must be on"),
+            ("hyperi-io", "https://evil.example/x", "ALERT_BRIDGE_TOKEN", "plain"),
+            (
+                "hyperi-io",
+                "https://{x@hooks.hyperi.io/a,evil.example/b}",
+                "ALERT_BRIDGE_TOKEN",
+                "plain",
+            ),
+            (
+                "hyperi-io",
+                "https://hooks.hyperi.io.evil.example/a",
+                "ALERT_BRIDGE_TOKEN",
+                "plain",
+            ),
+            ("hyperi-io", "https://[hooks.hyperi.io/a", "ALERT_BRIDGE_TOKEN", "plain"),
             ("hyperi-io", "", "GH_TOKEN", "token_env must be ALERT_BRIDGE_TOKEN"),
             ("acme", "https://evil.example/x", "GH_TOKEN", "token_env must be"),
             ("acme", "https://hooks.acme.example/x", "ALERT_BRIDGE_TOKEN", ""),
             ("hyperi-io", "https://hooks.hyperi.io/ops", "ALERT_BRIDGE_TOKEN", ""),
         ],
-        ids=["our-token", "job-token", "their-job-token", "their-bridge", "ours"],
+        ids=[
+            "our-token",
+            "curl-glob",
+            "lookalike-host",
+            "malformed",
+            "job-token",
+            "their-job-token",
+            "their-bridge",
+            "ours",
+        ],
     )
     def test_a_repos_config_cannot_send_a_token_elsewhere(
         self,

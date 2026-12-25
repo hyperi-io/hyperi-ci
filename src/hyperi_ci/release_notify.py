@@ -667,9 +667,12 @@ def _alert_problem(url: str, variable: str) -> str:
     if variable and variable != allowed:
         return f"notify.alerts.token_env must be {allowed}, not {variable}"
     owner = os.environ.get("GITHUB_REPOSITORY_OWNER", "")
-    ours = urlsplit(str(shipped_default("notify.alerts.url"))).hostname
-    if url and owner == load_org_config().github_org and urlsplit(url).hostname != ours:
-        return f"notify.alerts.url must be on {ours}"
+    ours = urlsplit(str(shipped_default("notify.alerts.url"))).hostname or ""
+    # A whole match, because curl and urlsplit disagree on where a host ends.
+    plain = rf"https://{re.escape(ours)}(?:/[\w./~-]*)?"
+    in_org = owner == load_org_config().github_org
+    if url and in_org and not re.fullmatch(plain, url, re.ASCII):
+        return f"notify.alerts.url must be a plain address on {ours}"
     return ""
 
 
@@ -692,6 +695,8 @@ def _post_alert(config: CIConfig, payload: dict[str, str]) -> None:
         [
             "curl",
             "-sS",
+            # Without it curl sends one address holding {a,b} to several hosts.
+            "--globoff",
             "--proto",
             _CURL_PROTOCOLS,
             "--max-time",

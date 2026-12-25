@@ -20,6 +20,7 @@ here breaks the plan job.
 
 import json
 import os
+import re
 import subprocess
 import time
 from collections import Counter
@@ -59,6 +60,7 @@ SOURCE_SUFFIXES = frozenset(
 _SCRIPT_SUFFIXES = frozenset(
     {".sh", ".bash", ".ps1", ".mjs", ".cjs", ".tf", ".tofu", ".hcl"}
 )
+_DOCKERFILE = re.compile(r"(^|\.)(docker|container)file([.-]|$)", re.IGNORECASE)
 _IMAGE_SUFFIXES = frozenset({".png", ".jpg", ".jpeg", ".gif", ".svg"})
 _HARMLESS_NAMES = frozenset(
     {
@@ -314,11 +316,12 @@ def is_harmless_path(path: str) -> bool:
     if suffix in SOURCE_SUFFIXES | _SCRIPT_SUFFIXES or name.startswith("Dockerfile"):
         return False
     return (
-        posix.startswith("docs/")
-        or suffix in DOC_SUFFIXES
+        suffix in DOC_SUFFIXES
         or suffix in _IMAGE_SUFFIXES
         or name in _HARMLESS_NAMES
         or name.startswith(_HARMLESS_NAME_PREFIX)
+        # A name with no suffix may be a script.
+        or bool(posix.startswith("docs/") and suffix and not _DOCKERFILE.search(name))
     )
 
 
