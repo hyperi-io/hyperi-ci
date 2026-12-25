@@ -543,7 +543,9 @@ release:
   # this many days old, then a warning. 0 warns on any unreleased work.
   unreleased_warn_days: 7
 
-  # Destination mapping (OSS only).
+  # Destination mapping (OSS only). In a repo outside our org the shipped
+  # `binaries` is github-releases, and images and charts go to
+  # ghcr.io/<owner> (config.py, _defaults_outside_our_org).
   #
   # Set any artefact to `false` in a project's .hyperi-ci.yaml to opt out
   # of publishing it while keeping the rest -- e.g. a private Python service

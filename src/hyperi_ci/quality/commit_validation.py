@@ -197,8 +197,8 @@ def validate_message(msg: str, *, suffix: str = "") -> ValidationResult:
         return ValidationResult(
             valid=False,
             reason=(
-                "`feat:` triggers a MINOR bump. HyperI policy is to use "
-                "`feat:` RARELY -- for genuinely new user-facing features. "
+                "`feat:` triggers a MINOR bump. hyperi-ci keeps `feat:` "
+                "RARE -- for genuinely new user-facing features. "
                 "Adding a CLI flag, config knob, helper, or refinement is "
                 "`fix:`, not `feat:`. If this commit IS a genuinely new "
                 "feature (not just an improvement), set HYPERCI_ALLOW_FEAT=1 "

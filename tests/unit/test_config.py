@@ -18,6 +18,7 @@ from hyperi_ci.config import (
     ConfigError,
     _parse_env_value,
     load_config,
+    shipped_default,
 )
 from hyperi_ci.vocabulary import merge_deep
 
@@ -190,6 +191,40 @@ class TestLoadConfig:
             "linux/arm64",
             "darwin/arm64",
         ]
+
+
+class TestARepoOutsideOurOrg:
+    """Its owner's accounts replace ours in the shipped defaults."""
+
+    _KEYS = (
+        "release.destinations.binaries",
+        "release.helm.registry",
+        "notify.alerts.url",
+    )
+
+    def _values(self, root: Path) -> list[object]:
+        config = load_config(reload=True, project_dir=root)
+        return [config.get(key) for key in self._KEYS]
+
+    def test_ships_to_its_owner(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        assert self._values(tmp_path) == [shipped_default(k) for k in self._KEYS]
+        monkeypatch.setenv("GITHUB_REPOSITORY", "Acme/thing")
+        assert self._values(tmp_path) == [
+            "github-releases",
+            "oci://ghcr.io/acme/charts",
+            "",
+        ]
+
+    def test_its_own_settings_still_win(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("GITHUB_REPOSITORY", "acme/thing")
+        (tmp_path / ".hyperi-ci.yaml").write_text(
+            "release:\n  destinations:\n    binaries: false\n", encoding="utf-8"
+        )
+        assert self._values(tmp_path)[0] is False
 
 
 class TestSectionShape:

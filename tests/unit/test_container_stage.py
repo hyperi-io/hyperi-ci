@@ -795,6 +795,18 @@ def test_an_image_claims_only_what_the_repo_declares(
     assert labels["org.opencontainers.image.licenses"] == licence
 
 
+def test_another_orgs_image_goes_to_its_own_namespace(
+    seams: _Seams, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert stage_module._registry_base(OrgConfig()) == "ghcr.io/hyperi-io"
+    monkeypatch.setenv("GITHUB_REPOSITORY", "Acme/thing")
+    assert stage_module._registry_base(OrgConfig()) == "ghcr.io/acme"
+    assert _mode("release", None) == 0
+    labels = seams.builds[0]["labels"]
+    assert labels["org.opencontainers.image.source"] == "https://github.com/Acme/thing"
+    assert "org.opencontainers.image.vendor" not in labels
+
+
 class TestLegMode:
     @pytest.mark.parametrize(
         ("platform", "created", "digest_dir"),

@@ -77,6 +77,18 @@ repo's own `.releaserc*`.
 
 Re-running `init` skips what exists. `--force` rewrites the templates but keeps `.hyperi-ci.yaml`, and `--only CONTRIBUTING.md` (repeatable) rewrites just the files it names.
 
+### Outside the hyperi-io org
+
+`init` and the workflows run in any GitHub account. In a repo we don't own, `init` writes no HyperI notice, licence or `CONTRIBUTING.md`, and a release goes to the repo owner's accounts:
+
+| Artefact | Goes to |
+|---|---|
+| Container images and Helm charts | `ghcr.io/<owner>` |
+| Binaries | the GitHub Release |
+| PyPI, crates.io, npm | your package, with your `PYPI_TOKEN`, `CARGO_REGISTRY_TOKEN` or `NPM_TOKEN` secret |
+
+Jobs run on GitHub's own runners until you set a [runner map](docs/runtime/runners.md#repos-outside-our-org). Pushing the release commit to a protected branch needs [a GitHub App of your own](docs/versioning-commit-back.md).
+
 ## Daily Workflow
 
 ```bash
@@ -227,7 +239,7 @@ Every artefact publishes to the OSS registry stack:
 | Python packages | PyPI |
 | npm packages | npmjs.com |
 | Binaries (per-tag) | GitHub Releases |
-| Binaries (web-downloadable) | Cloudflare R2 (`downloads.hyperi.io`) |
+| Binaries (web-downloadable) | Cloudflare R2 (`downloads.hyperi.io`), or the GitHub Release outside our org |
 
 The `publish.target` config field is read by nothing, and a warning names it
 until it is deleted. The `publish-target` workflow input is still declared so
@@ -395,7 +407,7 @@ The container stage builds from the repo's own Dockerfile and nothing else.
 With no Dockerfile, `enabled: auto` skips (with a warning for a runnable
 project) and `enabled: true` fails the stage.
 
-Images push to GHCR (`ghcr.io/hyperi-io/<app>`). Tags:
+Images push to GHCR (`ghcr.io/<owner>/<app>`). Tags:
 
 - Push to main with `Release: true`: `:vX.Y.Z` + `:latest` + `:sha-abc1234`
 - workflow_dispatch on tag: same tag set on the existing tagged source

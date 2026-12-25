@@ -55,6 +55,8 @@ A protected default branch takes the commit only from an identity its rulesets l
 - `github-actions`: the release App key did not reach the job. The `GH_APP_PRIVATE_KEY` org secret reaches every hyperi-io repo, so the caller workflow is dropping it: add it to the caller's `secrets:` list where it passes one explicitly, or use `secrets: inherit`.
 - `app`: `hypersec-ci-bot` pushed and a ruleset still refused it. The repo's Settings > Rules > Insights names the ruleset. Add the app to its bypass list with mode Always, or drop the rule.
 
+Outside our org, create a GitHub App with contents, issues and pull requests write. Install it on the repo and add it to the rule's bypass list. Set its client id as the `GH_APP_CLIENT_ID` variable and its key as the `GH_APP_PRIVATE_KEY` secret. The `ci.yml` that `init` writes passes the secret on.
+
 ## Other files that carry the version
 
 A committed file with the version baked in -- a generated OpenAPI spec's `info.version` -- goes stale on every release unless something regenerates it. Name the generator and what it writes:

@@ -150,7 +150,7 @@ flowchart LR
 | Python wheel/sdist | pypi.org |
 | Rust crate | crates.io |
 | npm package | npmjs.com |
-| Container | GHCR (`ghcr.io/hyperi-io`) |
+| Container | GHCR (`ghcr.io/<owner>`) |
 | Binaries (Rust/Go) | GitHub Releases + Cloudflare R2 (`downloads.hyperi.io`) for GA |
 | Go module | go-proxy (by tag) |
 
@@ -165,7 +165,7 @@ release:
   helm:
     enabled: true
     charts: [deploy/helm/*]                      # dirs or globs from the repo root
-    registry: oci://ghcr.io/hyperi-io/charts     # the default; a chart lands at <registry>/<name>
+    registry: oci://ghcr.io/hyperi-io/charts     # our default, your owner's outside our org; a chart lands at <registry>/<name>
 ```
 
 `hyperi-ci publish-charts` does the work, in Tag & Release before the tag, so a failed push cuts no tag. Charts are packaged at the release version in a scratch copy, `file://` dependencies included. A committed `appVersion` stays, a chart without one gets `v<version>`. A glob skips library charts, and a library chart named by its exact directory is published.
