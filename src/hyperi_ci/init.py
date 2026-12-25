@@ -33,7 +33,7 @@ from hyperi_ci.config import load_config
 from hyperi_ci.crate_shape import crate_only
 from hyperi_ci.description_source import repo_slug
 from hyperi_ci.detect import detect_language
-from hyperi_ci.owner import is_ours
+from hyperi_ci.owner import is_ours, other_owner
 from hyperi_ci.preflight import unread_secrets
 from hyperi_ci.schedule import (
     ScheduleResult,
@@ -74,7 +74,6 @@ OUR_SECRETS = frozenset(
         "R2_ACCESS_KEY_ID",
         "R2_SECRET_ACCESS_KEY",
         "CI_TOOLS_APP_PRIVATE_KEY",
-        "HYPERCI_BLOCKED_WORDS",
     }
 )
 _LANGUAGE_SECRETS: dict[str, tuple[str, ...]] = {
@@ -710,6 +709,11 @@ def init_project(
     submodules = _detect_submodules(project_dir)
     noted = f" (license: {license_id})" if license_id else ""
     info(f"Initialising {project_name} as {detected} project{noted}")
+    if not ours and not repo_slug(project_dir):
+        info(
+            "  No GitHub remote and no `classification:`, so no licence notice is "
+            "written. A HyperI repo sets one of them first."
+        )
 
     workflow_file = _LANGUAGE_WORKFLOW_MAP.get(detected)
     if not workflow_file:
@@ -747,16 +751,19 @@ def init_project(
             files_written += 1
 
     if workflow_file and wanted(WORKFLOW):
+        config = load_config(project_dir=project_dir, reload=True)
+        unread = unread_secrets(config, project_dir)
+        if other_owner(project_dir):
+            unread |= OUR_SECRETS
+            if config.setting("notify.alerts.url"):
+                unread.discard("ALERT_BRIDGE_TOKEN")
         workflow_content = _render_workflow(
             project_name,
             workflow_file,
             license_id=license_id,
             submodules=submodules,
             cron=project_cron(project_dir),
-            unread=unread_secrets(
-                load_config(project_dir=project_dir, reload=True), project_dir
-            )
-            | (set() if ours else OUR_SECRETS),
+            unread=unread,
         )
         if _write_file(
             project_dir / WORKFLOW, workflow_content, force=overwrite(WORKFLOW)

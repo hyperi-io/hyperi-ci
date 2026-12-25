@@ -807,6 +807,19 @@ def test_another_orgs_image_goes_to_its_own_namespace(
     assert "org.opencontainers.image.vendor" not in labels
 
 
+def test_a_capital_in_the_repo_name_is_lowered_in_the_image(
+    seams: _Seams, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    named = tmp_path / "MyApp"
+    named.mkdir()
+    for path in [p for p in Path.cwd().iterdir() if p != named]:
+        path.rename(named / path.name)
+    monkeypatch.chdir(named)
+    assert _mode("release", None) == 0
+    tags = seams.builds[0]["tags"]
+    assert {tag.partition(":")[0] for tag in tags} == {"ghcr.io/hyperi-io/myapp"}
+
+
 class TestLegMode:
     @pytest.mark.parametrize(
         ("platform", "created", "digest_dir"),

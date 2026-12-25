@@ -455,9 +455,11 @@ def _image_spec(
         and holds_latest(version, "the GHCR :latest tag")
     )
 
+    # GHCR takes a lower-case name alone, and a repo's can hold capitals.
+    published_name = image_name.lower()
     tags = resolve_tags(
         registry_base=registry_base,
-        image_name=image_name,
+        image_name=published_name,
         version=version,
         sha=sha,
         channel=channel,
@@ -515,7 +517,7 @@ def _image_spec(
 
     return _ImageSpec(
         image_name=image_name,
-        repo=f"{registry_base}/{image_name}",
+        repo=f"{registry_base}/{published_name}",
         revision=revision,
         tags=tags,
         labels=labels,

@@ -530,15 +530,25 @@ class TestReleaseTargetsHead:
 
         assert _release_targets_head("v1.0.0") is False
 
-    def test_missing_tag_is_false(self, tmp_path, monkeypatch) -> None:
+    @pytest.mark.parametrize(
+        ("on_github", "expected"),
+        [("head", True), ("0" * 40, False), (None, False)],
+        ids=["at-head", "elsewhere", "unknown"],
+    )
+    def test_a_tag_the_clone_lacks_is_read_from_github(
+        self, tmp_path, monkeypatch, on_github: str | None, expected: bool
+    ) -> None:
         init_repo(tmp_path)
         (tmp_path / "f").write_text("a")
         git(tmp_path, "add", "-A")
         git(tmp_path, "commit", "-m", "one")
         monkeypatch.chdir(tmp_path)
-        from hyperi_ci.release.binaries import _release_targets_head
+        monkeypatch.setenv("GITHUB_REPOSITORY", "acme/thing")
+        from hyperi_ci.release import binaries
 
-        assert _release_targets_head("v9.9.9") is False
+        sha = git(tmp_path, "rev-parse", "HEAD") if on_github == "head" else on_github
+        monkeypatch.setattr(binaries, "remote_tag_commit", lambda *_: (sha, ""))
+        assert binaries._release_targets_head("v9.9.9") is expected
 
 
 _THREE_ENTRIES = """\

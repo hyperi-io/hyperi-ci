@@ -550,13 +550,13 @@ class TestInitProject:
         assert header == "# Project:   hyperi-agent"
 
     @pytest.mark.parametrize(
-        ("repo", "declared", "ours"),
+        ("repo", "declared", "ours", "our_secrets"),
         [
-            pytest.param("acme/thing", "", False, id="another-org"),
-            pytest.param("acme/thing", "classification: oss\n", False, id="declares"),
-            pytest.param("HyperI-io/thing", "", True, id="our-org-any-case"),
-            pytest.param("", "", False, id="no-remote"),
-            pytest.param("", "classification: product\n", True, id="declared-only"),
+            pytest.param("acme/thing", "", False, False, id="another-org"),
+            pytest.param("acme/thing", "oss", False, False, id="declares"),
+            pytest.param("HyperI-io/thing", "", True, True, id="our-org-any-case"),
+            pytest.param("", "", False, True, id="no-remote"),
+            pytest.param("", "product", True, True, id="declared-only"),
         ],
     )
     def test_only_our_own_repo_carries_our_name(
@@ -566,14 +566,18 @@ class TestInitProject:
         repo: str,
         declared: str,
         ours: bool,
+        our_secrets: bool,
     ) -> None:
-        """Someone else's repo gets no HyperI notice, guide or credential."""
+        """Someone else's repo gets no HyperI notice, guide or credential.
+
+        A repo with no owner yet may be ours, so its caller keeps the secrets.
+        """
         monkeypatch.setenv("GITHUB_REPOSITORY", repo)
         (tmp_path / "pyproject.toml").write_text('[project]\nname = "thing"\n')
         (tmp_path / "LICENSE").write_text("MIT License\n")
         if declared:
             (tmp_path / ".hyperi-classification").write_text(
-                declared.partition(": ")[2], encoding="utf-8"
+                f"{declared}\n", encoding="utf-8"
             )
         assert init_project(tmp_path, seed_tag=False) == 0
         written = {
@@ -586,8 +590,23 @@ class TestInitProject:
         assert (tmp_path / "CONTRIBUTING.md").exists() is ours
         caller = yaml.safe_load(written[".github/workflows/ci.yml"])
         passed = set(caller["jobs"]["ci"]["secrets"])
-        assert (not passed & OUR_SECRETS) is not ours
-        assert {"PYPI_TOKEN", "GH_APP_PRIVATE_KEY"} <= passed
+        assert bool(passed & OUR_SECRETS) is our_secrets
+        everyones = {"PYPI_TOKEN", "GH_APP_PRIVATE_KEY", "HYPERCI_BLOCKED_WORDS"}
+        assert everyones <= passed
+
+    def test_an_owner_with_an_alert_bridge_passes_its_token(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("GITHUB_REPOSITORY", "acme/thing")
+        (tmp_path / "pyproject.toml").write_text('[project]\nname = "thing"\n')
+        (tmp_path / ".hyperi-ci.yaml").write_text(
+            "language: python\nnotify:\n  alerts:\n    url: https://a.example/x\n",
+            encoding="utf-8",
+        )
+        assert init_project(tmp_path, seed_tag=False) == 0
+        caller = (tmp_path / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        assert "ALERT_BRIDGE_TOKEN" in caller
+        assert "R2_ACCESS_KEY_ID" not in caller
 
     def test_language_override(self, tmp_path: Path) -> None:
         rc = init_project(tmp_path, language="rust")

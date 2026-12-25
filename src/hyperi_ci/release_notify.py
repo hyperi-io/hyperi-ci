@@ -197,7 +197,7 @@ def _previous_tag(version: str, *, cwd: str | None = None) -> str | None:
     return candidates[0] if candidates else None
 
 
-def _remote_tag_commit(repo: str, tag: str) -> tuple[str | None, str]:
+def remote_tag_commit(repo: str, tag: str) -> tuple[str | None, str]:
     """Resolve ``tag`` to its commit through the GitHub API.
 
     ``tag-head`` creates its tag there, so the job's clone never holds it. An
@@ -248,7 +248,7 @@ def _release_ref(
         return tag
     repo = repo or os.environ.get("GITHUB_REPOSITORY", "")
     if repo:
-        sha, why = _remote_tag_commit(repo, tag)
+        sha, why = remote_tag_commit(repo, tag)
     else:
         sha, why = None, "GITHUB_REPOSITORY is not set"
     if sha:
