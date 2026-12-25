@@ -302,9 +302,9 @@ def test_a_copied_in_directory_outside_the_repo_is_refused(policy):
 @pytest.mark.parametrize(
     ("path", "refused"),
     [
-        ("../LICENSES/x.txt", False),
-        ("../../x.txt", True),
-        ("../.git/config", True),
+        ("../LICENSES/x.txt", ""),
+        ("../../x.txt", "resolves outside"),
+        ("../.git/config", "under .git/"),
     ],
     ids=["above-the-project", "above-the-checkout", "git-config"],
 )
@@ -315,7 +315,7 @@ def test_an_answer_stays_in_the_checkout(tmp_path, monkeypatch, path, refused):
     monkeypatch.chdir(project)
     entry = {"name": "x", "license": "MIT", "reason": "r", "license_file": path}
     if refused:
-        with pytest.raises(PolicyError, match="resolves outside"):
+        with pytest.raises(PolicyError, match=refused):
             parse_overrides([entry])
     else:
         assert parse_overrides([entry])[0].licence_file == path

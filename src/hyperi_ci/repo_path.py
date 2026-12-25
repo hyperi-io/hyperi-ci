@@ -29,13 +29,15 @@ def checkout_root(start: Path | None = None) -> Path:
     return next((d for d in (here, *here.parents) if (d / ".git").exists()), here)
 
 
-def is_inside(path: Path, root: Path) -> bool:
-    """Return True when ``path`` resolves under ``root`` and not into its ``.git``.
+def _under_git(path: Path) -> bool:
+    # `.git/config` can hold the job's token, and macOS ignores case.
+    return ".git" in (part.casefold() for part in path.parts)
 
-    ``.git/config`` can hold the job's token.
-    """
+
+def is_inside(path: Path, root: Path) -> bool:
+    """Return True when ``path`` resolves under ``root`` and not into a ``.git``."""
     real, base = path.resolve(), root.resolve()
-    return real.is_relative_to(base) and ".git" not in real.relative_to(base).parts
+    return real.is_relative_to(base) and not _under_git(real.relative_to(base))
 
 
 def confine(path: str | Path, root: Path, *, key: str) -> Path:
@@ -53,12 +55,15 @@ def confine(path: str | Path, root: Path, *, key: str) -> Path:
         The resolved absolute path.
 
     Raises:
-        RepoPathError: The resolved path is outside ``root`` or in its ``.git``.
+        RepoPathError: The resolved path is outside ``root`` or in a ``.git``.
 
     """
     base = root.resolve()
     resolved = (base / path).resolve()
-    if not is_inside(resolved, base):
-        msg = f"{key}: {path} resolves outside {base} or into its .git"
+    if not resolved.is_relative_to(base):
+        msg = f"{key}: {path} resolves outside {base}"
+        raise RepoPathError(msg)
+    if _under_git(resolved.relative_to(base)):
+        msg = f"{key}: {path} is under .git/"
         raise RepoPathError(msg)
     return resolved
