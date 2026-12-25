@@ -3202,7 +3202,7 @@ def _floors(host: str, bare: int, burnt: int) -> dict:
         ),
         pytest.param(
             {"counts": {"bare": 500, "burnt": 500}},
-            _floors(br.host_id(socket.gethostname()), 500, 500),
+            _floors(br.host_id("this-machine"), 500, 500),
             "",
             id="no-hostname-takes-this-machine",
         ),
@@ -3245,6 +3245,8 @@ def test_the_setup_proof_reads_the_counter_floor(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake: dict, floor: dict, why: str
 ) -> None:
     monkeypatch.delenv("BENCH_FIXTURES", raising=False)
+    # A cloud host can be renamed on first boot, between collection and this test.
+    monkeypatch.setattr(socket, "gethostname", lambda: "this-machine")
     side = tmp_path / "after"
     _proof_side(side, **fake)
     assert br.read_proof(side) == (floor, why)
