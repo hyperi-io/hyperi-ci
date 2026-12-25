@@ -541,7 +541,8 @@ jobs:
     # included), `cargo package`, prepublishOnly and `npm pack`. So this job holds
     # no secret and a read-only token, and Tag & Release only uploads what it
     # leaves (issue #409).
-    if: inputs.will-publish == 'true'
+    # A fork's own workflow file could call this with any input.
+    if: inputs.will-publish == 'true' && github.event.pull_request.head.repo.fork != true
     runs-on: ${{ fromJSON(inputs.runners || '{}').default || fromJSON(vars.HYPERCI_RUNNERS || '{"public":{"linux-x64":{"light":"ubuntu-24.04"} } }')[(github.event.pull_request.head.repo.fork || github.event.repository.visibility == 'public' || (github.repository_owner != 'hyperi-io' && !vars.HYPERCI_RUNNERS)) && 'public' || 'private']['linux-x64'].light }}
     defaults:
       run:

@@ -151,6 +151,9 @@ def _run_step(
     script = _render(str(step["run"]), values)
     output = repo / ".github_output"
     output.write_text("", encoding="utf-8")
+    # The runner's own temp folder sits outside the checkout too.
+    runner_temp = repo.parent / f"{repo.name}-runner-temp"
+    runner_temp.mkdir(exist_ok=True)
     step_env = {
         key: _render(str(val), values) for key, val in (step.get("env") or {}).items()
     }
@@ -173,6 +176,7 @@ def _run_step(
             "GITHUB_OUTPUT": str(output),
             "GITHUB_ACTION_PATH": str(ACTION_DIR),
             "GITHUB_WORKSPACE": str(repo),
+            "RUNNER_TEMP": str(runner_temp),
             # The runner sets GITHUB_REF to github.ref, and helpers read it.
             **({"GITHUB_REF": values["github.ref"]} if "github.ref" in values else {}),
             **step_env,
@@ -1272,6 +1276,91 @@ class TestUvCannotSupplyPyYAML:
 
 
 @needs_uv
+class TestAPlantedInterpreter:
+    """A pull request can commit a virtual environment or a module."""
+
+    @needs_uv
+    def test_nothing_from_the_checkout_runs(self, released_head: Path) -> None:
+        marker = released_head.parent / f"{released_head.name}-ran"
+        planted = released_head / ".venv" / "bin" / "python"
+        planted.parent.mkdir(parents=True)
+        planted.write_text(f"#!/bin/sh\ntouch {marker}\nexit 1\n", encoding="utf-8")
+        planted.chmod(0o755)
+        (released_head / ".venv" / "pyvenv.cfg").write_text(
+            "home = /usr/bin\nversion_info = 3.15.0\n", encoding="utf-8"
+        )
+        (released_head / "yaml.py").write_text(
+            f"open({str(marker)!r}, 'w').close()\n", encoding="utf-8"
+        )
+        written = _tier("pull_request", "false", "core", released_head)
+        assert written["test-tier"] == "core"
+        assert not marker.exists()
+
+    @pytest.mark.parametrize(
+        ("project_dir", "returncode"),
+        [
+            ("", 0),
+            ("services/api", 0),
+            ("a..b", 0),
+            ("x\nBASH_ENV=evil.sh", 1),
+            ("x\rBASH_ENV=evil.sh", 1),
+            ("../elsewhere", 1),
+            ("a/..", 1),
+            ("/etc", 1),
+        ],
+    )
+    def test_project_dir_names_one_folder_and_no_variable(
+        self, tmp_path: Path, project_dir: str, returncode: int
+    ) -> None:
+        written = tmp_path / "env"
+        _run_step(
+            "projectdir",
+            {"inputs.project-dir": project_dir},
+            tmp_path,
+            env={"GITHUB_ENV": str(written)},
+            returncode=returncode,
+        )
+        said = written.read_text(encoding="utf-8") if written.exists() else ""
+        assert said == ("" if returncode else f"PROJECT_SUBDIR={project_dir}\n")
+
+
+class TestThePredictedVersion:
+    """semantic-release names the version. Its log prints commit bodies, so it can't."""
+
+    @staticmethod
+    def _predict(repo: Path, says: str, writes: str, returncode: int = 0):
+        shims = _python3_shim(repo)
+        fake = shims / "semantic-release"
+        write = f'printf %s "{writes}" > "$HYPERCI_NEXT_VERSION_FILE"' if writes else ""
+        fake.write_text(f"#!/bin/sh\necho '{says}'\n{write}\n", encoding="utf-8")
+        fake.chmod(0o755)
+        for args in (["tag", "v1.0.0"], ["commit", "--allow-empty", "-qm", "fix: a"]):
+            subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True)
+        return _run_step(
+            "predict",
+            {"inputs.github-token": "x"},
+            repo,
+            path_first=shims,
+            returncode=returncode,
+        )
+
+    @pytest.mark.parametrize("version", ["1.0.1", "1.1.0-beta.1"])
+    def test_a_commit_body_cannot_name_it(
+        self, released_head: Path, version: str
+    ) -> None:
+        written, _ = self._predict(
+            released_head, "the next release version is 99.0.0", version
+        )
+        assert written["version"] == version
+
+    def test_a_log_line_alone_releases_nothing(self, released_head: Path) -> None:
+        written, stdout = self._predict(
+            released_head, "the next release version is 99.0.0", "", returncode=1
+        )
+        assert written == {}
+        assert "No release-worthy commits" in stdout
+
+
 class TestTheRustTargetsStep:
     """What the Rust matrix is handed, and when it warns."""
 

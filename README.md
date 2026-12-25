@@ -198,12 +198,11 @@ Get it wrong and you'll hear about it:
 ```text
 Computer says no.
 
-  Unknown commit type: "yolo"
-
-  Did you mean one of these?
-    style  — code formatting, linting, cosmetic changes
-    spike  — experimental, throwaway investigation
+  Commit: 'fxi: ship it'
+  Reason: unknown commit type 'fxi'. Did you mean: fix?
 ```
+
+The list of valid types follows it.
 
 **Types that bump the version:** `feat:` (minor), `fix:` and `perf:` (patch).
 `hotfix:`, `security:` and `sec:` are accepted but release nothing on their

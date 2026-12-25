@@ -38,7 +38,7 @@ from hyperi_ci.quality import cargo_flags, osv_scanner
 # One real call site per handler: its command and how that handler resolves it.
 # TestTheTableIsWhatTheHandlersPass holds each row to the handler itself.
 _CALLS: dict[str, tuple[str, list[str], Via]] = {
-    "python": ("ruff format", ["ruff", "format", "--check", "."], "uv"),
+    "python": ("ruff format", ["ruff", "format", "--check", "."], "uvx"),
     "rust": ("cargo fmt", ["cargo", "fmt", "--check"], "path"),
     "golang": ("gofmt", ["gofmt", "-l", "."], "path"),
     "typescript": ("eslint", ["npx", "eslint", "."], "path"),
@@ -313,12 +313,12 @@ class TestTheTableIsWhatTheHandlersPass:
         )
         _python_calls(monkeypatch, tmp_path, calls)
         assert {name: via for name, (_cmd, via) in calls.seen.items()} == {
-            "ruff check (src)": "uv",
-            "ruff format": "uv",
+            "ruff check (src)": "uvx",
+            "ruff format": "uvx",
             "ty": "uv-with",
-            "ruff security": "uv",
+            "ruff security": "uvx",
             "pip-audit": "uv",
-            "ruff docstrings": "uv",
+            "ruff docstrings": "uvx",
             "vulture": "uvx",
         }
         assert all("via" in options for options in calls.options.values())

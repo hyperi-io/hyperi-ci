@@ -84,18 +84,17 @@ _ALWAYS_CHECKED = ("binaries",)
 def _publishes_a_crate(project_dir: Path | None) -> bool | None:
     """Report whether this project publishes a crate, or None when cargo can't say.
 
-    ``languages.rust.release.run`` returns early for a crate with ``[[bin]]``
-    targets, or with ``publish = false``, whatever ``destinations.cargo`` says,
-    so neither must be asked for a ``CARGO_REGISTRY_TOKEN``.
+    ``languages.rust.release.run`` returns early for an application, or a crate
+    with ``publish = false``, whatever ``destinations.cargo`` says, so neither
+    must be asked for a ``CARGO_REGISTRY_TOKEN``.
     """
-    from hyperi_ci.languages.rust.build import binary_targets
-    from hyperi_ci.languages.rust.release import crates_io_packages
+    from hyperi_ci.languages.rust.release import registry_crates
     from hyperi_ci.languages.rust.targets import cargo_metadata
 
     meta = cargo_metadata(project_dir)
     if meta is None:
         return None
-    return not binary_targets(meta) and bool(crates_io_packages(meta))
+    return bool(registry_crates(meta))
 
 
 def _artefact_keys(

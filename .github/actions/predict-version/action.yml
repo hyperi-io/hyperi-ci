@@ -153,12 +153,19 @@ runs:
   using: composite
   steps:
     - name: Name the project directory
+      id: projectdir
       # Read by the config helpers below. The HYPERCI_ prefix is avoided because
       # load_config reads those variables as config.
       shell: bash
       env:
         PROJECT_DIR: ${{ inputs.project-dir }}
-      run: echo "PROJECT_SUBDIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+      run: |
+        # A second line would set any variable for the later steps, BASH_ENV included.
+        if [[ "$PROJECT_DIR" == *$'\n'* || "$PROJECT_DIR" == *$'\r'* || "$PROJECT_DIR" == /* || "/$PROJECT_DIR/" == */../* ]]; then
+          echo "::error::project-dir must be one relative path inside the repo"
+          exit 1
+        fi
+        echo "PROJECT_SUBDIR=$PROJECT_DIR" >> "$GITHUB_ENV"
 
     - name: Install uv (config readers)
       # A failed download must not fail Plan. The next step finds no uv and
@@ -169,20 +176,22 @@ runs:
         enable-cache: false
 
     - name: Choose the config readers' Python
-      # Asked once here rather than with `uv run ... || python3 ...` at each helper,
+      # Asked once here rather than with a `|| python3 ...` at each helper,
       # because `||` also catches the helper's own failure: a tier typo would fail
       # under uv, re-run on a python3 that cannot read the config, and pass on core.
-      # After this fetch, later `uv run` calls are served from uv's cache.
+      #
+      # Built outside the checkout, because uv runs a `.venv/bin/python` it finds
+      # in the working directory, and a pull request can commit one.
       id: reader
       shell: bash
       env:
         PYYAML_VERSION: ${{ inputs.pyyaml-version }}
       run: |
-        uv_python="uv run --no-project --no-config --python 3 --with pyyaml==$PYYAML_VERSION python"
-        # The value is a command and its arguments, so it is split on purpose.
-        # shellcheck disable=SC2086
-        if $uv_python -c "import yaml"; then
-          echo "python=$uv_python" >> "$GITHUB_OUTPUT"
+        cd "$RUNNER_TEMP"
+        venv="$RUNNER_TEMP/hyperi-ci-reader"
+        if uv venv --quiet --clear --no-project --no-config --python 3 "$venv" &&
+          uv pip install --quiet --no-config --python "$venv/bin/python" "pyyaml==$PYYAML_VERSION"; then
+          echo "python=$venv/bin/python" >> "$GITHUB_OUTPUT"
         else
           echo "::warning title=config readers::uv could not provide PyYAML $PYYAML_VERSION, so the runner's python3 reads .hyperi-ci.yaml and may not be able to parse it"
           echo "python=python3" >> "$GITHUB_OUTPUT"
@@ -238,9 +247,7 @@ runs:
         # Exit 3 is a contributor's fork, which validates and releases nothing.
         publish() {
           local rc=0
-          # The value is a command and its arguments, so it is split on purpose.
-          # shellcheck disable=SC2086
-          $CONFIG_PYTHON "$GITHUB_ACTION_PATH/classification_gate.py" || rc=$?
+          "$CONFIG_PYTHON" "$GITHUB_ACTION_PATH/classification_gate.py" || rc=$?
           if [[ "$rc" == 3 ]]; then
             echo "will-publish=false" >> "$GITHUB_OUTPUT"
             exit 0
@@ -320,9 +327,7 @@ runs:
           echo "No release trailer -- validate-only run (no tag, no publish)"
           # Say when releasable commits are waiting: a notice under
           # release.unreleased_warn_days, a warning past it, nothing otherwise.
-          # The value is a command and its arguments, so it is split on purpose.
-          # shellcheck disable=SC2086
-          $CONFIG_PYTHON "$GITHUB_ACTION_PATH/unreleased.py" || true
+          "$CONFIG_PYTHON" "$GITHUB_ACTION_PATH/unreleased.py" || true
         fi
 
     - name: Predict next version (fork, first-parent commits)
@@ -336,7 +341,8 @@ runs:
       shell: bash
       env:
         CONFIG_PYTHON: ${{ steps.reader.outputs.python }}
-      run: $CONFIG_PYTHON "$GITHUB_ACTION_PATH/fork_version.py"
+      run: |
+        "$CONFIG_PYTHON" "$GITHUB_ACTION_PATH/fork_version.py"
 
     - name: Setup semantic-release (shared toolchain -- single source of truth)
       # Runs on push, and on a from-head `auto` dispatch (issue #35) so the
@@ -360,6 +366,8 @@ runs:
       env:
         GITHUB_TOKEN: ${{ inputs.github-token }}
       run: |
+        export HYPERCI_NEXT_VERSION_FILE="$RUNNER_TEMP/hyperi-ci-next-version"
+        rm -f "$HYPERCI_NEXT_VERSION_FILE"
         set +e
         dry_output=$(semantic-release --dry-run --repository-url "https://github.com/${GITHUB_REPOSITORY}" 2>&1)
         dry_rc=$?
@@ -371,10 +379,9 @@ runs:
           exit $dry_rc
         fi
 
-        # The prerelease component is part of the version: a release off a
-        # prerelease branch is `1.2.0-beta.1`, and truncating it to `1.2.0`
-        # would tag the stable number this run exists to avoid spending.
-        version=$(printf '%s\n' "$dry_output" | grep -oE 'next release version is [0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?' | head -1 | awk '{print $5}')
+        # The central config writes this file. The log is no source for it,
+        # because it prints commit bodies and one can name any version.
+        version=$(cat "$HYPERCI_NEXT_VERSION_FILE" 2>/dev/null || true)
 
         if [[ -z "$version" ]] && grep -q 'is behind the remote one' <<< "$dry_output"; then
           echo "::error::The branch moved past ${GITHUB_SHA} after this run started, so semantic-release will not release it. Release the current head with 'hyperi-ci release'."
@@ -431,7 +438,8 @@ runs:
       env:
         CONFIG_PYTHON: ${{ steps.reader.outputs.python }}
         BUMP: ${{ inputs.bump }}
-      run: $CONFIG_PYTHON "$GITHUB_ACTION_PATH/fork_version.py" --forced "$BUMP"
+      run: |
+        "$CONFIG_PYTHON" "$GITHUB_ACTION_PATH/fork_version.py" --forced "$BUMP"
 
     - name: Predict next version (forced bump / explicit version)
       # from-head dispatch with a non-auto bump (issue #35). The `bump` channel
@@ -498,7 +506,8 @@ runs:
       env:
         CONFIG_PYTHON: ${{ steps.reader.outputs.python }}
         PLANNED_VERSION: ${{ steps.predict.outputs.version || steps.firstparent.outputs.version || steps.forkforced.outputs.version || steps.forced.outputs.version }}
-      run: $CONFIG_PYTHON "$GITHUB_ACTION_PATH/rc_version.py"
+      run: |
+        "$CONFIG_PYTHON" "$GITHUB_ACTION_PATH/rc_version.py"
 
     - name: Detect a release-worthy push, and what it changed
       # Checks run on PRs and RELEASE-WORTHY pushes. The release trailer marks only
@@ -613,8 +622,7 @@ runs:
         # out) is the helper's.
         arm64_check=false
         if [[ "$event_name" == "push" && "$git_ref" == "refs/heads/main" && "$release_worthy" == "true" ]]; then
-          # shellcheck disable=SC2086
-          arm64_check=$($CONFIG_PYTHON "$GITHUB_ACTION_PATH/arm64_check.py")
+          arm64_check=$("$CONFIG_PYTHON" "$GITHUB_ACTION_PATH/arm64_check.py")
         fi
 
         echo "run-build=$run_build" >> "$GITHUB_OUTPUT"
@@ -643,7 +651,8 @@ runs:
         TIER_WILL_RELEASE: ${{ steps.gate.outputs.will-publish }}
         TIER_REQUESTED: ${{ inputs.test-tier }}
         CONFIG_PYTHON: ${{ steps.reader.outputs.python }}
-      run: $CONFIG_PYTHON "$GITHUB_ACTION_PATH/resolve_tier.py"
+      run: |
+        "$CONFIG_PYTHON" "$GITHUB_ACTION_PATH/resolve_tier.py"
 
     - name: Read the project's Rust targets
       # rust-ci.yml builds its matrix from this, so no runner image needs yq
@@ -652,7 +661,8 @@ runs:
       shell: bash
       env:
         CONFIG_PYTHON: ${{ steps.reader.outputs.python }}
-      run: $CONFIG_PYTHON "$GITHUB_ACTION_PATH/rust_targets.py"
+      run: |
+        "$CONFIG_PYTHON" "$GITHUB_ACTION_PATH/rust_targets.py"
 
     - name: Read what the Rust repo ships
       # rust-ci.yml skips the PGO and BOLT jobs when a release would run no PGO (#1038, #1050).
@@ -660,7 +670,8 @@ runs:
       shell: bash
       env:
         CONFIG_PYTHON: ${{ steps.reader.outputs.python }}
-      run: $CONFIG_PYTHON "$GITHUB_ACTION_PATH/crate_shape.py"
+      run: |
+        "$CONFIG_PYTHON" "$GITHUB_ACTION_PATH/crate_shape.py"
 
     - name: Resolve the runner mode
       id: mode

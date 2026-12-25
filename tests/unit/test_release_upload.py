@@ -174,7 +174,6 @@ class TestRustUpload:
         assert checked == [True]
         assert [c[0][:2] for c in recorder.calls] == [
             ["cargo", "metadata"],
-            ["cargo", "metadata"],
             ["cargo", "package"],
         ]
         assert "--workspace" not in recorder.calls[-1][0]

@@ -313,6 +313,11 @@ jobs:
           client-id: ${{ vars.GH_APP_CLIENT_ID }}
           private-key: ${{ secrets.GH_APP_PRIVATE_KEY }}
           owner: ${{ github.repository_owner }}
+          # Every repo in config/fixtures.yaml, held by a test.
+          repositories: |
+            ci-test-public
+            ci-test-rust-app
+            hyperi-ci-test
           permission-actions: read
           permission-contents: read
           permission-pull-requests: read
@@ -390,7 +395,9 @@ jobs:
 
   release-tail:
     name: Release tail
-    needs: [plan, build]
+    needs: [plan, commit-check, build]
+    # Commit messages is skipped off main, and its failure stops the release.
+    if: always() && !cancelled() && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') && needs.build.result == 'success'
     # Passed to _release-tail.yml: its tag-and-release job commits + tags
     # (contents), pushes GHCR (packages) and runs the semantic-release GH plugin
     # (issues + pull-requests). Capped by the caller's grant.

@@ -125,12 +125,13 @@ class TestPinnedSpecBeatsPath:
     ) -> None:
         monkeypatch.setattr(shutil, "which", lambda name: f"/usr/bin/{name}")
         resolved = resolve_tool_cmd(["ty", "check"], via="uv-with", spec="ty==0.1.0")
-        assert resolved == ["uv", "run", "--with", "ty==0.1.0", "--", "ty", "check"]
+        prefix = ["uv", "run", "--all-extras", "--with", "ty==0.1.0", "--"]
+        assert resolved == [*prefix, "ty", "check"]
 
     def test_unpinned_spec_on_path_is_unchanged(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """ruff/pytest resolve via the project's own venv -- PATH still wins."""
+        """An unpinned tool on PATH is taken as it is."""
         monkeypatch.setattr(shutil, "which", lambda name: f"/usr/bin/{name}")
         resolved = resolve_tool_cmd(["ruff", "check", "."], via="uv")
         assert resolved == ["ruff", "check", "."]

@@ -1097,7 +1097,8 @@ class TestUnreleasedWorkIsSaidOutLoud:
             if "unreleased.py" in ln
         ]
         assert (
-            line.strip() == '$CONFIG_PYTHON "$GITHUB_ACTION_PATH/unreleased.py" || true'
+            line.strip()
+            == '"$CONFIG_PYTHON" "$GITHUB_ACTION_PATH/unreleased.py" || true'
         )
 
     def test_the_helper_runs_on_the_config_reader(self) -> None:
@@ -1373,6 +1374,8 @@ def _gate_outputs(expression: str) -> set[str]:
     names = set()
     # A job behind both build paths runs unless one failed, then reads its gates.
     expression = str(expression).removeprefix(_RUN_UNLESS_A_NEED_FAILED)
+    # The release stops on a need that timed out too.
+    expression = expression.removeprefix("!contains(needs.*.result, 'cancelled') && ")
     for clause in expression.split("||"):
         match = re.fullmatch(
             r"needs\.plan\.outputs\.([a-z0-9-]+) == 'true'", clause.strip()
@@ -2271,6 +2274,30 @@ _MAP = (
 _PLAN_RUNNERS = "fromJSON(needs.plan.outputs.runners || '{}')"
 
 
+@pytest.mark.parametrize("workflow_name", [*LANGUAGE_WORKFLOWS, "ci.yml"])
+def test_the_release_waits_for_the_commit_check(workflow_name: str) -> None:
+    """Commit messages is skipped off main, so its skip must not stop the release."""
+    tail = _load_workflow(workflow_name)["jobs"]["release-tail"]
+    assert "commit-check" in tail["needs"]
+    condition = str(tail["if"])
+    assert condition.startswith("always() && !cancelled()")
+    for result in ("failure", "cancelled"):
+        assert f"!contains(needs.*.result, '{result}')" in condition
+
+
+def test_the_fixture_token_reaches_the_fixture_repos_only() -> None:
+    root = Path(__file__).resolve().parents[2]
+    fleet = yaml.safe_load((root / "config/fixtures.yaml").read_text(encoding="utf-8"))
+    repos = {entry.get("repo") or entry["name"] for entry in fleet["fleet"]}
+    steps = [
+        step
+        for job in _load_workflow("ci.yml")["jobs"].values()
+        for step in job.get("steps", [])
+        if step.get("id") == "fixture-read-token"
+    ]
+    assert [set(s["with"]["repositories"].split()) for s in steps] == [repos]
+
+
 class TestRunnerSelection:
     """Every runner label comes from the runner map, none from a workflow.
 
@@ -2287,7 +2314,8 @@ class TestRunnerSelection:
         "&& 'public' || 'private'"
     )
     PRE_PLAN = (
-        f"fromJSON(inputs.runners-override || '{{}}')[{POOL}]['linux-x64'].light || "
+        "fromJSON(github.event.pull_request.head.repo.fork != true "
+        f"&& inputs.runners-override || '{{}}')[{POOL}]['linux-x64'].light || "
         f"{_MAP}[{POOL}]['linux-x64'].light"
     )
     PRE_PLAN_CHAIN = f"${{{{ {PRE_PLAN} }}}}"
@@ -2352,6 +2380,15 @@ class TestRunnerSelection:
                 },
                 "gh-light",
             ),
+            (
+                {
+                    "github.event.pull_request.head.repo.fork": True,
+                    "inputs.runners-override": json.dumps(
+                        {"public": {"linux-x64": {"light": "arc-canary"}}}
+                    ),
+                },
+                "gh-light",
+            ),
         ],
         ids=[
             "public",
@@ -2364,6 +2401,7 @@ class TestRunnerSelection:
             "repo-override-var-ignored",
             "call-override-moves-plan",
             "public-ignores-a-private-override",
+            "fork-pr-ignores-every-override",
         ],
     )
     def test_the_pre_plan_chain_routes(
@@ -3177,7 +3215,10 @@ def _fires(expression: str, context: dict[str, str]) -> bool:
         return all(_fires(part, context) for part in ands)
     if expression.startswith("(") and expression.endswith(")"):
         return _fires(expression[1:-1], context)
-    if expression == "always()":
+    # No job in the model fails, times out or is cancelled.
+    if expression in ("always()", "!cancelled()") or re.fullmatch(
+        r"!contains\(needs\.\*\.result, '(?:failure|cancelled)'\)", expression
+    ):
         return True
     match = re.fullmatch(r"([\w.-]+) (==|!=) (?:'([^']*)'|(true|false))", expression)
     assert match, f"clause this model cannot read: {expression!r}"
@@ -3272,10 +3313,11 @@ class TestMergeGroup:
             needs = job.get("needs", [])
             needs = [needs] if isinstance(needs, str) else needs
             # Without a status function a job skips when any need skipped.
-            if "always()" not in condition and not set(needs) <= fired:
-                continue
-            if not condition or _fires(condition, context):
+            if ("always()" in condition or set(needs) <= fired) and (
+                not condition or _fires(condition, context)
+            ):
                 fired.add(name)
+            context[f"needs.{name}.result"] = "success" if name in fired else "skipped"
         return fired
 
     def test_the_model_reads_every_condition(self) -> None:
@@ -3286,6 +3328,7 @@ class TestMergeGroup:
             "needs.plan.outputs.run-build": "true",
             "needs.plan.outputs.run-checks": "true",
             "needs.plan.outputs.will-release": "true",
+            "needs.build.result": "success",
         }
         for job in _load_workflow("ci.yml")["jobs"].values():
             if "if" in job:

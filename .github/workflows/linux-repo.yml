@@ -49,6 +49,8 @@ env:
 jobs:
   publish:
     name: Publish
+    # Its runner reaches OpenBao, so a pull request from a fork never starts it.
+    if: github.event.pull_request.head.repo.fork != true
     # The private pool whatever the visibility: only ARC reaches OpenBao.
     runs-on: ${{ inputs.runner || fromJSON(vars.HYPERCI_RUNNERS || '{}').private['linux-x64'].light }}
     timeout-minutes: 30
