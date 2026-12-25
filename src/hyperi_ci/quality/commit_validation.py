@@ -14,7 +14,12 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
-from hyperi_ci.commit_range import commits_in_range, event_payload, git_log
+from hyperi_ci.commit_range import (
+    commits_in_range,
+    event_payload,
+    git_log,
+    pull_request_commits,
+)
 from hyperi_ci.common import env_true, error, info, is_ci, success, warn
 from hyperi_ci.config import CIConfig
 from hyperi_ci.fork_version import check_fork
@@ -323,7 +328,8 @@ def run(
     - ``pull_request``: branch commits are advisory, since a squash may discard
       them. The line a squash lands is fatal: the PR title, or on a one-commit
       PR under GitHub's default ``COMMIT_OR_PR_TITLE``, that commit's message.
-      From another repo, a commit that would start a release is fatal too.
+      From another repo, a title or commit that would start a release or skip
+      CI is fatal too, and a ``feat:`` waits for the maintainer who merges it.
     - ``merge_group``: fatal; the queue's squash commit is what main becomes.
 
     ``local=True`` runs outside CI over ``<local_base>..HEAD``, fatal, as the
@@ -335,9 +341,10 @@ def run(
 
     rc, messages = _validate_range()
     if os.environ.get("GITHUB_EVENT_NAME", "") == "pull_request":
-        rc = max(rc, _validate_squash_subject(messages))
+        pr = _current_pr()
+        rc = max(rc, _validate_squash_subject(pr, messages))
         if _from_another_repo():
-            rc = max(rc, _refuse_release_lines())
+            rc = max(rc, _refuse_release_lines(pr))
     return rc
 
 
@@ -351,18 +358,33 @@ def _from_another_repo() -> bool:
     return source != os.environ.get("GITHUB_REPOSITORY", "")
 
 
-def _refuse_release_lines() -> int:
-    """Fail on a message that would release, or skip CI, once a squash lands it.
+def _incoming_result(msg: str, *, suffix: str = "") -> ValidationResult:
+    """Validate a message, leaving another repo's ``feat:`` to the maintainer."""
+    result = validate_message(msg, suffix=suffix)
+    if result.error_type == "feat_without_opt_in" and _from_another_repo():
+        return ValidationResult(valid=True, reason="", error_type="")
+    return result
 
-    The range takes every commit, because ``classification: fork`` narrows it and
-    the pull request itself can declare that.
-    """
-    commits, resolved = commits_in_range()
-    if not resolved:
+
+def _refuse_release_lines(pr: dict | None) -> int:
+    """Fail on a message that would release, or skip CI, once a squash lands it."""
+    commits = pull_request_commits()
+    if commits is None:
         error("Could not read this pull request's commits, so it is not cleared.")
         return 1
+    incoming = [(commit_hash[:8], message) for commit_hash, message in commits]
+    if pr is not None:
+        incoming.append(("PR title", pr["title"]))
+    if any(
+        validate_message(message).error_type == "feat_without_opt_in"
+        for _where, message in incoming
+    ):
+        warn(
+            "A `feat:` raises the minor version. The maintainer who merges this "
+            f"confirms it with `{_ALLOW_FEAT_TRAILER}: true` in the squash message."
+        )
     rc = 0
-    for commit_hash, message in commits:
+    for where, message in incoming:
         found = [f"{key}:" for key in _RELEASE_TRAILERS if trailer_values(message, key)]
         if _has_breaking_change_marker(message):
             found.append("BREAKING CHANGE:")
@@ -371,8 +393,8 @@ def _refuse_release_lines() -> int:
             continue
         rc = 1
         error(
-            f"[{commit_hash[:8]}] Remove {', '.join(f'`{item}`' for item in found)} "
-            "from this commit message. A squash merge copies it to main, where "
+            f"[{where}] Remove {', '.join(f'`{item}`' for item in found)}. "
+            "A squash merge copies it to main, where "
             "it decides whether CI runs or a release starts, and only a "
             "maintainer does that."
         )
@@ -411,7 +433,7 @@ def _validate_range() -> tuple[int, list[str]]:
     failures: list[tuple[str, str, ValidationResult]] = []
 
     for commit_hash, full_msg in commits:
-        result = validate_message(full_msg)
+        result = _incoming_result(full_msg)
         if not result.valid:
             failures.append((commit_hash, full_msg, result))
 
@@ -516,7 +538,7 @@ def _title_result(pr: dict, branch_messages: list[str]) -> ValidationResult:
     A ``feat:`` title needs the ``Allow-Feat`` trailer in a branch commit: the
     squash body is built from those, never from the PR description.
     """
-    result = validate_message(pr["title"], suffix=_squash_suffix(pr))
+    result = _incoming_result(pr["title"], suffix=_squash_suffix(pr))
     if result.error_type != "feat_without_opt_in":
         return result
     if any(_feat_confirmed(msg) for msg in branch_messages):
@@ -581,7 +603,7 @@ def _validate_one_commit_lands(pr: dict, branch_messages: list[str], why: str) -
         )
 
     subject = message.splitlines()[0]
-    result = validate_message(message, suffix=_squash_suffix(pr))
+    result = _incoming_result(message, suffix=_squash_suffix(pr))
     if result.valid:
         success(
             f"Squash subject passed validation (commit {commit_hash[:8]}; "
@@ -598,18 +620,18 @@ def _validate_one_commit_lands(pr: dict, branch_messages: list[str], why: str) -
     return 1
 
 
-def _validate_squash_subject(branch_messages: list[str]) -> int:
+def _validate_squash_subject(pr: dict | None, branch_messages: list[str]) -> int:
     """Validate the line a squash merge of the PR would land on main.
 
     That is the commit's own message on a one-commit PR, else the title.
 
     Args:
+        pr: The pull request, or None when its title could not be read.
         branch_messages: Messages of the pull request's branch commits.
 
     Returns:
         1 when the landing line fails validation, else 0.
     """
-    pr = _current_pr()
     if pr is None:
         return 0
 

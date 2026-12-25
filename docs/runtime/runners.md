@@ -94,7 +94,7 @@ A repo in another account needs no runner map. Every run takes the `public` labe
 Any other job reads the map with this expression, swapping the platform (`linux-x64`, `linux-arm64`, `windows-x64`, `macos-arm64`) and the size:
 
 ```yaml
-runs-on: ${{ fromJSON(vars.HYPERCI_RUNNERS || '{"public":{"linux-x64":{"light":"ubuntu-24.04"} } }')[(github.event.pull_request.head.repo.fork || github.event.repository.visibility == 'public') && 'public' || 'private']['linux-x64'].light }}
+runs-on: ${{ fromJSON(vars.HYPERCI_RUNNERS || '{"public":{"linux-x64":{"light":"ubuntu-24.04"} } }')[(github.event.pull_request.head.repo.fork || github.event.repository.visibility == 'public' || (github.repository_owner != 'hyperi-io' && !vars.HYPERCI_RUNNERS)) && 'public' || 'private']['linux-x64'].light }}
 ```
 
 An event with no repository in its payload lands on the private pool, which is never billed. A label that has to stay fixed carries a trailing `# runner-literal: <why>` comment, the one exception the workflow lint accepts.
@@ -139,7 +139,7 @@ Each Rust Quality, Test and Build job in the public pool adds a swap file in `$R
 
 A job fits its runner when it has no OOM kills and its full memory stall is under about 1% of its time. Both are on every phase line. `memory.peak` is no guide, because it counts page cache, which a Rust build fills to the limit.
 
-Plan reads `.hyperi-ci.yaml` inside the `predict-version` composite, which runs every config reader under `uv run --with pyyaml` (version: `tools.pyyaml` in `versions.yaml`). No image needs PyYAML or yq. A config that exists and cannot be read raises a `::warning::` naming the file, and its settings take their defaults.
+Plan reads `.hyperi-ci.yaml` inside the `predict-version` composite, which runs every config reader in an environment it builds with PyYAML (version: `tools.pyyaml` in `versions.yaml`). No image needs PyYAML or yq. A config that exists and cannot be read raises a `::warning::` naming the file, and its settings take their defaults.
 
 If uv cannot install or cannot fetch PyYAML, the readers fall back to the runner's python3 with a `config readers` warning. A registry outage degrades Plan to defaults rather than failing it.
 

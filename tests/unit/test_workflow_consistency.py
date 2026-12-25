@@ -3303,6 +3303,7 @@ class TestMergeGroup:
         context = {
             "github.event_name": event,
             "github.ref": ref,
+            "github.repository_owner": "hyperi-io",
             "needs.plan.outputs.run-build": plan["run-build"],
             "needs.plan.outputs.run-checks": plan["run-checks"],
             "needs.plan.outputs.will-release": plan["will-publish"],
@@ -3325,6 +3326,7 @@ class TestMergeGroup:
         context = {
             "github.event_name": "push",
             "github.ref": "refs/heads/main",
+            "github.repository_owner": "hyperi-io",
             "needs.plan.outputs.run-build": "true",
             "needs.plan.outputs.run-checks": "true",
             "needs.plan.outputs.will-release": "true",
@@ -3363,11 +3365,16 @@ class TestMergeGroup:
             f"a queue run reached {sorted(queue & {'build', 'release-tail'})}"
         )
 
-    def test_the_rehearsal_skips_only_in_the_queue(self, tmp_path: Path) -> None:
+    def test_the_rehearsal_skips_only_in_the_queue_and_in_a_fork(
+        self, tmp_path: Path
+    ) -> None:
         # Its record names the PR head; the queue commit is a new SHA.
         condition = str(_load_workflow("ci.yml")["jobs"]["rehearsal"]["if"])
-        base = {"github.ref": _QUEUE_REF}
+        base = {"github.ref": _QUEUE_REF, "github.repository_owner": "hyperi-io"}
         assert not _fires(condition, {**base, "github.event_name": "merge_group"})
+        # The gate reads our pull request of that number.
+        theirs = {"github.repository_owner": "acme", "github.event_name": "push"}
+        assert not _fires(condition, {**base, **theirs})
         for event in ("pull_request", "push", "workflow_dispatch"):
             assert _fires(condition, {**base, "github.event_name": event})
 

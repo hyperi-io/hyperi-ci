@@ -280,9 +280,9 @@ jobs:
     #
     # Skipped in the merge queue: the record names the PR head commit and the
     # queue's squash commit is a new SHA nobody can rehearse. The fleet sweep
-    # covers what lands.
+    # covers what lands. Skipped in someone's fork too, which has no fixtures.
     # ---------------------------------------------------------------------
-    if: always() && github.event_name != 'merge_group'
+    if: always() && github.event_name != 'merge_group' && github.repository_owner == 'hyperi-io'
     runs-on: ${{ fromJSON(vars.HYPERCI_RUNNERS || '{"public":{"linux-x64":{"light":"ubuntu-24.04"} } }')[(github.event.pull_request.head.repo.fork || github.event.repository.visibility == 'public' || (github.repository_owner != 'hyperi-io' && !vars.HYPERCI_RUNNERS)) && 'public' || 'private']['linux-x64'].light }}
     # The fixtures are public, so the job token reads their PRs and runs.
     permissions:
