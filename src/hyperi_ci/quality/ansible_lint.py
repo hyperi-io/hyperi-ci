@@ -182,9 +182,14 @@ def _ansible_lint(
     if isinstance(result, fdg.Finding):
         return [result]
     text = sarif.read_text(encoding="utf-8") if sarif.is_file() else ""
-    found = fdg.parse_sarif(text, "ansible-lint")
+    parsed = fdg.parse_sarif(text, "ansible-lint")
+    found = parsed or []
     # 0 is clean and 2 is "violations found"; anything else is the tool failing.
-    if result.returncode not in (0, 2) or (result.returncode == 2 and not found):
+    if (
+        parsed is None
+        or result.returncode not in (0, 2)
+        or (result.returncode == 2 and not found)
+    ):
         message = f"ansible-lint failed: {_last_line(result)}"
         found.append(_failer("ansible-lint", ".")("tool-error", message))
     return found

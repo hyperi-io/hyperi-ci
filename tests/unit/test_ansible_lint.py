@@ -123,8 +123,10 @@ def recorded(monkeypatch: pytest.MonkeyPatch) -> dict:
         state["calls"].append((cmd, kw))
         if "--sarif-file" in cmd:
             target = Path(cmd[cmd.index("--sarif-file") + 1])
-            target.write_text(_sarif(state["level"]), encoding="utf-8")
-            return SimpleNamespace(returncode=2, stdout="", stderr="")
+            target.write_text(
+                state.get("report") or _sarif(state["level"]), encoding="utf-8"
+            )
+            return SimpleNamespace(returncode=state.get("rc", 2), stdout="", stderr="")
         return SimpleNamespace(returncode=0, stdout="", stderr="")
 
     monkeypatch.setattr(findings, "run_cmd", _run)
@@ -200,6 +202,14 @@ class TestRun:
         p = _project(tmp_path / "ansible")
         blocking = CIConfig(_raw={"quality": {"ansible_lint": "blocking"}})
         assert ansible_lint.run([p], blocking, root=tmp_path, scratch=tmp_path) == 0
+
+    def test_a_report_that_is_not_sarif_is_not_a_clean_pass(
+        self, recorded: dict, tmp_path: Path
+    ) -> None:
+        recorded.update(report="a new report format", rc=0)
+        p = _project(tmp_path / "ansible")
+        blocking = CIConfig(_raw={"quality": {"ansible_lint": "blocking"}})
+        assert ansible_lint.run([p], blocking, root=tmp_path, scratch=tmp_path) == 1
 
     def test_yamllint_runs_only_with_a_repo_config(
         self, recorded: dict, tmp_path: Path

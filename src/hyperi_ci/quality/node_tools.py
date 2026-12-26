@@ -23,6 +23,7 @@ import json
 import shutil
 import subprocess
 import tempfile
+import time
 from pathlib import Path
 
 from hyperi_ci.common import info, is_ci, run_cmd, warn
@@ -46,6 +47,9 @@ _DONE = ".hyperi-ci-installed"
 # npm ci over a cold cache fetches ~220 tarballs; this bounds a hung registry.
 _NPM_TIMEOUT = 600
 
+# A tree is about 200 MB, and every lock change starts another.
+_KEEP_UNUSED_SECONDS = 7 * 24 * 3600
+
 
 def manifest() -> dict[str, object]:
     """Return the ``package.json`` for the pinned set, versions from the SSOT."""
@@ -62,6 +66,18 @@ def _install_dir() -> Path:
     key = hashlib.sha256(LOCKFILE.read_bytes())
     key.update(json.dumps(manifest(), sort_keys=True).encode("utf-8"))
     return CACHE_DIR / "node-tools" / key.hexdigest()[:16]
+
+
+def _prune_unused(current: Path) -> None:
+    """Delete the finished trees, other than ``current``, that no run used for a week."""
+    cutoff = time.time() - _KEEP_UNUSED_SECONDS
+    for marker in current.parent.glob(f"*/{_DONE}"):
+        try:
+            unused = marker.stat().st_mtime < cutoff
+        except OSError:
+            continue
+        if unused and marker.parent != current:
+            shutil.rmtree(marker.parent, ignore_errors=True)
 
 
 @functools.cache
@@ -82,6 +98,8 @@ def install() -> Path | None:
 
     final = _install_dir()
     if (final / _DONE).is_file():
+        # _prune_unused reads the marker's mtime as the last use.
+        (final / _DONE).touch()
         return final / "node_modules"
 
     final.parent.mkdir(parents=True, exist_ok=True)
@@ -119,6 +137,7 @@ def install() -> Path | None:
             pass
     finally:
         shutil.rmtree(staging, ignore_errors=True)
+    _prune_unused(final)
 
     return final / "node_modules" if (final / _DONE).is_file() else None
 

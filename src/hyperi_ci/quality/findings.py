@@ -274,15 +274,17 @@ def load_json[T](text: str, kind: type[T]) -> T | None:
     return doc if isinstance(doc, kind) else None
 
 
-def parse_sarif(text: str, tool: str) -> list[Finding]:
+def parse_sarif(text: str, tool: str) -> list[Finding] | None:
     """Parse a tool's SARIF 2.1.0 output into :class:`Finding` objects.
 
-    ``tool`` labels the findings, because driver names vary. Malformed or
-    empty SARIF returns ``[]``.
+    ``tool`` labels the findings, because driver names vary. Empty text returns
+    ``[]``, as a tool may write no report, and malformed SARIF returns None.
     """
+    if not text.strip():
+        return []
     doc = load_json(text, dict)
     if doc is None:
-        return []
+        return None
     out: list[Finding] = []
     for run in doc.get("runs", []) or []:
         rule_urls: dict[str, str] = {}
@@ -425,7 +427,7 @@ def run_check(
     tool: str,
     cmd: list[str],
     mode: str,
-    parse: Callable[[subprocess.CompletedProcess[str]], list[Finding]],
+    parse: Callable[[subprocess.CompletedProcess[str]], list[Finding] | None],
     *,
     clean_exits: tuple[int, ...] = (0,),
     timeout: float | None = None,
@@ -433,8 +435,9 @@ def run_check(
 ) -> list[Finding] | int:
     """Run a check's command and parse its findings, or return the exit code if it gave none.
 
-    A timeout fails a ``blocking`` check. A command that could not run, or that
-    exited outside ``clean_exits`` with nothing parsed, checked nothing: that
+    A timeout fails a ``blocking`` check. A command that could not run, whose
+    output ``parse`` could not read (None), or that exited outside
+    ``clean_exits`` with nothing parsed, checked nothing: that
     fails a ``blocking`` check in CI and warns elsewhere, as a missing tool does.
 
     ``clean_exits`` are the exits after which an empty parse is a clean pass. A
@@ -458,7 +461,7 @@ def run_check(
         warn(message)
         return 0
     found = parse(result)
-    if result.returncode not in clean_exits and not found:
+    if found is None or (result.returncode not in clean_exits and not found):
         why = f"exited {result.returncode} with no parseable output - tool error, not a clean pass"
         return _checked_nothing(tool, mode, why)
     return found

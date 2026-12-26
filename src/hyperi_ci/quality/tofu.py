@@ -121,11 +121,11 @@ def _fmt(exe: str, dirs: list[Path], timeout: float | None) -> list[fdg.Finding]
     ]
 
 
-def _diagnostics(stdout: str, root: Path) -> list[fdg.Finding]:
-    """Parse ``tofu validate -json`` diagnostics into findings against ``root``."""
+def _diagnostics(stdout: str, root: Path) -> list[fdg.Finding] | None:
+    """Parse ``tofu validate -json`` diagnostics into findings, None if malformed."""
     doc = fdg.load_json(stdout, dict)
     if doc is None:
-        return []
+        return None
     out: list[fdg.Finding] = []
     for diag in doc.get("diagnostics", []):
         if not isinstance(diag, dict):
@@ -178,9 +178,13 @@ def _validate_root(
         result = _step(exe, ["validate", "-json", "-no-color"], where, **run)
         if isinstance(result, fdg.Finding):
             return [result]
-        found = _diagnostics(result.stdout, root)
-        if result.returncode != 0 and not any(f.level == "error" for f in found):
-            detail = _first_line(result.stderr) or f"exited {result.returncode}"
+        diagnostics = _diagnostics(result.stdout, root)
+        found = diagnostics or []
+        failed = result.returncode != 0 or diagnostics is None
+        if failed and not any(f.level == "error" for f in found):
+            detail = _first_line(result.stderr) or (
+                f"exited {result.returncode} with no readable diagnostics"
+            )
             found.append(_finding(where, "tofu/validate", detail))
         return found
 

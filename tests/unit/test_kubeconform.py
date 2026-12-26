@@ -88,8 +88,8 @@ class TestParse:
         assert len(kubeconform._parse(payload)) == 1
 
     def test_blank(self) -> None:
-        assert kubeconform._parse("") == []
-        assert kubeconform._parse("not json") == []
+        assert kubeconform._parse("") is None
+        assert kubeconform._parse("not json") is None
 
 
 class TestSchemaLocations:

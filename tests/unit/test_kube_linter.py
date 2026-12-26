@@ -7,6 +7,7 @@
 """Tests for hyperi_ci.quality.kube_linter - advisory only, never gates."""
 
 import json
+import subprocess
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -117,6 +118,10 @@ _SKIPPED_CHART = (
 class TestRunProblems:
     def test_a_clean_report_has_none(self) -> None:
         assert kube_linter.run_problems(_SARIF, "", 1) == []
+
+    def test_a_report_that_is_not_sarif_is_unreadable(self) -> None:
+        result = subprocess.CompletedProcess([], 0, "a new report format", "")
+        assert kube_linter._parse(result) is None
 
     def test_each_skipped_target_is_a_finding(self) -> None:
         found = kube_linter.run_problems("", _SKIPPED_CHART, 0)

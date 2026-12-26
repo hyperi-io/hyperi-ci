@@ -15,6 +15,7 @@ findings too.
 """
 
 import re
+import subprocess
 from collections.abc import Mapping
 from dataclasses import replace
 from pathlib import Path
@@ -125,6 +126,14 @@ def run_problems(stdout: str, stderr: str, returncode: int) -> list[fdg.Finding]
     ]
 
 
+def _parse(result: subprocess.CompletedProcess[str]) -> list[fdg.Finding] | None:
+    """Return a run's findings and skipped targets, None if its SARIF is malformed."""
+    found = fdg.parse_sarif(result.stdout, "kube-linter")
+    if found is None:
+        return None
+    return found + run_problems(result.stdout, result.stderr, result.returncode)
+
+
 def relocate(
     found: list[fdg.Finding], sources: Mapping[Path, Path]
 ) -> list[fdg.Finding]:
@@ -179,10 +188,7 @@ def run(
         "kube-linter",
         cmd,
         "warn",
-        lambda result: (
-            fdg.parse_sarif(result.stdout, "kube-linter")
-            + run_problems(result.stdout, result.stderr, result.returncode)
-        ),
+        _parse,
         timeout=timeout,
     )
     if isinstance(found, int):

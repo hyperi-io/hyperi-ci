@@ -17,6 +17,7 @@ import os
 import re
 import shutil
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
@@ -216,6 +217,40 @@ class TestInstall:
         node_tools.install.cache_clear()
         assert node_tools.install() == first
         assert len(calls) == 1
+
+    @pytest.mark.parametrize(
+        ("days_unused", "kept"),
+        [(6, True), (8, False)],
+        ids=["used-this-week", "unused-for-a-week"],
+    )
+    def test_an_install_deletes_trees_unused_for_a_week(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path: Path,
+        days_unused: int,
+        kept: bool,
+    ) -> None:
+        _fake_npm(monkeypatch, tmp_path)
+        other = tmp_path / "cache" / "node-tools" / "0123456789abcdef"
+        other.mkdir(parents=True)
+        marker = other / node_tools._DONE
+        marker.touch()
+        last_used = time.time() - days_unused * 24 * 3600
+        os.utime(marker, (last_used, last_used))
+        assert node_tools.install() is not None
+        assert other.is_dir() is kept
+
+    def test_reusing_a_tree_marks_it_used(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        _fake_npm(monkeypatch, tmp_path)
+        modules = node_tools.install()
+        assert modules is not None
+        marker = modules.parent / node_tools._DONE
+        os.utime(marker, (0, 0))
+        node_tools.install.cache_clear()
+        node_tools.install()
+        assert marker.stat().st_mtime > 0
 
     def test_a_failed_npm_ci_leaves_nothing_behind(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path

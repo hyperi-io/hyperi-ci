@@ -52,15 +52,15 @@ def planned_mode(config: CIConfig) -> str | None:
     return mode
 
 
-def parse(stdout: str) -> list[fdg.Finding]:
-    """Parse lychee ``--format json`` into normalised findings.
+def parse(stdout: str) -> list[fdg.Finding] | None:
+    """Parse lychee ``--format json`` into normalised findings, None if malformed.
 
     Reads ``error_map`` only; ``excluded_map`` is the external links
     ``--offline`` skipped.
     """
     doc = fdg.load_json(stdout, dict)
     if doc is None:
-        return []
+        return None
     out: list[fdg.Finding] = []
     for path, entries in (doc.get("error_map") or {}).items():
         for entry in entries or []:

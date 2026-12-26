@@ -128,6 +128,13 @@ class TestCommands:
         warn_cfg = CIConfig(_raw={"quality": {"tofu": "warn"}})
         assert tofu.run([root], warn_cfg, scratch=tmp_path / "s") == 0
 
+    def test_unreadable_diagnostics_fail_a_blocking_gate(
+        self, recorded: dict, tmp_path: Path
+    ) -> None:
+        recorded["validate"] = "a new output format"
+        root = _tf(tmp_path / "repo")
+        assert tofu.run([root], CIConfig(_raw={}), scratch=tmp_path / "s") == 1
+
     def test_a_timeout_is_a_finding_that_fails(
         self, recorded: dict, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -151,8 +158,8 @@ class TestDiagnostics:
         assert (f.path, f.line, f.level) == (str(tmp_path / "a.tf"), 4, "warning")
         assert f.message == "Deprecated: use y"
 
-    def test_garbage_is_no_findings(self, tmp_path: Path) -> None:
-        assert tofu._diagnostics("not json", tmp_path) == []
+    def test_garbage_is_not_read_as_no_findings(self, tmp_path: Path) -> None:
+        assert tofu._diagnostics("not json", tmp_path) is None
 
 
 class TestMissingTool:

@@ -142,8 +142,8 @@ class TestLycheeParsing:
         assert doc_links.parse(json.dumps({"total": 0, "error_map": {}})) == []
 
     def test_unparseable_output_yields_nothing_rather_than_raising(self) -> None:
-        assert doc_links.parse("not json at all") == []
-        assert doc_links.parse("") == []
+        assert doc_links.parse("not json at all") is None
+        assert doc_links.parse("") is None
 
 
 class TestLycheeInvocation:

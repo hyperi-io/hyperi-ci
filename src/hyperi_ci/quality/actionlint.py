@@ -64,11 +64,11 @@ def finding(item: dict) -> fdg.Finding:
     )
 
 
-def parse(stdout: str) -> list[fdg.Finding]:
-    """Parse actionlint's ``{{json .}}`` array into findings, ``[]`` if malformed."""
+def parse(stdout: str) -> list[fdg.Finding] | None:
+    """Parse actionlint's ``{{json .}}`` array into findings, None if malformed."""
     raw = fdg.load_json(stdout, list)
     if raw is None:
-        return []
+        return None
     return [finding(item) for item in raw if isinstance(item, dict)]
 
 
