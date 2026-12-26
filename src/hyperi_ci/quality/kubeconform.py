@@ -11,7 +11,8 @@ plain ones (Argo CRs, loose YAML). After the built-in schemas it searches the
 datreeio CRD catalogue, and ``-ignore-missing-schemas`` reports a CRD with no
 schema as ``skipped``, not ``invalid``. ``-strict`` is on unless
 ``quality.kubeconform.strict`` reads as off. Schemas are cached per
-kubeconform pin for at most 7 days.
+kubeconform pin for at most 7 days. kubeconform can spend all its own tries on a
+refused schema download within a second, so the gate runs it again with waits.
 
 A green run means no violation it could check: skipped kinds are unchecked,
 and multi-source ArgoCD apps render with in-repo defaults only.
@@ -21,8 +22,8 @@ import contextlib
 import time
 from pathlib import Path
 
-from hyperi_ci.common import info, truthy
-from hyperi_ci.config import CIConfig
+from hyperi_ci.common import backoff, info, truthy
+from hyperi_ci.config import CIConfig, limit
 from hyperi_ci.languages.quality_common import resolve_tool_mode
 from hyperi_ci.native_tools import ci_binary
 from hyperi_ci.quality import findings as fdg
@@ -37,6 +38,10 @@ _CRD_CATALOG = (
 )
 
 _CACHE_DAYS = 7
+
+# kubeconform's message once its own tries at a schema URL are spent.
+_DOWNLOAD_FAILED = "failed downloading schema"
+_DOWNLOAD_RULE = "schema-download"
 
 
 def _schema_locations(config: CIConfig) -> list[str]:
@@ -71,14 +76,15 @@ def _parse(stdout: str) -> list[fdg.Finding] | None:
             continue
         kind = r.get("kind") or "resource"
         name = r.get("name") or ""
+        msg = str(r.get("msg", "schema validation failed"))
         out.append(
             fdg.Finding(
                 tool="kubeconform",
                 path=str(r.get("filename", "")),
                 line=None,
                 level="error",
-                rule=f"schema/{kind}",
-                message=f"{kind} {name}: {r.get('msg', 'schema validation failed')}".strip(),
+                rule=_DOWNLOAD_RULE if _DOWNLOAD_FAILED in msg else f"schema/{kind}",
+                message=f"{kind} {name}: {msg}".strip(),
             )
         )
     return out
@@ -108,6 +114,38 @@ def _schema_cache() -> Path:
             if entry.is_file() and entry.stat().st_mtime < cutoff:
                 entry.unlink()
     return cache
+
+
+def _validate(
+    cmd: list[str], mode: str, timeout: float | None
+) -> list[fdg.Finding] | int:
+    """Run kubeconform, again with waits while a schema download fails.
+
+    A run keeps the schemas it did fetch in the cache, so the next one asks only
+    for the rest.
+    """
+    retries = limit("limits.download_retries")
+    retry = 0
+    while True:
+        found = fdg.run_check(
+            "kubeconform",
+            cmd,
+            mode,
+            lambda result: _parse(result.stdout),
+            timeout=timeout,
+        )
+        if isinstance(found, int) or retry == retries:
+            return found
+        failed = [f for f in found if f.rule == _DOWNLOAD_RULE]
+        if not failed:
+            return found
+        retry += 1
+        delay = backoff(retry)
+        info(
+            f"  kubeconform: {failed[0].message}, retrying in {delay:.1f}s "
+            f"(retry {retry} of {retries})"
+        )
+        time.sleep(delay)
 
 
 def run(
@@ -143,9 +181,7 @@ def run(
     cmd += [str(p) for p in manifests]
 
     info(f"  kubeconform: validating {len(manifests)} manifest file(s)...")
-    found = fdg.run_check(
-        "kubeconform", cmd, mode, lambda result: _parse(result.stdout), timeout=timeout
-    )
+    found = _validate(cmd, mode, timeout)
     if isinstance(found, int):
         return found
 

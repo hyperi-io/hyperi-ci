@@ -93,6 +93,73 @@ class TestParse:
         assert kubeconform._parse("{}") is None
 
 
+class TestAFailedSchemaDownload:
+    """A refused download is asked for again and is never called a bad manifest."""
+
+    _REFUSED = (
+        "failed downloading schema at https://example.com/configmap-v1.json: "
+        "giving up after 3 attempt(s)"
+    )
+
+    @staticmethod
+    def _resource(status: str, msg: str = "") -> str:
+        item = {"filename": "a.yaml", "kind": "ConfigMap", "name": "x"}
+        return json.dumps({"resources": [{**item, "status": status, "msg": msg}]})
+
+    def _run(
+        self, monkeypatch: pytest.MonkeyPatch, outputs: list[str], retries: int = 3
+    ) -> tuple[int, int, list[float]]:
+        """Return the exit code, the runs made and the waits between them."""
+        runs: list[str] = []
+        waits: list[float] = []
+
+        def _run_cmd(*_a: object, **_k: object) -> SimpleNamespace:
+            runs.append(outputs[min(len(runs), len(outputs) - 1)])
+            rc = 0 if "statusValid" in runs[-1] else 1
+            return SimpleNamespace(stdout=runs[-1], returncode=rc)
+
+        monkeypatch.setattr(kubeconform, "ci_binary", lambda _name: "kubeconform")
+        monkeypatch.setattr(kubeconform, "limit", lambda _key: retries)
+        monkeypatch.setattr(kubeconform.time, "sleep", waits.append)
+        monkeypatch.setattr(fdg, "run_cmd", _run_cmd)
+        rc = kubeconform.run([Path("a.yaml")], _cfg())
+        return rc, len(runs), waits
+
+    @pytest.mark.parametrize(
+        ("later", "rc"),
+        [(("statusValid", ""), 0), (("statusInvalid", "bad field"), 1)],
+        ids=["valid", "invalid"],
+    )
+    def test_the_verdict_comes_from_the_run_that_got_the_schema(
+        self, monkeypatch: pytest.MonkeyPatch, later: tuple[str, str], rc: int
+    ) -> None:
+        outputs = [
+            self._resource("statusError", self._REFUSED),
+            self._resource("statusError", self._REFUSED),
+            self._resource(*later),
+        ]
+        got, runs, waits = self._run(monkeypatch, outputs)
+        assert (got, runs) == (rc, 3)
+        assert len(waits) == 2
+        assert waits[0] <= 1.0 <= waits[1]
+
+    def test_a_download_that_never_works_fails_after_the_last_retry(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        refused = self._resource("statusError", self._REFUSED)
+        assert self._run(monkeypatch, [refused])[:2] == (1, 4)
+
+    def test_an_invalid_manifest_is_not_retried(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        invalid = self._resource("statusInvalid", "bad field")
+        assert self._run(monkeypatch, [invalid]) == (1, 1, [])
+
+    def test_the_finding_names_the_download(self) -> None:
+        found = kubeconform._parse(self._resource("statusError", self._REFUSED)) or []
+        assert [f.rule for f in found] == ["schema-download"]
+
+
 class TestSchemaLocations:
     def test_default_includes_catalog(self) -> None:
         locs = kubeconform._schema_locations(_cfg())
