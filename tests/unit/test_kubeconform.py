@@ -196,10 +196,43 @@ class TestSchemaLocations:
     def test_one_run_is_enough_when_kubernetes_has_every_kind(
         self, monkeypatch: pytest.MonkeyPatch, status: str
     ) -> None:
-        extra = {"schema_locations": ["/my/crds"]}
-        rc, seen = self._run(monkeypatch, [self._report(status, "v1")], extra)
+        rc, seen = self._run(monkeypatch, [self._report(status, "v1")])
         assert rc == (status == "statusInvalid")
         assert seen == [[self._K8S]]
+
+    def test_an_extra_location_is_always_read(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # kubeconform prints no report when it cannot parse a location.
+        _set_ci(monkeypatch, lambda: True)
+        outputs = [self._report("statusValid", "v1"), ""]
+        rc, seen = self._run(monkeypatch, outputs, {"schema_locations": ["{{"]})
+        assert rc == 1
+        assert seen == [[self._K8S], [self._K8S, "{{"]]
+
+    @pytest.mark.parametrize(
+        ("mode", "ci", "rc"),
+        [("blocking", True, 1), ("blocking", False, 1), ("warn", True, 0)],
+    )
+    def test_a_failed_crd_fetch_keeps_what_the_first_run_found(
+        self, monkeypatch: pytest.MonkeyPatch, mode: str, ci: bool, rc: int
+    ) -> None:
+        def _fail(_versions: object) -> None:
+            raise k8s_schemas.SchemaFetchError("could not fetch X")
+
+        reported: list[int] = []
+        monkeypatch.setattr(k8s_schemas, "crds", _fail)
+        monkeypatch.setattr(
+            fdg, "surface", lambda _t, found, **_: reported.append(len(found))
+        )
+        _set_ci(monkeypatch, lambda: ci)
+        bad, unknown = (
+            json.loads(self._report(*r))["resources"]
+            for r in (("statusInvalid", "v1"), ("statusSkipped", "a.io/v1"))
+        )
+        first = json.dumps({"resources": [*bad, *unknown]})
+        assert self._run(monkeypatch, [first], {"mode": mode})[0] == rc
+        assert reported == [1]
 
     @pytest.mark.parametrize(
         ("status", "rc"),

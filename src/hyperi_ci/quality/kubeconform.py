@@ -196,18 +196,31 @@ def run(
     info(f"  kubeconform: validating {len(manifests)} manifest file(s)...")
     try:
         cmd += ["-schema-location", k8s_schemas.kubernetes(strict=strict(config))]
-        found, skipped = _validate([*cmd, *files], mode, timeout)
-        if skipped:
-            for location in (k8s_schemas.crds(skipped), *_extra_locations(config)):
-                cmd += ["-schema-location", location] if location else []
-            found, _ = _validate([*cmd, *files], mode, timeout)
     except k8s_schemas.SchemaFetchError as exc:
         return fdg.checked_nothing("kubeconform", mode, str(exc))
+    found, skipped = _validate([*cmd, *files], mode, timeout)
     if isinstance(found, int):
         return found
 
+    unchecked: int | None = None
+    more = _extra_locations(config)
+    try:
+        if location := k8s_schemas.crds(skipped):
+            more.insert(0, location)
+    except k8s_schemas.SchemaFetchError as exc:
+        unchecked = fdg.checked_nothing("kubeconform", mode, str(exc))
+    if more:
+        for location in more:
+            cmd += ["-schema-location", location]
+        found, _ = _validate([*cmd, *files], mode, timeout)
+        if isinstance(found, int):
+            return max(found, unchecked or 0)
+    if unchecked is not None and not found:
+        return unchecked
+
     fdg.report("kubeconform", found, mode, sarif_path=sarif_path)
 
-    return fdg.verdict(
+    failed = fdg.verdict(
         "kubeconform", len(found), mode, "all manifests valid (unknown CRDs skipped)"
     )
+    return max(failed, unchecked or 0)

@@ -360,13 +360,21 @@ def no_registry_lookups(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(container_stage, "built_natively", lambda _ref, _p: True)
 
 
+@pytest.fixture(autouse=True)
+def no_remembered_schema_failure(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Forget a schema fetch that failed in an earlier test of this process."""
+    monkeypatch.setattr(k8s_schemas, "_failed", {})
+
+
 @pytest.fixture
 def no_schema_fetch(monkeypatch: pytest.MonkeyPatch) -> None:
     """Give kubeconform schema locations without fetching the catalogues."""
     monkeypatch.setattr(
         k8s_schemas, "kubernetes", lambda *, strict: f"/k8s-strict-{strict}"
     )
-    monkeypatch.setattr(k8s_schemas, "crds", lambda versions: f"/crds/{versions}")
+    monkeypatch.setattr(
+        k8s_schemas, "crds", lambda found: f"/crds/{found}" if found else None
+    )
 
 
 @pytest.fixture(autouse=True)

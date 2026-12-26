@@ -39,7 +39,6 @@ _CRD_FILE = "{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json"
 _GROUP = re.compile(r"[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?")
 
 _UNUSED_DAYS = 7
-_GIT_TIMEOUT_SECS = 120
 
 # A git hook sets these, and with them git would act on the user's repository.
 _GIT_REPO_ENV = (
@@ -73,6 +72,7 @@ def _git(clone: Path, *args: str) -> str:
     cmd = ["git", "-C", str(clone)]
     # The user's hooks and line-ending conversion have no place in a cache.
     cmd += ["-c", f"core.hooksPath={os.devnull}", "-c", "core.autocrlf=false"]
+    timeout = limit("limits.schema_fetch_seconds")
     try:
         result = run_cmd(
             [*cmd, *args],
@@ -80,11 +80,11 @@ def _git(clone: Path, *args: str) -> str:
             capture=True,
             env={"GIT_TERMINAL_PROMPT": "0"},
             unset=_GIT_REPO_ENV,
-            timeout=_GIT_TIMEOUT_SECS,
+            timeout=timeout,
             own_group=True,
         )
     except subprocess.TimeoutExpired:
-        return f"git {args[0]} gave no result within {_GIT_TIMEOUT_SECS}s"
+        return f"git {args[0]} gave no result within {timeout}s"
     if result.returncode == 0:
         return ""
     lines = (result.stderr or "").strip().splitlines()
@@ -122,11 +122,16 @@ def _add(name: str, folders: Sequence[str], pinned: Path) -> None:
 
     Raises:
         SchemaFetchError: No attempt worked within ``limits.download_retries``
-            and ``limits.download_retry_window_seconds``.
+            and ``limits.download_retry_window_seconds``, or twice
+            ``limits.schema_fetch_seconds`` when that is longer.
 
     """
     retries = limit("limits.download_retries")
-    give_up = time.monotonic() + limit("limits.download_retry_window_seconds")
+    window = max(
+        limit("limits.download_retry_window_seconds"),
+        2 * limit("limits.schema_fetch_seconds"),
+    )
+    give_up = time.monotonic() + window
     retry = 0
     while True:
         # A git that was killed leaves lock files, so each attempt has a new clone.

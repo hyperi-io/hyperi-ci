@@ -81,9 +81,9 @@ def catalogue(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> _Catalogue:
     limits = {
         "limits.download_retries": 2,
         "limits.download_retry_window_seconds": 600,
+        "limits.schema_fetch_seconds": 60,
     }
     monkeypatch.setattr(k8s_schemas, "_download", _download)
-    monkeypatch.setattr(k8s_schemas, "_failed", {})
     monkeypatch.setattr(k8s_schemas, "_source", lambda _name: repo.as_uri())
     monkeypatch.setattr(k8s_schemas, "tool_version", lambda _name: pin)
     monkeypatch.setattr(k8s_schemas, "CACHE_DIR", found.cache)
@@ -138,8 +138,9 @@ class TestFetch:
     ) -> None:
         monkeypatch.setattr(k8s_schemas, "_source", lambda _name: "file:///nowhere")
         monkeypatch.setattr(
-            k8s_schemas, "limit", lambda key: 0 if "window" in key else 2
+            k8s_schemas, "limit", lambda key: 2 if "retries" in key else 0.4
         )
+        monkeypatch.setattr(k8s_schemas, "backoff", lambda _retry: 1.0)
         with pytest.raises(SchemaFetchError):
             k8s_schemas.fetch(CRDS, ["cert-manager.io"])
         assert catalogue.waits == []
