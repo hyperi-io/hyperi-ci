@@ -1,15 +1,18 @@
 #!/usr/bin/env python3
 # Project:   HyperI CI
 # File:      .github/actions/predict-version/classification_gate.py
-# Purpose:   Refuse a publish the repo's declared classification forbids
+# Purpose:   Refuse a publish the repo's classification or config forbids
 #
 # License:   BUSL-1.1 - HYPERI PTY LIMITED
 # Copyright: (c) 2026 HYPERI PTY LIMITED
-"""Exit 1 when the declared classification forbids publishing, 3 on a contributor's fork.
+"""Exit 1 when the repo's own settings forbid publishing, 3 on a contributor's fork.
 
 The gate step runs this before it writes ``will-publish=true``, so a refusal
 fails Plan and nothing is tagged, pushed or uploaded. The decision lives in
 ``src/hyperi_ci/classification.py``, loaded by path like ``fork_version.py``.
+
+``release.enabled: false`` refuses a run that asks for a release, because the
+tag and the container push read no such switch of their own.
 
 ``REPO_FORK`` carries ``github.event.repository.fork``. A fork that doesn't
 declare ``classification: fork`` is a contributor's copy. Syncing it can push a
@@ -58,6 +61,24 @@ def _released(workspace: Path) -> bool:
     return bool(listing.stdout.strip())
 
 
+def _releases_off(workspace: Path) -> int:
+    try:
+        from hyperi_ci.project_config import releases_off
+
+        source = releases_off(workspace)
+    except Exception as exc:
+        print(f"::warning title=release.enabled::could not be read ({exc})")
+        return 0
+    if not source:
+        return 0
+    print(
+        f"::error title=release.enabled::{source} sets release.enabled (or the older "
+        "publish.enabled) to false, and this run asks for a release. Nothing is "
+        "tagged or published. Remove the setting to release this repo."
+    )
+    return 1
+
+
 def run() -> int:
     """Check the declared classification and say whether this run may publish."""
     workspace = Path(os.environ.get("GITHUB_WORKSPACE") or ".") / os.environ.get(
@@ -99,7 +120,7 @@ def run() -> int:
             "if this repo should publish."
         )
         return 1
-    return 0
+    return _releases_off(workspace)
 
 
 if __name__ == "__main__":
