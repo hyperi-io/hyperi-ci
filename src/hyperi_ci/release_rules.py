@@ -46,6 +46,8 @@ _SEMREL_DEFAULT_BUMP: dict[str, str] = {
     "feat": "minor",
     "fix": "patch",
     "perf": "patch",
+    "FEAT": "minor",
+    "FIX": "patch",
 }
 
 # The conventionalcommits preset's header pattern: any word as the type, any
@@ -53,6 +55,8 @@ _SEMREL_DEFAULT_BUMP: dict[str, str] = {
 _HEADER_RE = re.compile(r"(?P<type>\w*)(?:\(.*\))?(?P<bang>!)?: ", re.ASCII)
 # conventional-commits-parser's note pattern, matched line by line.
 _BREAKING_LINE_RE = re.compile(r"(?:\*\s+)?BREAKING[ -]CHANGE:", re.IGNORECASE)
+# A `-- text --` line. The parser reads everything below it as that field's value.
+_FIELD_LINE_RE = re.compile(r"-(?=.*\w).*-\r?$", re.ASCII)
 # The preset's pattern for the message `git revert` writes.
 _REVERT_RE = re.compile(
     r"revert:?\s.+?This reverts commit \w*\.", re.IGNORECASE | re.DOTALL
@@ -67,6 +71,8 @@ def default_type_bump() -> dict[str, str]:
 def breaking_line(message: str) -> str:
     """Return the first line after the subject that makes a major, or empty."""
     for line in message.strip("\r\n").split("\n")[1:]:
+        if _FIELD_LINE_RE.match(line):
+            break
         if _BREAKING_LINE_RE.match(line):
             return line.strip()
     return ""

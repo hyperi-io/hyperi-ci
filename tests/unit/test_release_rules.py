@@ -27,6 +27,8 @@ def test_default_map_is_semantic_release_defaults() -> None:
         "feat": "minor",
         "fix": "patch",
         "perf": "patch",
+        "FEAT": "minor",
+        "FIX": "patch",
     }
 
 
@@ -63,6 +65,9 @@ def test_default_map_is_a_copy() -> None:
         (" feat: leading space", "none"),
         ("\n\nfeat: leading blank lines", "minor"),
         ("foo-bar!: hyphen in the type", "none"),
+        ("FEAT: x", "minor"),
+        ("FIX: x", "patch"),
+        ("Fix: x", "none"),
         ("breaking change: as the subject", "none"),
         ('Revert "feat: x"\n\nThis reverts commit abc1234.', "patch"),
         ('Revert "feat!: x"\n\nThis reverts commit abc1234.', "patch"),
@@ -100,6 +105,9 @@ def test_classify_commit_defaults(message: str, expected: str) -> None:
         ("> breaking change: quote", False),
         ("`BREAKING CHANGE:` in backticks", False),
         ("Note: BREAKING CHANGE: mid-line", False),
+        ("-- Details --\nBREAKING CHANGE: below a field line", False),
+        ("--\nBREAKING CHANGE: below a rule", True),
+        ("BREAKING CHANGE: x\n-- Details --", True),
     ],
 )
 def test_which_body_lines_make_a_major(line: str, major: bool) -> None:
