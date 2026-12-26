@@ -1,14 +1,21 @@
 # Project:   HyperI CI
 # File:      src/hyperi_ci/languages/rust/_manifest.py
-# Purpose:   Facts about the root Cargo.toml
+# Purpose:   Cargo.toml facts and dependency pins
 #
 # License:   BUSL-1.1 - HYPERI PTY LIMITED
 # Copyright: (c) 2026 HYPERI PTY LIMITED
-"""Read the root Cargo.toml for the facts the Rust stages act on."""
+"""Read a Cargo.toml for the facts the Rust stages act on, and stamp its pins."""
 
+import re
 import tomllib
+from collections.abc import Iterator, MutableMapping
 from pathlib import Path
 from typing import Any
+
+import tomlkit
+
+_SINGLE_REQUIREMENT = re.compile(r"(?P<op>[=^~]?)\s*\d[\w.+-]*")
+_DEPENDENCY_TABLES = ("dependencies", "dev-dependencies", "build-dependencies")
 
 
 def _root_manifest(project_dir: Path | None) -> dict[str, Any] | None:
@@ -100,3 +107,48 @@ def feature_resolver(project_dir: Path | None = None) -> int | None:
     if year >= 2024:
         return 3
     return 2 if year >= 2021 else 1
+
+
+def _takes_stamped_version(crate_dir: Path, root: Path) -> bool:
+    """Say whether the crate in ``crate_dir`` gets its version from the root stamp."""
+    if crate_dir.resolve() == root.resolve():
+        return True
+    package = _table(_root_manifest(crate_dir) or {}, "package")
+    return package.get("version") == {"workspace": True}
+
+
+def _dependencies(manifest: dict[str, Any]) -> Iterator[Any]:
+    """Yield every dependency entry, the workspace and per-target tables included."""
+    yield from _table(_table(manifest, "workspace"), "dependencies").values()
+    for owner in (manifest, *_table(manifest, "target").values()):
+        for key in _DEPENDENCY_TABLES:
+            yield from _table(owner, key).values()
+
+
+def stamp_path_pins(text: str, crate_dir: Path, root: Path, version: str) -> str:
+    """Move a Cargo.toml's pins on the crates the root stamp versions to ``version``.
+
+    Only a ``path`` entry with a single-version requirement moves, keeping its
+    ``=``, ``^`` or ``~``. A range such as ``>=0.1, <0.3`` is the repo's own
+    choice and stays.
+
+    Args:
+        text: The Cargo.toml content.
+        crate_dir: Its directory, which each ``path`` is relative to.
+        root: The repo root, whose Cargo.toml the release stamps.
+        version: The version being stamped.
+
+    Returns:
+        The content with its pins moved, unchanged when there are none.
+
+    """
+    manifest = tomlkit.parse(text)
+    moved = False
+    for spec in _dependencies(manifest):
+        if not isinstance(spec, MutableMapping) or not {"path", "version"} <= set(spec):
+            continue
+        single = _SINGLE_REQUIREMENT.fullmatch(str(spec["version"]).strip())
+        if single and _takes_stamped_version(crate_dir / str(spec["path"]), root):
+            spec["version"] = f"{single['op']}{version}"
+            moved = True
+    return tomlkit.dumps(manifest) if moved else text

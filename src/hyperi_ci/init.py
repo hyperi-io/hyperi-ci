@@ -20,7 +20,7 @@ tag-rewrite damage.
 
 import json
 import tomllib
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from itertools import chain
 from pathlib import Path
 from typing import Any
@@ -28,10 +28,13 @@ from typing import Any
 import yaml
 
 from hyperi_ci import badges, licenses
+from hyperi_ci.channel import COOLDOWN_DAYS
 from hyperi_ci.common import error, info, run_cmd, success, warn
+from hyperi_ci.config import load_config
 from hyperi_ci.crate_shape import crate_only
 from hyperi_ci.description_source import repo_slug
 from hyperi_ci.detect import detect_language
+from hyperi_ci.preflight import unread_secrets
 from hyperi_ci.schedule import (
     ScheduleResult,
     ensure_schedule,
@@ -52,16 +55,14 @@ _LANGUAGE_WORKFLOW_MAP: dict[str, str] = {
     "golang": "go-ci.yml",
 }
 
-# The caller passes exactly the secrets each reusable workflow declares in
-# `workflow_call`, less any whose description starts "Unused.". test_init pins
-# these to the workflow files.
+# The secrets each reusable workflow declares in `workflow_call` and reads.
+# test_init pins these to the workflow files.
 _SHARED_SECRETS = (
     "ALERT_BRIDGE_TOKEN",
     "R2_ACCESS_KEY_ID",
     "R2_SECRET_ACCESS_KEY",
     "DOCKERHUB_USERNAME",
     "DOCKERHUB_TOKEN",
-    "CONTAINER_MGT_APP_PRIVATE_KEY",
     "GH_APP_PRIVATE_KEY",
     "CI_TOOLS_APP_PRIVATE_KEY",
     "HYPERCI_BLOCKED_WORDS",
@@ -84,9 +85,14 @@ _CALLER_PERMISSIONS = (
 )
 
 
-def caller_secrets(workflow_file: str) -> tuple[str, ...]:
-    """Return the secrets a caller of ``workflow_file`` passes by name."""
-    return (*_LANGUAGE_SECRETS.get(workflow_file, ()), *_SHARED_SECRETS)
+def caller_secrets(workflow_file: str, unread: Collection[str] = ()) -> tuple[str, ...]:
+    """Return the secrets a caller of ``workflow_file`` passes by name.
+
+    A called workflow can read every secret its caller passes, so the
+    ``unread`` ones are left out.
+    """
+    names = (*_LANGUAGE_SECRETS.get(workflow_file, ()), *_SHARED_SECRETS)
+    return tuple(name for name in names if name not in unread)
 
 
 _SCAN_GLOBS = ("*.py", "*.rs", "*.go", "*.ts", "*.sh", "Makefile")
@@ -192,7 +198,6 @@ def _render_hyperi_ci_yaml(
         "quality": {"enabled": True},
         "test": {"enabled": True},
         "build": {"enabled": True, "strategies": ["native"]},
-        # No `target`: it is inert and removed in December 2026 (#151).
         "release": {"enabled": True, "channel": channel},
     }
 
@@ -274,11 +279,12 @@ def _render_workflow(
     license_id: str = licenses.DEFAULT_LICENSE,
     submodules: str = "",
     cron: str | None = None,
+    unread: Collection[str] = (),
 ) -> str:
     """Render consumer .github/workflows/ci.yml content.
 
     ``cron`` adds the nightly ``schedule:`` trigger, which the plan job runs
-    at the full test tier.
+    at the full test tier. ``unread`` secrets are not passed on.
     """
     # BOLT is Rust-only, and a caller forwarding an input its reusable
     # workflow does not declare fails to start.
@@ -375,7 +381,7 @@ def _render_workflow(
     base += "    secrets:\n"
     base += "".join(
         f"      {name}: ${{{{ secrets.{name} }}}}\n"
-        for name in caller_secrets(workflow_file)
+        for name in caller_secrets(workflow_file, unread)
     )
     return base
 
@@ -549,7 +555,13 @@ def _refresh_badges(project_dir: Path, language: str) -> bool:
     public = seen.returncode == 0 and seen.stdout.strip().upper() == "PUBLIC"
     library, package = _library_package(project_dir, language)
     facts = badges.RepoFacts(
-        owner, repo, public, language, library, package if library else ""
+        owner,
+        repo,
+        public,
+        language,
+        library,
+        package=package if library else "",
+        license_id=_licence_in(_read_head(project_dir / "LICENSE", 2000)) or "",
     )
     text = readme.read_text(encoding="utf-8")
     if badges.unmarked_row(text):
@@ -625,6 +637,7 @@ CONTRIBUTING = "CONTRIBUTING.md"
 README = "README.md"
 COMMIT_HOOK = ".githooks/commit-msg"
 PRE_PUSH_HOOK = ".githooks/pre-push"
+_FIRST_PARTY = ("hyperi-ci", "scalo", "grippo")
 OUTPUTS = (
     CONFIG,
     MAKEFILE,
@@ -634,6 +647,19 @@ OUTPUTS = (
     COMMIT_HOOK,
     PRE_PUSH_HOOK,
 )
+
+
+def _hook_uvx() -> str:
+    """Return the commit hook's uvx command, with the cooldown CI installs under.
+
+    Unpinned, uv takes the default Python and may resolve a release old enough
+    to support it.
+    """
+    exempt = " ".join(f"--exclude-newer-package {name}=P0D" for name in _FIRST_PARTY)
+    return (
+        f"uvx --python {runtime_version('python')} "
+        f"--exclude-newer P{COOLDOWN_DAYS}D {exempt} hyperi-ci"
+    )
 
 
 def init_project(
@@ -731,6 +757,9 @@ def init_project(
             license_id=license_id,
             submodules=submodules,
             cron=project_cron(project_dir),
+            unread=unread_secrets(
+                load_config(project_dir=project_dir, reload=True), project_dir
+            ),
         )
         if _write_file(
             project_dir / WORKFLOW, workflow_content, force=overwrite(WORKFLOW)
@@ -781,9 +810,13 @@ def init_project(
             "if command -v hyperi-ci >/dev/null 2>&1; then\n"
             '    hyperi-ci check-commit "$1"\n'
             "elif command -v uvx >/dev/null 2>&1; then\n"
-            # Unpinned, uv takes the default Python and may resolve a release
-            # old enough to support it.
-            f'    uvx --python {runtime_version("python")} hyperi-ci check-commit "$1"\n'
+            f"    cli=({_hook_uvx()})\n"
+            '    if ! "${cli[@]}" --version >/dev/null; then\n'
+            '        echo "Warning: could not fetch hyperi-ci, so this commit message '
+            'was not checked. CI checks it." >&2\n'
+            "        exit 0\n"
+            "    fi\n"
+            '    "${cli[@]}" check-commit "$1"\n'
             "else\n"
             '    echo "Warning: hyperi-ci not found -- skipping commit validation" >&2\n'
             "    exit 0\n"
@@ -811,15 +844,14 @@ def init_project(
             "    exit 0\n"
             "fi\n"
             "\n"
-            "echo ''\n"
-            "echo '  Push blocked. Use hyperi-ci push instead of git push.'\n"
-            "echo ''\n"
-            "echo '    hyperi-ci push            # normal push with pre-checks'\n"
-            "echo '    hyperi-ci push --release  # push + auto-publish if CI passes'\n"
-            "echo '    hyperi-ci push --no-ci    # push, skip CI'\n"
-            "echo ''\n"
-            "echo '  To bypass (emergency): HYPERCI_PUSH=1 git push'\n"
-            "echo ''\n"
+            "cat >&2 <<'EOF'\n"
+            "\n"
+            "  Push blocked. Use hyperi-ci push instead of git push.\n"
+            "\n"
+            "    hyperi-ci push            # normal push with pre-checks\n"
+            "    hyperi-ci push --release  # push + auto-publish if CI passes\n"
+            "\n"
+            "EOF\n"
             "exit 1\n",
             encoding="utf-8",
             newline="\n",

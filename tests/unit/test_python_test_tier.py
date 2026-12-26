@@ -856,6 +856,19 @@ class TestAgainstRealPytest:
         assert "slowest 25 durations" in "".join(probe.infos)
         assert probe.notices == [(SuiteTier.CORE, "1 passed, 1 skipped, 2 deselected")]
 
+    @pytest.mark.parametrize(
+        ("args", "named"),
+        [
+            pytest.param(["-p", "no:cov", "--cov=src"], True, id="no pytest-cov"),
+            pytest.param(["--no-such-option"], False, id="another bad option"),
+        ],
+    )
+    def test_a_missing_pytest_cov_is_named(
+        self, probe: _Recorder, args: list[str], named: bool
+    ) -> None:
+        assert py_test.run(_config({"args": args}), extra_env={}) == 4
+        assert any("uv add --dev pytest-cov" in e for e in probe.errors) is named
+
     def test_core_keeps_the_project_selection(self, probe: _Recorder) -> None:
         assert py_test.run(_config(), extra_env={"TEST_TIER": "core"}) == 0
         assert probe.notices == [(SuiteTier.CORE, "1 passed, 1 skipped, 2 deselected")]

@@ -1075,7 +1075,7 @@ class TestOrgSource:
     def test_an_empty_path_turns_the_lookup_off(
         self, dotgithub: FakeDotGithub, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        monkeypatch.setenv("HYPERCI_ISSUES_LABELS_PATH", "")
+        monkeypatch.setenv("HYPERCI_ISSUES_LABELS_PATH", '""')
         load_config(reload=True, report_removed=False)
         assert load_manifest(org="hyperi-io").source.kind == "packaged-default"
         assert dotgithub.calls == []

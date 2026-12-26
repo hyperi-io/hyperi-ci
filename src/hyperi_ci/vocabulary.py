@@ -56,8 +56,7 @@ def fold_legacy_config(doc: Any) -> tuple[Any, list[str]]:
 
     Done at LOAD time because a shipped ``release.x`` default would outrank a
     project's ``publish.x`` in the merged config. ``release:`` wins any key set
-    both ways. A removal-tier key written under ``release:`` is named too, as
-    the rename alone would never report it.
+    both ways.
 
     Returns:
         ``(document, deprecated_keys)``. The document is unchanged when there
@@ -68,18 +67,14 @@ def fold_legacy_config(doc: Any) -> tuple[Any, list[str]]:
         return doc, []
     canonical = doc.get(CONFIG_NAMESPACE)
     canonical = canonical if isinstance(canonical, dict) else {}
-    removing = sorted(
-        f"{CONFIG_NAMESPACE}.{key}" for key in canonical if key in _REMOVAL_TIER
-    )
     legacy = doc.get(LEGACY_CONFIG_NAMESPACE)
     if not isinstance(legacy, dict):
-        return doc, removing
+        return doc, []
 
     folded = dict(doc)
     folded[CONFIG_NAMESPACE] = merge_deep(legacy, canonical)
     folded.pop(LEGACY_CONFIG_NAMESPACE, None)
-    renamed = sorted(f"{LEGACY_CONFIG_NAMESPACE}.{key}" for key in legacy)
-    return folded, renamed + removing
+    return folded, sorted(f"{LEGACY_CONFIG_NAMESPACE}.{key}" for key in legacy)
 
 
 def _rename_namespace(key: str, old: str, new: str) -> str:
@@ -146,58 +141,40 @@ def has_release_trailer(message: str) -> bool:
     )
 
 
-REMOVAL_DATE = "December 2026"
-
-# Keys naming a destination choice the system no longer offers (issue #151),
-# spelled without a namespace so either matches.
-_REMOVAL_TIER: frozenset[str] = frozenset({"target", "destinations_oss"})
-
-# A removal-tier key that still takes effect, and where its entries go. Deleting
-# one without moving it turns every destination it opted out back on.
-_MOVED_TO: dict[str, str] = {"destinations_oss": "release.destinations"}
+# The old spelling of ``release.destinations``.
+RETIRED_DESTINATIONS = "release.destinations_oss"
 
 
-def _is_removal_tier(key: str) -> bool:
-    return key.rsplit(".", 1)[-1] in _REMOVAL_TIER
+def retired_destination_problems(doc: Any) -> list[str]:
+    """Return one line per retired destination map a project config sets.
+
+    A refusal, not a warning: ignoring the map would turn back on every
+    destination it switches off, and the next release would publish there.
+
+    Args:
+        doc: The project config as written, before the ``publish:`` fold.
+
+    Returns:
+        The problems, empty when neither spelling is set.
+
+    """
+    if not isinstance(doc, dict):
+        return []
+    return [
+        f"`{key}` was removed -- move its entries to `{CONFIG_NAMESPACE}.destinations`."
+        " Deleting them turns back on every destination they switch off"
+        for key in key_candidates(RETIRED_DESTINATIONS)
+        if _has_path(doc, key)
+    ]
 
 
 def deprecated_config_message(keys: list[str]) -> str:
-    """Build the notice naming each legacy key, and what happens to it.
-
-    A renamed key keeps working. A legacy destination key is removed on a date
-    (issue #151): an inert one is deleted and one that still takes effect is
-    moved.
-    """
-    renamed = [key for key in keys if not _is_removal_tier(key)]
-    removing = [key for key in keys if _is_removal_tier(key)]
-    moving = [key for key in removing if key.rsplit(".", 1)[-1] in _MOVED_TO]
-    inert = [key for key in removing if key not in moving]
-
-    parts: list[str] = []
-    if renamed:
-        pairs = ", ".join(f"{key} -> {canonical_key(key)}" for key in renamed)
-        parts.append(
-            f"Renamed config keys in .hyperi-ci.yaml: {pairs}. "
-            "The old spelling keeps working; rename when convenient."
-        )
-    if moving:
-        pairs = ", ".join(
-            f"{key} -> {_MOVED_TO[key.rsplit('.', 1)[-1]]}" for key in moving
-        )
-        parts.append(
-            f"Legacy destination keys in .hyperi-ci.yaml: {pairs}. "
-            f"They still take effect and are REMOVED in {REMOVAL_DATE}. Move "
-            "their entries across -- deleting them instead turns every "
-            "destination they opt out of back on."
-        )
-    if inert:
-        names = ", ".join(inert)
-        parts.append(
-            f"Legacy destination keys in .hyperi-ci.yaml: {names}. "
-            f"These are inert now and are REMOVED in {REMOVAL_DATE} -- "
-            "every artefact goes to an OSS destination. Delete them."
-        )
-    return " ".join(parts)
+    """Build the notice naming each renamed key and its new spelling."""
+    pairs = ", ".join(f"{key} -> {canonical_key(key)}" for key in keys)
+    return (
+        f"Renamed config keys in .hyperi-ci.yaml: {pairs}. "
+        "The old spelling keeps working; rename when convenient."
+    )
 
 
 def report_deprecated_config(keys: list[str]) -> None:
@@ -244,7 +221,7 @@ REMOVED_KEYS: tuple[str, ...] = (
     "release.container.python_version",
     "release.container.registry",
     "release.destinations.helm",
-    "release.destinations_oss.helm",
+    "release.target",
     "runners",
     "typescript.package_manager",
     "workspace",
@@ -280,7 +257,7 @@ def _node_at(doc: dict[str, Any], dotted: str) -> Any:
 
 
 def drop_removed_notices(keys: list[str], doc: Any) -> list[str]:
-    """Drop the rename or move notice for a legacy key whose every setting is removed.
+    """Drop the rename notice for a legacy key whose every setting is removed.
 
     Otherwise ``publish.binaries`` is told to rename and then to delete. ``doc``
     is the project config as written, before the ``publish:`` fold.

@@ -107,8 +107,8 @@ quality:
   gitleaks: blocking
   semgrep: warn              # Semgrep SAST (cross-language) - runs once at dispatch, like gitleaks
   # Each shipped dependency's licence against config/licensing.yaml. A
-  # mapping also takes `overrides` (name, licence, reason, version) for a
-  # dependency the tools cannot settle, and `vendored` (path, licence + reason
+  # mapping also takes `overrides` (name, license, reason, version) for a
+  # dependency the tools cannot settle, and `vendored` (path, license + reason
   # for files with no SPDX header) for source copied into the tree.
   dep_licenses: warn
   # The ASCII-only rule, enforced at last (issue #169). `warn` first per the
@@ -230,6 +230,9 @@ quality:
     # `cargo clippy --examples` with the test relaxations, never above `clippy`.
     # Ships `warn` per the ratchet, and goes blocking once the fleet is clean.
     clippy_examples: warn
+    # clippy again on beta Rust, so the next stable's lints show early. Opt in
+    # with `warn`, which it never runs above. Scheduled runs on a free runner only.
+    clippy_beta: disabled
     # Every tracked Cargo.lock resolves under `cargo metadata --locked`. Ships
     # `warn` per the ratchet, and goes blocking once the fleet is clean.
     cargo_lock: warn
@@ -540,7 +543,7 @@ release:
   # this many days old, then a warning. 0 warns on any unreleased work.
   unreleased_warn_days: 7
 
-  # Destination mapping (OSS only). Was `destinations_oss`, which still works.
+  # Destination mapping (OSS only).
   #
   # Set any artefact to `false` in a project's .hyperi-ci.yaml to opt out
   # of publishing it while keeping the rest -- e.g. a private Python service
@@ -564,6 +567,10 @@ release:
   # are also copied into dist/ so the binary destinations carry them. A listed
   # file that is missing fails the release rather than shipping a broken pin.
   assets: []
+
+  # Release names by version, e.g. `0.5.10: sandline`. That GA's GitHub title
+  # becomes `<repo> v0.5.10 sandline`. An unlisted version keeps the plain title.
+  names: {}
 
   # For committed files that carry the version where hyperi-ci cannot see it,
   # such as a generated OpenAPI spec. `stamp-version` runs `stamp_cmd` from the

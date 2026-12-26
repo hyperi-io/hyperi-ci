@@ -768,6 +768,33 @@ class TestPlanMode:
         assert seams.writes == []
 
 
+@pytest.mark.parametrize(
+    ("declared", "vendor", "licence"),
+    [
+        ("product", "HYPERI PTY LIMITED", "BUSL-1.1"),
+        ("oss", None, "Apache-2.0"),
+        ("fork", None, "NOASSERTION"),
+        (None, "HYPERI PTY LIMITED", "LicenseRef-HyperI-Proprietary"),
+    ],
+)
+def test_an_image_claims_only_what_the_repo_declares(
+    seams: _Seams,
+    tmp_path: Path,
+    declared: str | None,
+    vendor: str | None,
+    licence: str,
+) -> None:
+    """The fork has no LICENSE file, so its licence is unknown."""
+    if declared:
+        (tmp_path / ".hyperi-ci.yaml").write_text(
+            f"classification: {declared}\n", encoding="utf-8"
+        )
+    assert _mode("release", None) == 0
+    labels = seams.builds[0]["labels"]
+    assert labels.get("org.opencontainers.image.vendor") == vendor
+    assert labels["org.opencontainers.image.licenses"] == licence
+
+
 class TestLegMode:
     @pytest.mark.parametrize(
         ("platform", "created", "digest_dir"),

@@ -56,7 +56,7 @@ inputs:
     description: cargo-deny release tag to pin (upstream tags have NO `v`)
     required: false
     # hyperi-ci:pin tools.cargo-deny
-    default: 0.22.2
+    default: 0.22.3
   cargo-audit-sha256-amd64:
     description: sha256 of the x86_64-musl cargo-audit tarball
     required: false
@@ -71,27 +71,27 @@ inputs:
     description: sha256 of the x86_64-musl cargo-deny tarball
     required: false
     # hyperi-ci:pin tools.cargo-deny.sha256.amd64
-    default: 9f831cfb5d03a5093c0810091a7bd3b5e4724a1288cbe5718d8ce8cef2590adf
+    default: f035cdae94653ba549241b4ef9e442b35649e9f7f5c1ee462381571763a9ff8c
   cargo-deny-sha256-arm64:
     description: sha256 of the aarch64-musl cargo-deny tarball
     required: false
     # hyperi-ci:pin tools.cargo-deny.sha256.arm64
-    default: e35a08517fd126a360361b316af76fbbbb55e608ce765010a9b5a537851b80fd
+    default: 7058ed596d0c395c793f8b9da2a5f9c1701bcf80988bead0e3774b30fc15b68d
   cargo-semver-checks-version:
     description: cargo-semver-checks release tag to pin (upstream tags carry a `v`)
     required: false
     # hyperi-ci:pin tools.cargo-semver-checks
-    default: v0.51.0
+    default: v0.52.0
   cargo-semver-checks-sha256-amd64:
     description: sha256 of the x86_64-gnu cargo-semver-checks tarball
     required: false
     # hyperi-ci:pin tools.cargo-semver-checks.sha256.amd64
-    default: cacadafaa5cd27ae6d05a74a103266917ebab4c5e43c898360e177d4fbf06a65
+    default: 3240d156a489369b42e17dddced9cb4bb3e976dc4a84ab1d93e46e47115e0e4b
   cargo-semver-checks-sha256-arm64:
     description: sha256 of the aarch64-gnu cargo-semver-checks tarball
     required: false
     # hyperi-ci:pin tools.cargo-semver-checks.sha256.arm64
-    default: 58531fa492d237c71b97d113a6d2a36209d96105956569cd0406aa66226ac928
+    default: 86fa1e039a2ae58b440cc13e509c1e0667eee53aa561bb1fc13a0854841c62d4
 
 runs:
   using: composite

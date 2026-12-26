@@ -40,7 +40,7 @@ from pathlib import Path
 
 import yaml
 
-from hyperi_ci.common import URL_ERRORS, url_read
+from hyperi_ci.common import URL_ERRORS, announce, url_read
 
 _ROOT = Path(__file__).resolve().parent.parent
 _WORKFLOWS = _ROOT / ".github" / "workflows"
@@ -287,7 +287,8 @@ def _tracked_files() -> list[Path]:
 
 def _last_release_tag() -> str | None:
     result = subprocess.run(
-        ["git", "describe", "--tags", "--abbrev=0"],
+        # The static-libs-* releases are tagged on main too.
+        ["git", "describe", "--tags", "--abbrev=0", "--match", "v[0-9]*"],
         capture_output=True,
         text=True,
         encoding="utf-8",
@@ -431,11 +432,10 @@ def _cli_gate() -> int:
     try:
         published = published_cli_options()
     except CliDumpError as exc:
-        print(f"\nThe published CLI's option dump failed: {exc}")
-        print("That is a typer/click API break in the dump itself, not a PyPI outage.")
+        print(f"\nThe published CLI's options can't be read: {exc}")
         return 1
     if published is None:
-        print("\nPublished CLI unreachable -- skipping the subcommand gate.")
+        announce("PyPI unreachable, skipping the subcommand gate", "interface gate")
     else:
         gaps = cli_invocation_gaps(scan.invocations, published)
         if gaps:
@@ -507,6 +507,7 @@ _UVX_VALUE_OPTIONS = frozenset(
         "--cache-dir",
         "--python-preference",
         "--exclude-newer",
+        "--exclude-newer-package",
         "--config-file",
         "--directory",
         "--project",
@@ -815,59 +816,63 @@ def cli_invocation_gaps(
 _PYPI_JSON = "https://pypi.org/pypi/hyperi-ci/json"
 
 
-def latest_published_version() -> str | None:
-    """The version PyPI serves, or None when it cannot be reached.
+@dataclass(frozen=True, slots=True)
+class Release:
+    """One hyperi-ci release on PyPI, `wheel` being its URL and sha256."""
 
-    Asked of PyPI rather than left to uv's resolver, which answers from a
-    cached index: for some time after a release an unpinned `uvx --from
-    hyperi-ci` still runs the PREVIOUS version, even under `--refresh`. This
-    gate would then report a shipped subcommand as missing and block every PR.
+    version: str
+    requires_python: str
+    wheel: str
+
+
+def latest_release() -> Release | None:
+    """The release PyPI's JSON API serves, or None when unreachable.
+
+    The gate installs the wheel this names. PyPI caches the package index uv
+    reads apart from this API, so for minutes after a release the two can name
+    different versions, and `hyperi-ci==<this version>` then doesn't resolve.
     """
     try:
         body = url_read(urllib.request.Request(_PYPI_JSON), timeout=15)
-        return json.loads(body)["info"]["version"]
-    except (*URL_ERRORS, ValueError, KeyError):
+        data = json.loads(body)
+        wheel = next(f for f in data["urls"] if f["packagetype"] == "bdist_wheel")
+        return Release(
+            version=data["info"]["version"],
+            requires_python=data["info"]["requires_python"],
+            wheel=f"{wheel['url']}#sha256={wheel['digests']['sha256']}",
+        )
+    except (*URL_ERRORS, ValueError, KeyError, StopIteration):
         return None
 
 
 # Walks the click model typer builds rather than scraping `--help`, which HIDES
-# some commands (`tag-head` is one) and wraps option names across lines. Any
-# failure inside the try is a typer/click API break, not a missing wheel --
-# it prints the marker `_DUMP_FAILURE_MARKER` and exits `_DUMP_FAILURE_CODE`
-# so the caller can tell that apart from uvx itself failing to fetch the wheel.
-_DUMP_FAILURE_MARKER = "DUMP_OPTIONS_FAILED"
-_DUMP_FAILURE_CODE = 3
-_DUMP_OPTIONS = f"""
+# some commands (`tag-head` is one) and wraps option names across lines.
+_DUMP_OPTIONS = """
 import json
-import sys
 
-try:
-    import typer.main
-    from hyperi_ci.cli import app
+import typer.main
+from hyperi_ci.cli import app
 
-    def walk(cmd, path, out):
-        ctx = cmd.context_class(cmd, info_name=path[-1] if path else "hyperi-ci")
-        specs = {{}}
-        for param in cmd.get_params(ctx):
-            if param.param_type_name == "option":
-                takes_value = not param.is_flag
-                for name in (*param.opts, *param.secondary_opts):
-                    specs[name] = takes_value
-        out[" ".join(path)] = specs
-        for name, sub in getattr(cmd, "commands", {{}}).items():
-            walk(sub, [*path, name], out)
+def walk(cmd, path, out):
+    ctx = cmd.context_class(cmd, info_name=path[-1] if path else "hyperi-ci")
+    specs = {}
+    for param in cmd.get_params(ctx):
+        if param.param_type_name == "option":
+            takes_value = not param.is_flag
+            for name in (*param.opts, *param.secondary_opts):
+                specs[name] = takes_value
+    out[" ".join(path)] = specs
+    for name, sub in getattr(cmd, "commands", {}).items():
+        walk(sub, [*path, name], out)
 
-    table = {{}}
-    walk(typer.main.get_command(app), [], table)
-    print(json.dumps(table))
-except Exception as exc:
-    print(f"{_DUMP_FAILURE_MARKER}: {{exc!r}}", file=sys.stderr)
-    sys.exit({_DUMP_FAILURE_CODE})
+table = {}
+walk(typer.main.get_command(app), [], table)
+print(json.dumps(table))
 """
 
 
 class CliDumpError(RuntimeError):
-    """The published CLI's own introspection snippet ran and failed -- a fail, not a skip."""
+    """PyPI has a release, but its options can't be read -- a fail, not a skip."""
 
 
 def parse_option_table(text: str) -> dict[str, CommandOptions]:
@@ -909,23 +914,23 @@ def published_cli_options() -> dict[str, CommandOptions] | None:
 
     Returns:
         Options keyed by command path (`""` is the root), or None when PyPI
-        or the wheel cannot be reached.
+        cannot be reached.
 
     Raises:
-        CliDumpError: The wheel installed and ran, but the dump snippet itself
-            raised (a typer/click API change) or printed something the gate
-            cannot parse. A broken dump must fail the gate, not skip it.
+        CliDumpError: The release did not install, the dump raised (a
+            typer/click API change), or it printed something the gate cannot
+            parse.
     """
-    version = latest_published_version()
-    if version is None:
+    release = latest_release()
+    if release is None:
         return None
     result = subprocess.run(
         [
             "uvx",
             "--from",
-            f"hyperi-ci=={version}",
+            f"hyperi-ci @ {release.wheel}",
             "--python",
-            "3.14",
+            release.requires_python,
             "python",
             "-c",
             _DUMP_OPTIONS,
@@ -936,13 +941,11 @@ def published_cli_options() -> dict[str, CommandOptions] | None:
         errors="replace",
         check=False,
     )
-    if (
-        result.returncode == _DUMP_FAILURE_CODE
-        and _DUMP_FAILURE_MARKER in result.stderr
-    ):
-        raise CliDumpError(f"the option dump raised: {result.stderr.strip()}")
     if result.returncode != 0:
-        return None
+        raise CliDumpError(
+            f"hyperi-ci {release.version} on Python {release.requires_python} exited "
+            f"{result.returncode}:\n{result.stderr.strip()}"
+        )
     try:
         return parse_option_table(result.stdout)
     except ValueError as exc:

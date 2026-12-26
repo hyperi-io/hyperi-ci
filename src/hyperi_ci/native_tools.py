@@ -45,7 +45,7 @@ from typing import IO
 from urllib.parse import quote, unquote
 
 from hyperi_ci.ci_env import machine_arch
-from hyperi_ci.common import download_to_file, error, info, is_ci, run_cmd, warn
+from hyperi_ci.common import download_to_file, error, info, run_cmd, warn
 from hyperi_ci.config import CIConfig
 from hyperi_ci.tools import missing_tool_notice
 from hyperi_ci.upgrade import CACHE_DIR
@@ -516,7 +516,6 @@ _OS_RELEASE_TOOLS: dict[str, OsReleaseTool] = {
         assets={
             ("Windows", "amd64"): "win64",
             ("Darwin", "arm64"): "osx-aarch_64",
-            ("Darwin", "amd64"): "osx-x86_64",
         },
         member="bin/protoc",
         tree="include",
@@ -529,7 +528,6 @@ _OS_RELEASE_TOOLS: dict[str, OsReleaseTool] = {
         assets={
             ("Windows", "amd64"): "x86_64-pc-windows-msvc",
             ("Darwin", "arm64"): "aarch64-apple-darwin",
-            ("Darwin", "amd64"): "x86_64-apple-darwin",
         },
         member="sccache-{version}-{asset}/sccache",
         tarball=True,
@@ -705,17 +703,17 @@ def install_tool(name: str, cache_dir: Path = CACHE_DIR) -> Path | None:
 
 
 def ci_binary(name: str) -> str | None:
-    """Return ``name`` from PATH, else the pinned build installed on Linux CI.
+    """Return ``name`` from PATH, else the pinned build on Linux.
 
-    A local run uses what the developer has (the caller warn-skips when absent)
-    and CI gets the pinned build, put on the front of PATH so a gate running the
-    tool by name finds it. Returns None off CI or off Linux when nothing is on
-    PATH, and after logging why when the install fails.
+    The pinned build goes on the front of PATH, so a gate running the tool by
+    name finds it. Returns None off Linux when nothing is on PATH, and after
+    logging why when the install fails. The caller then warn-skips locally and
+    fails a blocking gate in CI.
     """
     exe = shutil.which(name)
     if exe:
         return exe
-    if not is_ci() or _linux_arch() is None:
+    if _linux_arch() is None:
         return None
     info(f"  Installing {name} {tool_version(name)}...")
     bin_dir = install_tool(name)

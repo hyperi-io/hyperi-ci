@@ -8,6 +8,7 @@
 import functools
 import re
 import shutil
+import ssl
 import struct
 import sys
 import urllib.error
@@ -222,7 +223,9 @@ def fake_urlopen(
     asked: list[str] = []
     sleeps: list[float] = []
 
-    def urlopen(request: urllib.request.Request, timeout: float) -> _Response:
+    def urlopen(
+        request: urllib.request.Request, timeout: float, context: ssl.SSLContext
+    ) -> _Response:
         asked.append(request.full_url)
         if not outcomes:
             raise urllib.error.URLError("no route to host")
@@ -371,7 +374,7 @@ def packaged_label_manifest(monkeypatch: pytest.MonkeyPatch) -> None:
     Every label function would otherwise ask the real org's `.github` repo. A
     test of the lookup sets the path back and serves GitHub's answers itself.
     """
-    monkeypatch.setenv("HYPERCI_ISSUES_LABELS_PATH", "")
+    monkeypatch.setenv("HYPERCI_ISSUES_LABELS_PATH", '""')
     # A config cached by an earlier test predates the variable.
     monkeypatch.setattr(config, "_config_cache", None)
     labels._read_org.cache_clear()

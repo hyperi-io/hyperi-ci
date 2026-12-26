@@ -54,7 +54,7 @@ of them agree. `common.resolve_release_version` is the single reader:
 `HYPERCI_VERSION` -> `VERSION` (written moments earlier by the stamp step) ->
 latest `v*` tag. Do not re-implement it per stage.
 
-A retroactive `tag` dispatch (`hyperi-ci release vX.Y.Z`) skips semantic-release: `next-version` is the tag's own version, minus the `v`. The tagged tree cannot answer, because `VERSION` and the manifest are committed back after the tag, so Build and Container stamp it like any other release.
+A retroactive `tag` dispatch (`hyperi-ci release vX.Y.Z`) skips semantic-release: `next-version` is the tag's own version, minus the `v`. The tagged tree cannot answer: `VERSION` is committed back after the tag, and the manifest only where `release.stamp_paths` lists it. So Build and Container stamp it like any other release.
 
 Re-publishing a version below the highest stable `v*` tag publishes its versioned artefacts and moves no `latest` pointer. R2 `<project>/latest/`, the GHCR `:latest` tag and the GitHub Release Latest flag stay on the newest release, and the log names each one it held back. `common.holds_latest` makes that call from the local tags, which is why the Container job checks out with `fetch-tags: true`.
 
@@ -125,6 +125,28 @@ generated commit list. The GitHub Release body carries the same rendered entry:
 so one supplement reaches one release. Write the next one when there is
 something to say. An absent file changes nothing.
 
+### Name a release
+
+A name is optional and belongs to one version. List it in `.hyperi-ci.yaml` before that version releases, or before its first candidate where `release.candidates` is on:
+
+```yaml
+release:
+  names:
+    0.5.10: sandline
+```
+
+The GA's GitHub title becomes `grippo v0.5.10 sandline` and its notes open with `This is grippo v0.5.10 sandline.` A prerelease keeps the plain title. The tag, the artefacts, the registries and `CHANGELOG.md` never carry the name.
+
+A name is one line of printable ASCII, up to 40 characters. Quote one that YAML reads as something else, such as `"on"`. A bad entry fails `hyperi-ci check` and every CI stage. A release that jumps past a named version warns, because that name would never show.
+
+A repo that cuts its own releases gets the same title from the command, and the notes line with `--notes`:
+
+```bash
+hyperi-ci release-title --product DFE --version 2.2.2 --name "Richie Benaud"
+```
+
+The command also takes a stack hotfix, `2.2.2-fix.1`, which keeps its release's name. A candidate is rejected.
+
 ## After the release lands
 
 Two steps close the loop, both idempotent and both `continue-on-error` -- a
@@ -159,9 +181,8 @@ credential.
 | Cloudflare R2 | warns here, because a repo with no binaries in `dist/` never uploads. A release that has binaries fails at the R2 upload, since R2 is the only binary destination by default |
 
 A Rust binary app is never asked for a crates.io token: its publish handler
-returns early whatever `release.destinations.cargo` says (the old
-`publish.destinations_oss.cargo` still resolves). Outside CI the whole check
-is a no-op.
+returns early whatever `release.destinations.cargo` says. Outside CI the whole
+check is a no-op.
 
 ## Forcing a release
 
@@ -172,10 +193,10 @@ sometimes need to ship (a docs-only PR, a forced rebuild):
 hyperi-ci push --bump-patch    # +0.0.1 from the latest tag
 hyperi-ci push --bump-minor    # +0.1.0 from the latest tag
 hyperi-ci release --version 2.9.10   # explicit, to step past a taken tag
+hyperi-ci release --version 3.0.0    # a major
 ```
 
-Major bumps are excluded on purpose -- they need a human-written breaking-change
-footer.
+`--bump-*` has no major. A major is a person's decision, so it ships only as an exact version, and CI's commit check fails a breaking-change footer on `main`.
 
 ## See also
 

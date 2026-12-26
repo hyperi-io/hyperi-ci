@@ -48,7 +48,7 @@ The Build copies it to `dist/THIRD-PARTY-NOTICES` for a Rust project, whose bina
 
 ## Answering an ask
 
-`deny` and `ask` fail the gate, and `quality.dep_licenses` ships `warn`. A human answers one dependency in `.hyperi-ci.yaml`, with a reason, pinned to the version it was checked against so a new version is asked again. `licence_file` supplies text for a package that ships none:
+`deny` and `ask` fail the gate, and `quality.dep_licenses` ships `warn`. A human answers one dependency in `.hyperi-ci.yaml`, with a reason, pinned to the version it was checked against so a new version is asked again. `license_file` supplies text for a package that ships none:
 
 ```yaml
 quality:
@@ -57,15 +57,17 @@ quality:
     overrides:
       - name: pysigma-backend-clickhouse
         version: "1.1.1"
-        licence: LGPL-3.0-only
+        license: LGPL-3.0-only
         reason: "wheel dist-info/licenses/LICENSE.md is the LGPL-3.0 text; PyPI metadata is null"
     vendored:
       - path: third_party/miniz
-        licence: MIT
+        license: MIT
         reason: "third_party/miniz/LICENSE is the MIT text; the files carry no headers"
 ```
 
-Our own packages (dfe-schemas and the like declare BUSL-1.1, which the table holds for a human) take `licence: LicenseRef-HyperI` in an override. Package metadata claiming that id stays ask, so a squatted name cannot pass as ours. A per-repo `policy` block is no longer read and warns.
+The older spellings `licence` and `licence_file` still read.
+
+Our own packages (dfe-schemas and the like declare BUSL-1.1, which the table holds for a human) take `license: LicenseRef-HyperI` in an override. Package metadata claiming that id stays ask, so a squatted name cannot pass as ours. A Rust crate cargo fetched from a `hyperi-io` GitHub repo needs no override when it declares `LicenseRef-HyperI` or `LicenseRef-BUSL-1.1-HyperI`, because cargo records the source. The same licence on a crates.io crate stays ask, and a fork in the org is judged on the licence it carries. A per-repo `policy` block is no longer read and warns.
 
 `hyperi-ci licenses judge <licence> --mode <mode> --json`, run in the repo, prints the verdict an override naming that licence gets: `{licence, spdx, mode, verdict, obligations, rule, override_only, policy}`. `policy` is the digest `licenses.json` carries. `override_only` is true for a first-party id. A malformed override or an unknown mode exits 2.
 

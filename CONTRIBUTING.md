@@ -31,7 +31,7 @@ Two more differences worth knowing, because they bite in opposite directions:
 
 - **A missing tool warn-skips locally and FAILS in CI.** A blocking tool you do
   not have installed is an environment gap on your machine and a coverage gap on
-  a runner. A clean local run on a fresh clone can still go red.
+  a runner. The check ends by naming what it could not run, so read that line.
 - **`check --strict` is stricter than CI.** It promotes `warn` to `blocking`, and
   no workflow sets it. Passing `--strict` locally is a harder gate than the one
   your PR will face.

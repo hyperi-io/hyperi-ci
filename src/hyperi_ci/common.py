@@ -43,6 +43,7 @@ from scalo.logger.scrub import ScrubConfig, SecretsConfig
 from hyperi_ci.ci_env import is_ci as is_ci
 from hyperi_ci.repo_path import RepoPathError, confine
 from hyperi_ci.version_source import latest_tag_version
+from hyperi_ci.web_tls import web_context
 
 if TYPE_CHECKING:
     from hyperi_ci.config import CIConfig
@@ -566,22 +567,28 @@ def stage_tree(
 ) -> Path:
     """Copy ``start`` and every path ``refs`` reaches from it under ``stage``.
 
-    Each copy keeps its path relative to ``root``, so relative references
-    resolve in the copy as they do in the tree. Returns the copy of ``start``.
+    Each copy keeps its path relative to ``root``, or to the nearest directory
+    above it that holds every path reached, so relative references resolve in
+    the copy as they do in the tree. Returns the copy of ``start``.
     """
-    base = root.resolve()
-
-    def place(path: Path) -> Path:
-        if path.is_relative_to(base):
-            return stage / path.relative_to(base)
-        return stage / "outside" / path.name
-
-    queue, seen = [start.resolve()], set()
+    queue, reached = [start.resolve()], set()
     while queue:
         current = queue.pop()
-        if current in seen:
+        if current in reached or not current.exists():
             continue
-        seen.add(current)
+        reached.add(current)
+        if current.is_dir():
+            queue += refs(current)
+    holders = [p if p.is_dir() else p.parent for p in reached]
+    base = Path(os.path.commonpath([root.resolve(), *holders]))
+
+    def place(path: Path) -> Path:
+        return stage / path.relative_to(base)
+
+    # Parents first, so a path its parent's copy brought along is not copied twice.
+    for current in sorted(reached):
+        if current != base and place(current).exists():
+            continue
         if current.is_dir():
             shutil.copytree(
                 current,
@@ -590,7 +597,6 @@ def stage_tree(
                 dirs_exist_ok=True,
                 ignore=ignore,
             )
-            queue += refs(current)
         elif current.is_file():
             place(current).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(current, place(current))
@@ -707,7 +713,7 @@ def run_cmd(
 _RETRY_STATUSES = frozenset({408, 429})
 
 
-def _status_is_final(code: int) -> bool:
+def status_is_final(code: int) -> bool:
     """Whether asking again cannot change an HTTP error status."""
     return code < 500 and code not in _RETRY_STATUSES
 
@@ -739,7 +745,7 @@ _CURL_HTTP_ERROR = 22
 _CURL_TIMED_OUT = 28
 # The protocols a fetch and its redirects may use.
 _CURL_PROTOCOLS = "=https"
-# scalo's strong profile is TLS 1.3 only. These hosts serve TLS 1.2 at most.
+# These hosts serve TLS 1.2 at most.
 TLS12_ONLY_HOSTS = frozenset({"apt.llvm.org"})
 
 
@@ -795,7 +801,7 @@ def _curl_retryable(result: subprocess.CompletedProcess[str]) -> bool:
     status = (result.stdout or "").strip()
     if result.returncode != _CURL_HTTP_ERROR or not status.isdigit():
         return True
-    return not _status_is_final(int(status))
+    return not status_is_final(int(status))
 
 
 def curl_fetch(
@@ -961,6 +967,7 @@ def download_to_file(
     *,
     max_time: int = _CURL_MAX_TIME,
     extra: Sequence[str] = (),
+    has_fallback: bool = False,
 ) -> bool:
     """Fetch a release artefact into ``dest`` without reading it into memory.
 
@@ -974,19 +981,22 @@ def download_to_file(
         max_time: Seconds one attempt may take in all, for an asset the default
             cannot move.
         extra: More curl options, such as a ``-H`` header.
+        has_fallback: The caller has another source, so a failure is logged as
+            info and leaves no error annotation on a run that passes.
 
     Returns:
         True when ``dest`` holds a non-empty body, else False after logging why.
 
     """
+    report = info if has_fallback else error
     try:
         result = curl_fetch(url, dest, max_time=max_time, extra=extra)
     except OSError as exc:
-        error(f"Failed to download {name} ({exc})")
+        report(f"Failed to download {name} ({exc})")
         return False
     if result.returncode == 0 and dest.is_file() and dest.stat().st_size > 0:
         return True
-    error(f"Failed to download {name} (curl exit {result.returncode})")
+    report(f"Failed to download {name} (curl exit {result.returncode})")
     with contextlib.suppress(OSError):
         dest.unlink(missing_ok=True)
     return False
@@ -1000,7 +1010,9 @@ URL_ERRORS = (OSError, http.client.HTTPException)
 
 
 def _url_read_once(request: urllib.request.Request, timeout: float) -> bytes:
-    with urllib.request.urlopen(request, timeout=timeout) as resp:  # noqa: S310  # nosec B310  # nosemgrep: dynamic-urllib-use-detected -- callers pass fixed https URLs
+    with urllib.request.urlopen(  # noqa: S310  # nosemgrep: dynamic-urllib-use-detected -- callers pass fixed https URLs
+        request, timeout=timeout, context=web_context()
+    ) as resp:
         return resp.read()
 
 
@@ -1038,7 +1050,7 @@ def url_read(
         try:
             return _url_read_once(request, timeout)
         except urllib.error.HTTPError as exc:
-            if _status_is_final(exc.code):
+            if status_is_final(exc.code):
                 raise
             exc.close()
             reason = f"HTTP {exc.code}"

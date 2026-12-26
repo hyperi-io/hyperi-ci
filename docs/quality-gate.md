@@ -70,6 +70,8 @@ A tool may also fail the stage with **zero findings** when it cannot do its job,
 
 `quality.rust.clippy_examples` lints example targets (`cargo clippy --examples`) with the relaxations tests get. It ships `warn`, never runs above `clippy`'s mode, and is skipped when no package has an example.
 
+`quality.rust.clippy_beta: warn` runs clippy a second time on beta Rust, to show the next stable's lints before they fail a pull request. It ships `disabled` and never fails the stage. It runs only on a scheduled run whose Quality job is on a free GitHub runner (a public repo on a plain label such as `ubuntu-24.04`), and any other run logs why it was skipped. The repo's own `ci.yml` needs a `schedule:` trigger.
+
 A `bench:` gungraun package that the workspace's `default-members` leaves out gets its own clippy pass on Linux (`cargo clippy --all-targets -p <package>`), with the source's features and the relaxations tests get. A bare cargo command never reaches it otherwise.
 
 `quality.rust.cargo_lock` runs `cargo metadata --locked` for every tracked `Cargo.lock`, nested ones included, before any other cargo command can rewrite one. CI builds without `--locked`, so a lock left stale by a version bump stays green there and breaks anyone who builds with `--locked`, such as `cargo install` or `maturin build --locked`. It ships `warn`. Fix a finding by running `cargo metadata` beside the lock and committing the rewritten file.
@@ -159,8 +161,10 @@ A tool that is not installed and has no `uv`/`uvx` fallback:
 
 - **In CI** (`CI` env set): a `blocking` tool FAILS - every tool must be
   present, and a silent skip would mask a coverage gap.
-- **Locally**: it warn-skips and carries on, so `hyperi-ci check` still runs
-  whatever IS installed and tells you what it skipped.
+- **Locally**: it warn-skips and carries on, and `hyperi-ci check` ends by naming
+  every check it could not run.
+
+On Linux x86_64 and arm64, a missing release binary (gitleaks, actionlint, hadolint, lychee, the k8s linters, tofu) is fetched at its pin into the hyperi-ci cache, locally as in CI. macOS and Windows use the install line in the message.
 
 This matches the gitleaks stage's existing behaviour (`is_ci()` in
 `src/hyperi_ci/common.py`).
@@ -171,7 +175,7 @@ A missing tool gets a message that says what to do. A single registry (`src/hype
 
 A tool on PATH at a version other than `versions.yaml` gives a local result CI would not.
 
-- **semgrep and the Python tools** (vulture, ty, pip-audit) run the pin through `uvx` / `uv run --with` whenever `uv` is installed, whatever is on PATH. Without `uv` the PATH copy runs, with a warning naming the pin.
+- **semgrep and the Python tools** (ruff, ty, vulture, pip-audit) run the pin through `uvx` / `uv run --with` whenever `uv` is installed, whatever is on PATH. ruff and ty take the version `uv.lock` holds, where it holds one. Without `uv` the PATH copy runs, with a warning naming the pin.
 - ty runs at the version the project's `uv.lock` locks, where it locks one.
 - pip-audit audits the pins in `uv.lock` (`uv export`, then `uvx pip-audit -r`), so an advisory against its own dependencies cannot fail a project that does not use them. A repo with no `uv.lock` is audited as its `.venv` plus pip-audit's dependencies.
 - **cargo-hack** is installed at the pin with `cargo install --locked --version`, and a different version is reinstalled over it.

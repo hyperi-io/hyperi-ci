@@ -72,22 +72,31 @@ _PROJECT_PYTHON = [
     "--no-sync",
     "python",
     "-c",
-    "import sys; print(sys.executable)",
+    "import platform, sys; print(sys.executable); print(platform.python_version())",
 ]
 
 
-def runtime_packages(export_text: str) -> tuple[dict[str, str], list[str]]:
+def runtime_packages(
+    export_text: str, python_version: str
+) -> tuple[dict[str, str], list[str]]:
     """Return the pins a ``uv export`` installs here, and those it does not.
 
     Args:
         export_text: requirements.txt text with ``name==version`` lines.
+        python_version: Full version of the project's Python. A marker read
+            against hyperi-ci's own Python picks the wrong pin of a package
+            the lock forks by version.
 
     Returns:
         Canonical name to version for every requirement this platform installs
-        (empty for a git or URL reference), and the names whose environment
-        marker excludes this platform.
+        (empty for a git or URL reference), and the names no line installs
+        here.
 
     """
+    environment = {
+        "python_full_version": python_version,
+        "python_version": ".".join(python_version.split(".")[:2]),
+    }
     pins: dict[str, str] = {}
     elsewhere: list[str] = []
     for line in export_text.splitlines():
@@ -99,13 +108,14 @@ def runtime_packages(export_text: str) -> tuple[dict[str, str], list[str]]:
         except InvalidRequirement:
             continue
         name = canonicalize_name(requirement.name)
-        if requirement.marker is not None and not requirement.marker.evaluate():
+        marker = requirement.marker
+        if marker is not None and not marker.evaluate(environment):
             elsewhere.append(name)
             continue
         # A git or URL reference has no `==` pin, and it still ships.
         versions = [s.version for s in requirement.specifier if s.operator == "=="]
         pins[name] = versions[0] if versions else ""
-    return pins, elsewhere
+    return pins, [name for name in dict.fromkeys(elsewhere) if name not in pins]
 
 
 def declared_licence(record: Mapping[str, Any]) -> str:
@@ -255,16 +265,17 @@ def run_gate(config: CIConfig, mode: str | None = None) -> bool:
     if exported.returncode != 0:
         emit_tool_output("uv export", exported.stderr)
         return fail("  dep licences: could not export uv.lock, nothing checked", mode)
-    runtime, elsewhere = runtime_packages(exported.stdout)
-    if elsewhere:
-        info(f"  dep licences: not installed on this platform: {', '.join(elsewhere)}")
-
     # `uv run` resolves the project's own environment, where `uv python find`
     # follows an inherited VIRTUAL_ENV.
     found = run_cmd(_PROJECT_PYTHON, check=False, capture=True)
-    python = found.stdout.strip()
-    if found.returncode != 0 or not python:
+    interpreter = found.stdout.splitlines()
+    if found.returncode != 0 or len(interpreter) != 2:
         return fail("  dep licences: no project interpreter, nothing checked", mode)
+    python, python_version = interpreter
+
+    runtime, elsewhere = runtime_packages(exported.stdout, python_version)
+    if elsewhere:
+        info(f"  dep licences: not installed on this platform: {', '.join(elsewhere)}")
 
     with tempfile.TemporaryDirectory(prefix="hyperi-ci-licences-") as tmp:
         output = Path(tmp) / "licences.json"

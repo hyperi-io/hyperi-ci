@@ -127,12 +127,19 @@ def _build(repo: Path, before: str, after: str, out: Path, **kwargs: bool) -> in
 def test_reuse_records_the_saved_reading_and_fails_without_one(
     repo: Path, tmp_path: Path
 ) -> None:
-    rev = _commit(repo, {"W1/a": 100.0}, ["W1/a"])
+    rev = _commit(repo, {"W1/a": 100.0}, ["W1/a"], observed={"W1/a": [_cpu(412)]})
     out = tmp_path / "bundle"
     assert _build(repo, rev, rev, out) == 0
     assert br.reuse(out, repeats=1)[0] == 0
     (reads,) = (out / br.READS_DIR).glob("*.json")
-    assert json.loads(reads.read_text(encoding="utf-8"))["load_1m"] == 0.05
+    text = reads.read_text(encoding="utf-8")
+    log = json.loads(text)
+    assert log["load_1m"] == 0.05
+    # Public repos commit this file, so it has the host's id and never its name.
+    assert [r["host"] for r in log["reads"]] == [
+        {**_HOST, "hostname": br.host_id(_HOST["hostname"])}
+    ] * 4
+    assert _HOST["hostname"] not in text
     (out / bl.LOAD_FILE).unlink()
     assert br.reuse(out, repeats=1) == (1, "")
 
@@ -488,7 +495,7 @@ def test_a_steady_source_needs_equal_fixtures_and_trees(
 
 _NEW = "new baseline, owner's disposition"
 _VIEWS = "view ids differ, owner's disposition"
-_HOST = {"hostname": "bench", "cpu_model": "i7-1255U", "kernel": "7.0.0"}
+_HOST = {"hostname": "bench.example.net", "cpu_model": "i7-1255U", "kernel": "7.0.0"}
 
 
 @pytest.mark.parametrize(
@@ -1257,6 +1264,176 @@ def test_a_harness_older_than_cpus_never_asks_for_a_rerun(
     assert {
         arm: (table[arm]["status"], table[arm]["verdict"] or "") for arm in arms
     } == rows
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "row", "status", "verdict"),
+    [
+        pytest.param(
+            False, False, {}, " (short read: CPU-time void)", "pass", id="both"
+        ),
+        pytest.param(
+            None,
+            False,
+            {},
+            "",
+            "inconclusive (a read under 200 ticks on after, raise N to span 400;"
+            " sibling busy on after, rerun)",
+            id="one-side-says-nothing",
+        ),
+        pytest.param(
+            False,
+            False,
+            {"metric": "task-clock"},
+            "",
+            "inconclusive (a read under 200 ticks on after, raise N to span 400;"
+            " sibling busy on after, rerun)",
+            id="cpu-time",
+        ),
+    ],
+)
+def test_a_short_busy_read_voids_only_an_insensitive_arms_cpu_time(
+    repo: Path,
+    tmp_path: Path,
+    before: bool | None,
+    after: bool,
+    row: dict[str, str],
+    status: str,
+    verdict: str,
+) -> None:
+    def side(sensitive: bool | None, cpus: list) -> str:
+        said = {} if sensitive is None else {"interference_sensitive": sensitive}
+        extra = {"W1/a": {**row, **said}}
+        observed = {"W1/a": cpus}
+        return _commit(repo, {"W1/a": 100.0}, ["W1/a"], extra=extra, observed=observed)
+
+    old, new = side(before, _QUIET), side(after, [_cpu(150, busy=9)])
+    out = tmp_path / "bundle"
+    assert _build(repo, old, new, out) == 0
+    rc, text = br.reuse(out, repeats=1)
+    assert rc == 0
+    got = _table(text)["W1/a"]
+    assert (got["status"], got["verdict"]) == (f"ok{status}", verdict)
+
+
+_UNCONFIRMED = " (not confirmed by the whole arm, owner's disposition)"
+
+
+@pytest.mark.parametrize(
+    ("net", "whole", "verdict"),
+    [
+        pytest.param(("-9", "win"), ("-3", "win"), "win", id="win-confirmed"),
+        pytest.param(
+            ("-9", "win"),
+            ("-1", "pass"),
+            "pass (net win not confirmed by the whole arm)",
+            id="win-inside-the-whole-arms-floor",
+        ),
+        pytest.param(
+            ("-9", "win"),
+            ("6", "rework"),
+            "rework (net win not confirmed by the whole arm)",
+            id="win-the-other-way",
+        ),
+        pytest.param(
+            ("-9", "win"),
+            ("-3", br.RECHECK_NEUTRAL),
+            f"{br.RECHECK_NEUTRAL} (net win not confirmed by the whole arm)",
+            id="win-the-recheck-took-back",
+        ),
+        pytest.param(("9", "rework"), ("3", "pass"), "rework", id="rework-confirmed"),
+        pytest.param(
+            ("9", "rework"), ("1", "pass"), f"rework{_UNCONFIRMED}", id="rework-alone"
+        ),
+        pytest.param(
+            ("3", "owner's call"),
+            ("-3", "win"),
+            f"owner's call{_UNCONFIRMED}",
+            id="regression-the-other-way",
+        ),
+        pytest.param(("1", "pass"), ("-3", "win"), "pass", id="pass-needs-no-support"),
+        pytest.param(("-9", br.SPLIT), ("1", "pass"), br.SPLIT, id="inconclusive"),
+    ],
+)
+def test_a_net_change_needs_the_whole_arm_to_move_with_it(
+    net: tuple[str, str], whole: tuple[str, str], verdict: str
+) -> None:
+    line = {"delta_pct": net[0], "verdict": net[1]}
+    floors = {"noise_floor": "0.5", "build_floor": "2.0"}
+    br.confirm_net(line, {"delta_pct": whole[0], "verdict": whole[1], **floors})
+    assert line["verdict"] == verdict
+
+
+def test_the_table_applies_the_net_and_build_rules(repo: Path, tmp_path: Path) -> None:
+    arms = ["W1/a", "W1/sink"]
+    extra = {"W1/a": {"sink_arm": "W1/sink"}}
+    before = _commit(repo, {"W1/a": 300.0, "W1/sink": 200.0}, arms, extra=extra)
+    (repo / ".cargo").mkdir()
+    (repo / ".cargo" / "config.toml").write_text(
+        "[profile.release]\nlto = 'fat'\n", encoding="utf-8"
+    )
+    # The cheaper sink alone moves the net from 100 to 110.
+    after = _commit(repo, {"W1/a": 300.0, "W1/sink": 190.0}, arms, extra=extra)
+    out = tmp_path / "bundle"
+    assert _build(repo, before, after, out) == 0
+    rc, text = br.reuse(out, repeats=1)
+    assert rc == 0
+    built = " (profile differs, owner's disposition)"
+    assert _table(text)["W1/a"]["verdict"] == f"pass{built}"
+    assert _table(text, "net")["W1/a"]["verdict"] == f"rework{_UNCONFIRMED}{built}"
+
+
+def test_a_net_win_with_other_view_ids_stays_the_owners() -> None:
+    line = {"delta_pct": "-9", "verdict": "win (x)", "view_id_before": "v1"}
+    br.confirm_net(line, {"delta_pct": "1", "verdict": "pass"})
+    assert line["verdict"] == "win (x)"
+
+
+@pytest.mark.parametrize(
+    ("change", "note"),
+    [
+        pytest.param({}, "", id="same-build"),
+        pytest.param({"rustc": "rustc 1.101.0"}, "rustc differs", id="rustc"),
+        pytest.param(
+            {"config_rustflags": {"build": ["-O"]}}, "RUSTFLAGS differ", id="rustflags"
+        ),
+        pytest.param({"profile_settings": {"lto": "fat"}}, "profile differs", id="lto"),
+        pytest.param({"cargo_lock": "beef"}, "", id="a-lockfile-is-recorded-apart"),
+        pytest.param({"features": "f2"}, "features differ", id="features"),
+        pytest.param(
+            {"rustc": "rustc 1.101.0", "features": "f2"},
+            "rustc and features differ",
+            id="two-facts",
+        ),
+    ],
+)
+def test_a_different_build_goes_to_the_owner_by_name(change: dict, note: str) -> None:
+    same = {"rustc": "rustc 1.100.1", "rustflags": "", "profile": "release"}
+    after = {**same, **{k: v for k, v in change.items() if k != "features"}}
+    manifests = {
+        "before": {"provenance": same, "feature_digests": {"instr": "f1"}},
+        "after": {
+            "provenance": after,
+            "feature_digests": {"instr": change.get("features", "f1")},
+        },
+    }
+    line = {"delta_pct": "-9", "verdict": "win"}
+    br.note_facts(line, br.differing_facts(manifests, "instr"))
+    assert line["verdict"] == (f"win ({note}, owner's disposition)" if note else "win")
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        pytest.param({"delta_pct": "1", "verdict": br.SPLIT}, id="inconclusive"),
+        pytest.param({"delta_pct": "1", "verdict": br.RESCHEDULED}, id="new-baseline"),
+        pytest.param({"verdict": ""}, id="not-compared"),
+    ],
+)
+def test_a_row_with_no_verdict_names_no_build_fact(line: dict[str, str]) -> None:
+    before = line["verdict"]
+    br.note_facts(line, ["rustc"])
+    assert line["verdict"] == before
 
 
 @pytest.mark.parametrize(
@@ -2461,6 +2638,10 @@ fake = json.loads((side / "fake.json").read_text())
 pattern = os.environ.get("GUNGRAUN_FILTER", "")
 with open(side / "calls.log", "a") as log:
     log.write(pattern + "\\n")
+with open(side / "seen.log", "a") as log:
+    log.write(json.dumps([sys.argv, sorted(os.environ.items())]) + "\\n")
+if fake.get("exit"):
+    sys.exit(fake["exit"])
 call = len((side / "calls.log").read_text().splitlines())
 keys = {"W1/a": "instr::app::f::a", "W1/c": "instr::app::f::c"}
 wanted = pattern.replace("\\\\", "")
@@ -2754,6 +2935,39 @@ def test_a_raised_p_reads_both_sides_again_at_it(tmp_path: Path) -> None:
     assert runs.ticks["after"]["W1/c"] == [[_cpu(450, busy=3)]] * 2
 
 
+def test_every_side_sees_the_same_command_and_environment(tmp_path: Path) -> None:
+    sides = (*br.SIDES, *br.FLOOR_SIDES, *br.RECHECK_SIDES)
+    for name in sides:
+        _cold_side(tmp_path, name, ticks=400)
+    br._run_all(tmp_path, sides, 1, sides)
+    seen = {
+        name: (tmp_path / name / "seen.log").read_text(encoding="utf-8")
+        for name in sides
+    }
+    assert len(set(seen.values())) == 1
+    assert str(tmp_path / bb.RUN_DIR / "bin" / "app") in seen["before"]
+
+
+def test_a_failed_side_goes_back_and_is_named(tmp_path: Path) -> None:
+    for name in br.SIDES:
+        _cold_side(tmp_path, name, ticks=400, exit=3 if name == "after" else 0)
+    with pytest.raises(br.ReuseError, match=r"^after/app: gungraun exited 3$"):
+        br._run_all(tmp_path, br.SIDES, 1)
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["after", "before"]
+
+
+def test_reuse_moves_back_the_side_a_killed_run_left(
+    repo: Path, tmp_path: Path
+) -> None:
+    rev = _commit(repo, {"W1/a": 100.0}, ["W1/a"])
+    out = tmp_path / "bundle"
+    assert _build(repo, rev, rev, out) == 0
+    (out / "after").rename(out / bb.RUN_DIR)
+    assert br.reuse(out, repeats=1)[0] == 0
+    assert (out / "after" / bb.MANIFEST).is_file()
+    assert not (out / bb.RUN_DIR).exists()
+
+
 _FLOOR_WARNING = (
     "::warning title=hyperi-ci bench below floor::W1/c is below the floor:"
     f" {br.COLD_SHORT}, so it has no reading (drop it or move it to a warm arm)"
@@ -2953,6 +3167,20 @@ def _proof_side(side: Path, **fake: object) -> None:
 _NO_READING = "no setup proof reading: "
 
 
+_BENCH_ID = br.host_id("bench")
+
+
+@pytest.mark.parametrize(
+    ("hostname", "expected"),
+    [
+        pytest.param("bench", "host-3742c0cf", id="stable-across-releases"),
+        pytest.param("", "", id="unreadable-stays-empty"),
+    ],
+)
+def test_a_host_id(hostname: str, expected: str) -> None:
+    assert br.host_id(hostname) == expected
+
+
 def _floors(host: str, bare: int, burnt: int) -> dict:
     return {"counter_floor": {host: bare}, "burnt_floor": {host: burnt}}
 
@@ -2962,19 +3190,19 @@ def _floors(host: str, bare: int, burnt: int) -> dict:
     [
         pytest.param(
             {"counts": {"bare": 500, "burnt": 500}, "hostname": "bench"},
-            _floors("bench", 500, 500),
+            _floors(_BENCH_ID, 500, 500),
             "",
             id="burnt-equals-bare",
         ),
         pytest.param(
             {"counts": {"bare": 500, "burnt": 900}, "hostname": "bench"},
-            _floors("bench", 500, 900),
+            _floors(_BENCH_ID, 500, 900),
             "",
             id="burnt-differs-still-reads",
         ),
         pytest.param(
             {"counts": {"bare": 500, "burnt": 500}},
-            _floors(socket.gethostname(), 500, 500),
+            _floors(br.host_id("this-machine"), 500, 500),
             "",
             id="no-hostname-takes-this-machine",
         ),
@@ -3017,6 +3245,8 @@ def test_the_setup_proof_reads_the_counter_floor(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake: dict, floor: dict, why: str
 ) -> None:
     monkeypatch.delenv("BENCH_FIXTURES", raising=False)
+    # A cloud host can be renamed on first boot, between collection and this test.
+    monkeypatch.setattr(socket, "gethostname", lambda: "this-machine")
     side = tmp_path / "after"
     _proof_side(side, **fake)
     assert br.read_proof(side) == (floor, why)
@@ -3035,19 +3265,19 @@ def _harness_lock(*versions: str, name: str = bb.HARNESS) -> str:
         pytest.param(
             {"counts": {"bare": 500, "burnt": 500}},
             None,
-            _floors("bench", 500, 500),
+            _floors(_BENCH_ID, 500, 500),
             id="proof-holds",
         ),
         pytest.param(
             {"counts": {"bare": 500, "burnt": 756}},
             None,
-            _floors("bench", 500, 756),
+            _floors(_BENCH_ID, 500, 756),
             id="gap-at-the-tolerance-holds",
         ),
         pytest.param(
             {"counts": {"bare": 500, "burnt": 757}},
             "inconclusive (unconfirmed: no setup proof reading:"
-            " burnt 757, bare 500 on bench, 257 apart, over 256)",
+            f" burnt 757, bare 500 on {_BENCH_ID}, 257 apart, over 256)",
             {},
             id="gap-past-the-tolerance-voids-every-verdict-and-records-no-floor",
         ),

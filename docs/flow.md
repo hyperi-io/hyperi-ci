@@ -128,7 +128,7 @@ Rule: shared pieces must help the SME, never hobble them. Anything needing a per
 
 Everything goes to the OSS registry stack, through one destination map (`CIConfig.publish_destinations()` in `config.py`). The config namespace is `release:`. A `publish:` block still works: it folds into `release:` at load time and each moved key is named in a warning.
 
-The legacy `release.target` field (`internal` / `oss` / `both`) and the `publish-target` workflow input are read by nothing. The field warns until it is deleted. The input stays declared, because GitHub fails a caller that passes an undeclared input.
+The legacy `release.target` field (`internal` / `oss` / `both`) and the `publish-target` workflow input are read by nothing. The field warns until it is deleted. A config that still sets the old `destinations_oss` map fails, because ignoring it would publish to every destination it switched off: move its entries to `release.destinations`. The input stays declared, because GitHub fails a caller that passes an undeclared input.
 
 ```mermaid
 flowchart LR

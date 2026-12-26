@@ -73,7 +73,7 @@ def pegged_version(root: Path) -> str | None:
 def floor_from_specifier(spec: str) -> str | None:
     """Return the lowest version a ``requires-python`` specifier allows, or None.
 
-    The lowest of several lower bounds wins: the oldest interpreter promised.
+    Every clause must hold, so the highest of several lower bounds wins.
 
     Args:
         spec: A PEP 440 specifier set, such as ``">=3.12,<4.0"``, as PyPI
@@ -86,15 +86,14 @@ def floor_from_specifier(spec: str) -> str | None:
     bounds = [(int(a), int(b)) for a, b in _LOWER_BOUND_RE.findall(spec)]
     if not bounds:
         return None
-    major, minor = min(bounds)
+    major, minor = max(bounds)
     return _as_major_minor(str(major), str(minor))
 
 
 def requires_python_floor(root: Path) -> str | None:
     """Return the lowest version ``requires-python`` allows, or None.
 
-    The lowest of several lower bounds wins: the oldest interpreter promised,
-    which a CI run has to prove.
+    It is the oldest interpreter promised, which a CI run has to prove.
     """
     path = root / "pyproject.toml"
     try:

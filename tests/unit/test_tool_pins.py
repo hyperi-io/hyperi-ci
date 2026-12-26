@@ -258,14 +258,25 @@ class TestPinDriftWarning:
         monkeypatch.setattr(tools, "warn", said.append)
         return said, box
 
+    @pytest.mark.parametrize(
+        ("in_ci", "level"),
+        [
+            pytest.param(False, "warn", id="local"),
+            pytest.param(True, "info", id="ci-pin-ahead-of-the-release"),
+        ],
+    )
     def test_a_different_version_is_named_with_the_pin(
-        self, monkeypatch: pytest.MonkeyPatch
+        self, monkeypatch: pytest.MonkeyPatch, in_ci: bool, level: str
     ) -> None:
-        said, _ = self._drift(monkeypatch, {"cargo-deny": "cargo-deny 0.19.0"})
+        self._drift(monkeypatch, {"cargo-deny": "cargo-deny 0.19.0"})
+        said: list[tuple[str, str]] = []
+        for name in ("warn", "info"):
+            monkeypatch.setattr(tools, name, lambda m, n=name: said.append((n, m)))
+        monkeypatch.setattr(tools, "is_ci", lambda: in_ci)
         tools.warn_on_pin_drift("cargo-deny")
-        assert len(said) == 1, said
-        assert "cargo-deny 0.19.0" in said[0]
-        assert tool_version("cargo-deny") in said[0]
+        assert [name for name, _ in said] == [level]
+        assert "cargo-deny 0.19.0" in said[0][1]
+        assert tool_version("cargo-deny") in said[0][1]
 
     def test_the_pinned_version_is_quiet(self, monkeypatch: pytest.MonkeyPatch) -> None:
         pin = tool_version("cargo-audit").removeprefix("v")

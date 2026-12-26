@@ -252,11 +252,22 @@ def missing_tool_notice(
 
 # Checks that could not run, or were turned off, in this process, oldest first.
 _NOT_RUN: list[str] = []
+_TURNED_OFF: set[str] = set()
 
 
-def note_not_run(name: str) -> None:
-    """Record that the check ``name`` did not run, for a summary to report."""
+def note_not_run(name: str, *, turned_off: bool = False) -> None:
+    """Record that the check ``name`` did not run, for a summary to report.
+
+    ``turned_off`` marks a check the config disabled, which CI skips too.
+    """
     _NOT_RUN.append(name)
+    if turned_off:
+        _TURNED_OFF.add(name)
+
+
+def could_not_run() -> list[str]:
+    """Return each check this machine could not run, once, oldest first."""
+    return [name for name in dict.fromkeys(_NOT_RUN) if name not in _TURNED_OFF]
 
 
 def not_run() -> list[str]:
@@ -344,7 +355,9 @@ def warn_on_pin_drift(name: str) -> None:
     """Warn when the ``name`` on PATH is not the version ``versions.yaml`` pins.
 
     CI installs and asserts the pin, but a local run uses whatever is on PATH.
-    An absent tool is the missing-tool path's business and stays quiet here.
+    CI's pin comes from main and can be ahead of this release's, so there a
+    difference is logged as info. An absent tool is the missing-tool path's
+    business and stays quiet here.
     """
     exe = shutil.which(name)
     if exe is None:
@@ -354,8 +367,10 @@ def warn_on_pin_drift(name: str) -> None:
     if output is None:
         warn(f"  {name}: could not read the version of {exe} -- hyperi-ci pins {pin}")
         return
-    if not matches_pin(pin, output):
-        warn(
-            f"  {name}: {exe} reports '{output.splitlines()[0]}' but hyperi-ci "
-            f"pins {pin}, so this result can differ from CI's"
-        )
+    if matches_pin(pin, output):
+        return
+    found = f"  {name}: {exe} reports '{output.splitlines()[0]}'"
+    if is_ci():
+        info(f"{found}, the workflow's own pin, and this hyperi-ci pins {pin}")
+    else:
+        warn(f"{found} but hyperi-ci pins {pin}, so this result can differ from CI's")

@@ -75,11 +75,11 @@ tools:
       x64: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
       arm64: e4a487ee7ccd7d3a7f7ec08657610aa3606637dab924210b3aee62570fb4b080
   hadolint:
-    version: v2.15.1
+    version: "v2.16.1"
     repo: hadolint/hadolint
     sha256:
-      x86_64: c7187db94eeeeca956519a6af171adc31453941a1e777961f6e680f697c8c507
-      arm64: f6198ef8090f404dbb771abfee086eb8c48ac177f30da7fd3510aca35b344b5d
+      x86_64: a61d39d96e6567f80066a978f37374116392ebae7024f1e09130eb1c96402244
+      arm64: 1456de767eff1cdd566a4a2f73d600f98d9f7af7e010212de98b40a02e02802e
   kubeconform:
     version: v0.8.0
     repo: yannh/kubeconform
@@ -144,6 +144,13 @@ tools:
     version: "0.19.0"
     npm: katex
     lockfile: src/hyperi_ci/config/node-tools/package-lock.json
+  # linkedom's htmlparser2 10 takes domutils ^3.2.2, and no 3.x has the fix for its
+  # six nested-document advisories (fixed in 4.1.0). Drop this entry once linkedom
+  # takes an htmlparser2 on domutils 4.
+  domutils:
+    version: 4.1.2
+    npm: domutils
+    lockfile: src/hyperi_ci/config/node-tools/package-lock.json
   kube-linter:
     version: v0.8.3
     repo: stackrox/kube-linter
@@ -164,12 +171,12 @@ tools:
       amd64: fb7dab19a8bd9bbe5c3189f09d4b7ee1820c9553a23bac202648a56efd2f6ee8
       arm64: 983d22fbad9724514e3fcc6acc83b5fa64c5ffa6b0d9f510028f22c1b223ff81
   golangci-lint:
-    version: "v2.15.0"
+    version: "v2.16.0"
     repo: golangci/golangci-lint
     pin: .github/actions/setup-go-tools/action.yml
     sha256:
-      amd64: 9b7fe6a6bf6334b98decf8d86b11415ea7889afdabdd1959fdce23af2a9ebcea
-      arm64: b4d8f17068b35ee6060cc2f69a16fb48740d706fbba81661c318649c114a6998
+      amd64: 9bb2f6f4a1d527a30f4dbf185efcb6435e86578f3bef62eb0a476467ca15e758
+      arm64: 528fd13315d32c624407cbd1f8e0193cbb469c3911ff5c998fbc5a40091e1066
   gosec:
     version: "v2.30.0"
     repo: securego/gosec
@@ -186,7 +193,7 @@ tools:
   # this pin current across four minors. The tags carry the truth; each one's
   # date comes from the commit it points at.
   govulncheck:
-    version: "v1.10.0"
+    version: "v1.11.0"
     repo: golang/vuln
     release_source: tags
     pin: .github/actions/setup-go-tools/action.yml
@@ -210,12 +217,12 @@ tools:
   # Upstream tags have NO leading `v` - keep it that way, the download URL is
   # built from this string verbatim.
   cargo-deny:
-    version: "0.22.2"
+    version: "0.22.3"
     repo: EmbarkStudios/cargo-deny
     pin: .github/actions/setup-rust-tools/action.yml
     sha256:
-      amd64: 9f831cfb5d03a5093c0810091a7bd3b5e4724a1288cbe5718d8ce8cef2590adf
-      arm64: e35a08517fd126a360361b316af76fbbbb55e608ce765010a9b5a537851b80fd
+      amd64: f035cdae94653ba549241b4ef9e442b35649e9f7f5c1ee462381571763a9ff8c
+      arm64: 7058ed596d0c395c793f8b9da2a5f9c1701bcf80988bead0e3774b30fc15b68d
   # Fetched by a composite action like the tools above, but for the TEST job
   # rather than quality. Nothing else puts a pinned nextest on the Test
   # runner's PATH, so without this the runner the job resolves depends on what
@@ -249,13 +256,13 @@ tools:
   # Publishes no checksum file, so these digests rest on our own download.
   # Binary sits at the tarball root, so the install strips no component.
   cargo-llvm-cov:
-    version: "v0.9.2"
+    version: "v0.9.4"
     repo: taiki-e/cargo-llvm-cov
     pin: .github/actions/setup-nextest/action.yml
     sha256:
       # musl on both arches, static, same as cargo-nextest alongside it.
-      amd64: 8d863ab2df1fb53d4f41052b3fa4627ac003d00c46a6388ce037d17472c504ef
-      arm64: dab1bfd1f25f7fcd3d6fc6abf9d71b40217a7a103e1da88c1a23111960aa4a40
+      amd64: bbb821cd0a04d712d80a667724b86139373fdf534e51cdbf158ece6d90613267
+      arm64: b167ba9b715c7d250583b39e7f5c69ede91e68eafe0d40d2b447b13bb4278505
   # Public-API break detector for library crates (issue #186). Prebuilt gnu
   # binaries, so no `cargo install` on the release path. Unlike the other three
   # cargo tools here the tarball has no directory nesting - the binary is at
@@ -264,13 +271,13 @@ tools:
   # Publishes no checksum file, so like cargo-audit these digests rest on our
   # own download.
   cargo-semver-checks:
-    version: "v0.51.0"
+    version: "v0.52.0"
     repo: obi1kenobi/cargo-semver-checks
     pin: .github/actions/setup-rust-tools/action.yml
     sha256:
       # gnu on both arches; musl is also published but nothing here needs it.
-      amd64: cacadafaa5cd27ae6d05a74a103266917ebab4c5e43c898360e177d4fbf06a65
-      arm64: 58531fa492d237c71b97d113a6d2a36209d96105956569cd0406aa66226ac928
+      amd64: 3240d156a489369b42e17dddced9cb4bb3e976dc4a84ab1d93e46e47115e0e4b
+      arm64: 86fa1e039a2ae58b440cc13e509c1e0667eee53aa561bb1fc13a0854841c62d4
   # Source-built on the release runner by `cargo install --locked` and then run
   # over the binary we ship, so it is pinned like any other release tool.
   cargo-pgo:
@@ -292,20 +299,19 @@ tools:
   # when the copy found differs. Same spelling as cargo-pgo: the bare version
   # `cargo install` takes, with `tag_prefix` stripping the `v` off the tags.
   cargo-hack:
-    version: "0.6.46"
+    version: "0.6.48"
     repo: taiki-e/cargo-hack
     tag_prefix: v
   # The ARC image bakes it for RUSTC_WRAPPER, and a GitHub-hosted Rust job
   # installs it. Linux is musl, macOS and Windows the `.tar.gz` assets.
   sccache:
-    version: "v0.20.1"
+    version: "v0.21.0"
     repo: mozilla/sccache
     sha256:
-      x86_64: c9f6c5a3ae84d9da0956b28c357a365827bda33f3383647fc0b67484c74a5ea9
-      aarch64: 505324daad5fcbb1a3cab5d57d26ef42baf4d10b236df7de93a008196f1f2230
-      aarch64-apple-darwin: d2658c9a24bab25a24fdc1917cb5b614b7c20a4ce8f363e5303d37b7e699d5ec
-      x86_64-apple-darwin: 9e828824e52e12bd9c164859e893f0fb344cb3811faf7ea708f3c718d108c100
-      x86_64-pc-windows-msvc: d96117e04c04449151a84818596356df7887026809f6fb988817ff76460d1073
+      x86_64: 178e37c0b0d48f8f95f72b6ea9e1f2c1327be93822dc98de36d25c851dc65c80
+      aarch64: 3665b29aa28a6bf40eb13cbc559a0597822d3cf6c868015de1dacd8372266918
+      aarch64-apple-darwin: 64d017986906adbec6cadbae46d3c43ede9ce9a330c5a79fc4f00aaa80abecb1
+      x86_64-pc-windows-msvc: 70c0123db19dca4599c572908846b974c4e1a24525e34a311ce2c6476504ca22
   # The bake runs this rustup-init from static.rust-lang.org/rustup/archive/
   # rather than the sh.rustup.rs script. The toolchains it then installs still
   # track the channels in bootstrap.yaml. Bare-semver tags and no GitHub
@@ -338,10 +344,10 @@ tools:
   # Alpine's static apk for linux_repo.py, from the `alpine` branch. A revision
   # Alpine dropped falls back to the one its signed APKINDEX lists.
   apk-tools-static:
-    version: 3.0.14-r0
+    version: 3.0.15-r0
     alpine: v3.24
     sha256:
-      x86_64: b85a83f15bffe8bf0e273f958342455702812b0c8c6fc6a674e435efc081cb65
+      x86_64: faa51811a01dac892d233192b8e11c56795f93aa97ddf1f7642e93146e358e99
   # sign.py signs GHCR images and SHA256SUMS keyless with it. Digests from
   # upstream's cosign_checksums.txt.
   cosign:
@@ -365,7 +371,7 @@ tools:
   # bare semver on the v2 branch and the repo cuts no GitHub Releases, so
   # `--stable` reads the tags.
   aws-cli:
-    version: "2.42.6"
+    version: "2.43.7"
     repo: aws/aws-cli
     release_source: tags
   # lint-iac fetches these two through native_tools.py on Linux CI when the
@@ -401,12 +407,11 @@ tools:
   # when brew or choco leaves no protoc on PATH. Keyed by the asset's platform
   # spelling, digests from GitHub's recorded asset digests at pin time.
   protoc:
-    version: "v36.2"
+    version: "v37.0"
     repo: protocolbuffers/protobuf
     sha256:
-      win64: f0c128dc0d8492eceece83bb459a4c0e316764b929ffbf1aa416357fd644edd3
-      osx-aarch_64: 9cd98a532c5c5e0c4161314de0225de27e4c8a323917b6ea7b1b714d3ae23466
-      osx-x86_64: 228cc7add4616cc14ca5e80dee83209d44449a7aee95a914ae748fa374efb078
+      win64: 52c6d9c7e3172f1b4fdd4fe4701f6f743acd95a0cb8cbc8d780cf540ce98ec54
+      osx-aarch_64: 72926acc267c6da43ae81b8d1ba099c700a6a453d517e44ee12980f05cd59be5
 
   # Quality tools resolved at JOB TIME through uvx / `uv run --with`. Unpinned,
   # each job took whatever PyPI served that morning, so a bad release could
@@ -415,7 +420,7 @@ tools:
   # reads PyPI's own upload times and applies the same 7-day cooldown. Python
   # reads these through hyperi_ci.versions, so there is no `pin:` and no copy.
   semgrep:
-    version: "1.187.0"
+    version: "1.189.0"
     pypi: semgrep
     # semgrep-core is killed on 3.15 (1.183.0 and 1.187.0 exit 2). Drop this
     # once a release scans clean on runtimes.python.
@@ -429,7 +434,7 @@ tools:
     version: "0.1.19"
     pypi: merrow
   pip-licenses:
-    version: 5.5.5
+    version: "6.0.2"
     pypi: pip-licenses
   license-checker-rseidelsohn:
     version: 5.0.1
@@ -445,8 +450,11 @@ tools:
     version: "2.16"
     pypi: vulture
     pin: .github/workflows/ci.yml
+  ruff:
+    version: "0.17.8"
+    pypi: ruff
   ty:
-    version: "0.0.113"
+    version: "1.4.0"
     pypi: ty
   # Builds a Rust repo's PyO3 bindings. The zig extra brings the ziglang it
   # supports, for manylinux and musllinux wheels.
@@ -454,7 +462,7 @@ tools:
     version: "1.16.0"
     pypi: maturin
   checkov:
-    version: "3.4.11"
+    version: "3.4.15"
     pypi: checkov
     # checkov caps aiodns<4, which holds pycares at 4.x, and pycares 4.x ships
     # no cp315 wheel, so 3.15 builds it from source and fails with no C compiler.
@@ -558,11 +566,11 @@ static_libs:
     url: https://github.com/abseil/abseil-cpp/releases/download/{version}/abseil-cpp-{version}.tar.gz
     sha256: f7e05179df39c45434cad433f5783840bb3788ef322976f9138bc6b72b3a107d
   re2:
-    version: "2025-11-05"
+    version: "2026-12-08"
     repo: google/re2
     tag_prefix: ""
     url: https://github.com/google/re2/releases/download/{version}/re2-{version}.tar.gz
-    sha256: 87f6029d2f6de8aa023654240a03ada90e876ce9a4676e258dd01ea4c26ffd67
+    sha256: d1f900f69d85bf46f5c3245b447d19f1830cc0d965bc8a5554545489d5244e0e
 
 # The Static libs release a Rust build with `build.rust.static_libs` links, and
 # each archive's sha256, matched against the release's .sha256 files and

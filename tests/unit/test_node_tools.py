@@ -15,6 +15,7 @@ npm; the real install runs only where it can, which on CI is every run.
 import json
 import os
 import re
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -22,7 +23,7 @@ import pytest
 import yaml
 
 from hyperi_ci import versions
-from hyperi_ci.common import run_cmd
+from hyperi_ci.common import is_ci, run_cmd
 from hyperi_ci.config import CIConfig
 from hyperi_ci.quality import markdownlint, mermaid_parse, node_tools
 
@@ -285,12 +286,14 @@ class TestCallers:
 
 
 class TestRealInstall:
-    """The real npm tree, run for real. Runs on CI; skips where npm cannot."""
+    """The real npm tree, run for real. On CI with npm it must install."""
 
     @pytest.fixture
     def modules(self) -> Path:
         modules = node_tools.install()
         if modules is None:
+            if is_ci() and shutil.which("npm"):
+                pytest.fail("npm ci did not install the shipped lock")
             pytest.skip("no pinned node-tools install here (off CI, or no npm)")
         return modules
 

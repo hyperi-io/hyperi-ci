@@ -25,9 +25,11 @@ human: [BUSL-1.1, Elastic-2.0, CC-BY-SA-3.0, CC-BY-SA-4.0]
 # code built against the runtime ship under any terms.
 exceptions: [LLVM-exception, GCC-exception-2.0, GCC-exception-3.1, Classpath-exception-2.0]
 
-# HyperI's own packages. Only an override can name one: metadata claiming it
-# stays unknown, so a squatted name cannot pass as ours.
-first_party: [LicenseRef-HyperI]
+# HyperI's own packages. Ok for a crate cargo fetched from a repo under
+# `first_party_repos`, or through an override. Metadata alone claiming one stays
+# unknown, so a squatted name cannot pass as ours.
+first_party: [LicenseRef-HyperI, LicenseRef-BUSL-1.1-HyperI]
+first_party_repos: [github.com/hyperi-io]
 
 # What ships beyond the notice, by SPDX id prefix:
 #   lgpl-texts   the LGPL text and the GPL text it incorporates

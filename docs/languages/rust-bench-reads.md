@@ -4,6 +4,10 @@ What each read of a [bench table](rust-bench.md) run must meet before its arm is
 
 ---
 
+## Run path
+
+Every side is moved to `DIR/running` while it runs, then back. The path a process is given sits in its arguments and environment, and a different one alone can move an instruction count by 2%.
+
 ## Fingerprints
 
 Each arm's `observed` or `result` BENCH_ROW carries a `fingerprint` of the input it read, any JSON scalar compared as text. An arm fails when one side's repeats disagree, or when a side reports none. `--allow-no-fingerprint` passes the last case with a status note, for a repo that doesn't emit one yet.
@@ -20,7 +24,7 @@ The verb compares each arm's `expect`, `state_digest`, `end_state_digest`, `cold
 
 `--equivalent ID=PATH` passes the owner's approval of a new expected digest, with the PR's test that the old and new outputs decode to the same records. When `expect` is the arm's only difference, its whole rows compare and read `output changed: equivalent (<verdict>)`, and `equivalent_test` keeps the path. Its net rows stay incomparable. Any other difference keeps the arm a new baseline, and the status names it after `equivalent not applied:`. A sink arm or a first baseline takes no `--equivalent`.
 
-`host` is an object of `hostname`, `cpu_model` and `kernel`, all strings. A side with no `host` ran in the same job as the other, so it shares that host. An empty part is one the harness couldn't read, and makes the row inconclusive with no rerun, naming the part: `host unreadable (cpu_model) on before`. An observed row with `cpus` but no `host` is malformed and does the same.
+`host` is an object of `hostname`, `cpu_model` and `kernel`, all strings. The verb replaces `hostname` with an id, `host-` and the first 8 hex digits of its SHA-384, before it compares or writes anything. The id is the same on every run, so anyone who guesses a host's name can confirm it. A side with no `host` ran in the same job as the other, so it shares that host. An empty part is one the harness couldn't read, and makes the row inconclusive with no rerun, naming the part: `host unreadable (cpu_model) on before`. An observed row with `cpus` but no `host` is malformed and does the same.
 
 `expect_before` and `expect_after` show both sides' expected digests, and the baseline keeps the AFTER side's in its `expect` column. An older baseline's `digest` column held the run's sum, so it's dropped and `expect` reads empty. `view_id_before` and `view_id_after` show both view ids. A row with no byte view, such as a `command` source, reads `none`, and a Gungraun arm that reports no view id reads empty. When the view ids differ, a net row keeps its verdict with the owner's disposition added, and a whole row reads `not judged`.
 
@@ -32,7 +36,7 @@ A net row's `net_floor` takes each arm's larger floor (noise or build), converts
 
 ## Read ticks
 
-Each read's `observed` row carries `cpus`, one entry a pinned CPU: `cpu`, `interval_ticks` (its ticks across the counted interval), `sibling_cpu` and `sibling_busy_ticks`. Both sibling fields are null with no SMT sibling, which skips the sibling check, and the status says so. Any of these makes the row inconclusive:
+Each read's `observed` row carries `cpus`, one entry a pinned CPU: `cpu`, `interval_ticks` (its ticks across the counted interval), `sibling_cpu` and `sibling_busy_ticks`. Both sibling fields are null with no SMT sibling, which skips the sibling check, and the status says so. Any of these makes the row inconclusive, and [an insensitive arm](#insensitive-arms) skips the first two:
 
 - a read under 200 ticks, so raise N until reads span 400 (a sink-only arm is exempt)
 - a sibling busy past 1% of the read's ticks or 2 ticks, whichever is larger
@@ -41,6 +45,10 @@ Each read's `observed` row carries `cpus`, one entry a pinned CPU: `cpu`, `inter
 A rerun clears that last one only when the harness writes `cpus`. A side where no observed row has them was built with an older harness. An older BEFORE harness leaves that side out of the checks, and its status reads "no tick data". Its instruction rows keep their verdict, and its CPU-time rows read "not judged". An older AFTER harness fails the run until the harness is updated.
 
 A sink-only read under 200 ticks with its sibling busy within that limit makes the net verdict provisional. Rerun that arm once, and it goes to the owner if still provisional. A read with no observed row, such as a `command` source, gets "tick rules not applied" in its status.
+
+## Insensitive arms
+
+An arm whose inventory says `interference_sensitive: false` on both sides keeps its instruction verdict through a short read or a busy sibling, because neither changes what the bench process counts. A short read adds "short read: CPU-time void" to its status. A CPU-time arm gets no exemption, and neither does an arm one side leaves undeclared.
 
 ## Cold arms
 
@@ -52,6 +60,6 @@ A cold arm still under 400 ticks at 200 processes is `below_floor`: no reading, 
 
 ## The setup proof
 
-When the AFTER lockfile resolves the harness, as `bench-harness` (hyperi-io/bench-harness-rs) or its grippo-rs name `grippo-bench-harness`, the bundle builds its `proof` bench too, and each run reads its `setup_only` arms once (`GUNGRAUN_FILTER` `*::setup_only::*`). The reads file records the counts per host, `bare` as `counter_floor` and `burnt` as `burnt_floor`. No row subtracts them, and no fixed limit applies to either. No proof reading (a failed build or run, no proof executable or one failing MD5SUMS, no arm or count, `n` not 1, `burnt` and `bare` more than 256 instructions apart on a host) makes every verdict `inconclusive (unconfirmed: ...)`, records neither count and never rejects the bundle. A gap past 256 prints both counts and the gap as a warning. A repo off the harness prints a warning and its verdicts stand.
+When the AFTER lockfile resolves the harness, as `bench-harness` (hyperi-io/bench-harness-rs) or its grippo-rs name `grippo-bench-harness`, the bundle builds its `proof` bench too, and each run reads its `setup_only` arms once (`GUNGRAUN_FILTER` `*::setup_only::*`). The reads file records the counts per host id, `bare` as `counter_floor` and `burnt` as `burnt_floor`. No row subtracts them, and no fixed limit applies to either. No proof reading (a failed build or run, no proof executable or one failing MD5SUMS, no arm or count, `n` not 1, `burnt` and `bare` more than 256 instructions apart on a host) makes every verdict `inconclusive (unconfirmed: ...)`, records neither count and never rejects the bundle. A gap past 256 prints both counts and the gap as a warning. A repo off the harness prints a warning and its verdicts stand.
 
 An unconfirmed verdict, from no proof reading, gets a `::warning::` annotation naming the arm and why. The run then writes no `performance.tsv`, keeps its reads file and exits 0.

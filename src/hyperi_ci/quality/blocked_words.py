@@ -9,7 +9,8 @@
 The list names customers, so it never sits in a repo. CI reads it from the
 ``HYPERCI_BLOCKED_WORDS`` org secret, a local run from
 ``~/.config/hyperi-ci/blocked-words``. One entry per line or comma, matched
-case-insensitively anywhere in the text. A finding names where, never the word.
+case-insensitively anywhere in the text. A finding names where, never the word,
+and a CI log the public can read gives the count alone.
 A ``quality.ignore`` entry with ``tool: blocked-words`` names a path the file
 scan leaves out, such as third-party test data. Commits and PR text are always
 scanned.
@@ -31,6 +32,8 @@ from hyperi_ci.quality.ignores import for_tool, load_ignores
 TOOL = "blocked-words"
 ENV_VAR = "HYPERCI_BLOCKED_WORDS"
 LOCAL_FILE = CONFIG_DIR / "blocked-words"
+# Printed with a tilde, because a CI log would name the runner's home.
+LOCAL_FILE_SHOWN = "~/.config/hyperi-ci/blocked-words"
 
 
 def parse_words(text: str) -> list[str]:
@@ -110,6 +113,16 @@ def scan_pr_text(payload: dict, words: Sequence[str]) -> list[str]:
     ]
 
 
+def may_show_places(payload: dict) -> bool:
+    """Return True for a local run, or when ``payload`` says the repo is private.
+
+    On a public repo a file and line lead any reader of the log to the word.
+    """
+    if not is_ci():
+        return True
+    return (payload.get("repository") or {}).get("private") is True
+
+
 def run(config: CIConfig, *, root: Path | None = None) -> int:
     """Scan files, commit messages and PR text, and return the exit code.
 
@@ -128,7 +141,7 @@ def run(config: CIConfig, *, root: Path | None = None) -> int:
         # A fork PR gets no secrets, and a caller may not pass this one yet.
         (warn if is_ci() else info)(
             f"  blocked-words: no list ({ENV_VAR} is unset), so no scan ran. "
-            f"Locally, put one entry per line in {LOCAL_FILE}."
+            f"Locally, put one entry per line in {LOCAL_FILE_SHOWN}."
         )
         return 0
 
@@ -138,18 +151,27 @@ def run(config: CIConfig, *, root: Path | None = None) -> int:
         info(f"  blocked-words: {entry.id} not scanned ({entry.reason})")
     # A fork's upstream-sync merge brings history it does not own.
     commits, _resolved = commits_in_range(first_parent=check_fork(root).fork)
+    payload = event_payload()
     hits = [
         *scan_files(words, root, [e.id for e in ignored]),
         *(f"commit {sha}" for sha in scan_messages(commits, words)),
-        *scan_pr_text(event_payload(), words),
+        *scan_pr_text(payload, words),
     ]
     if not hits:
         success(f"  blocked-words: none of {len(words)} words found")
         return 0
 
     emit = warn if mode == "warn" else error
-    for hit in hits:
-        emit(f"  blocked-words: {hit} names a blocked word")
+    if may_show_places(payload):
+        for hit in hits:
+            emit(f"  blocked-words: {hit} names a blocked word")
+    else:
+        emit(
+            "  blocked-words: the places are left out because this log may be "
+            f"public. To see them, put the list in {LOCAL_FILE_SHOWN} and run "
+            "`hyperi-ci check --quick` in a clone. It can't see the PR title or "
+            "body, so read those too."
+        )
     emit(
         f"  blocked-words: {len(hits)} place(s) name a blocked word. Remove it, "
         "and for a commit message reword the commit before it lands."

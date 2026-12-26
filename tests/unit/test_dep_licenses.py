@@ -265,7 +265,8 @@ def test_the_digest_covers_the_whole_table(tmp_path, policy):
     table = tmp_path / "licensing.yaml"
     text = POLICY_PATH.read_text(encoding="utf-8")
     table.write_text(
-        text.replace("first_party: [LicenseRef-HyperI]", ""), encoding="utf-8"
+        text.replace("first_party: [LicenseRef-HyperI, ", "first_party: ["),
+        encoding="utf-8",
     )
     assert load_policy(table).digest != policy.digest
 
@@ -282,6 +283,15 @@ def test_the_digest_covers_the_whole_table(tmp_path, policy):
 def test_overrides_need_name_licence_and_reason(raw):
     with pytest.raises(PolicyError):
         parse_overrides(raw)
+
+
+@pytest.mark.parametrize("word", ["license", "licence"])
+def test_both_spellings_of_an_answer_read(word):
+    entry = {word: "MIT", f"{word}_file": "vendor/LICENSE", "reason": "r"}
+    (override,) = parse_overrides([{"name": "x", **entry}])
+    assert (override.licence, override.licence_file) == ("MIT", "vendor/LICENSE")
+    (copied,) = vendored_licenses.parse_vendored([{"path": "vendor", **entry}])
+    assert copied.licence == "MIT"
 
 
 def test_golden_lgpl_with_no_metadata_asks_and_quotes_the_licence_file(policy):
@@ -480,10 +490,29 @@ def test_runtime_packages_reads_pins_and_sets_aside_other_platforms():
         "Typing_Extensions==4.16.0 ; python_version >= '3.0'\n"
         "gitdep @ git+https://example.invalid/gitdep@abc123\n"
     )
-    pins, elsewhere = runtime_packages(export)
+    pins, elsewhere = runtime_packages(export, "3.15.3")
     # A git or URL reference ships too, and takes its version from the install.
     assert pins == {"anyio": "4.15.1", "typing-extensions": "4.16.0", "gitdep": ""}
     assert elsewhere == ["colorama"]
+
+
+@pytest.mark.parametrize(
+    ("python_version", "pins", "elsewhere"),
+    [
+        ("3.13.9", {"scalo": "2.30.0", "backport": "1.0"}, []),
+        ("3.14.0", {"scalo": "2.31.21"}, ["backport"]),
+        ("3.15.0rc1", {"scalo": "2.31.21"}, ["backport"]),
+    ],
+)
+def test_runtime_packages_reads_markers_for_the_projects_python(
+    python_version, pins, elsewhere
+):
+    export = (
+        "scalo==2.30.0 ; python_full_version < '3.14'\n"
+        "scalo==2.31.21 ; python_full_version >= '3.14'\n"
+        "backport==1.0 ; python_version < '3.14'\n"
+    )
+    assert runtime_packages(export, python_version) == (pins, elsewhere)
 
 
 def test_a_direct_reference_is_judged_with_its_installed_version(policy):
@@ -824,6 +853,53 @@ def test_legacy_slash_crate_licence_reads_as_or(policy, declared, spdx, verdict)
     crate = {"name": "core_detect", "version": "1.0.0", "license": declared}
     (finding,) = rust_licenses.findings_for([crate], policy, [])
     assert (finding.spdx, finding.verdict) == (spdx, verdict)
+
+
+_OURS = "git+https://github.com/hyperi-io/"
+
+
+@pytest.mark.parametrize(
+    ("source", "licence", "rule"),
+    [
+        (f"{_OURS}app?branch=main#1df8", "LicenseRef-BUSL-1.1-HyperI", "first-party"),
+        (f"{_OURS}app.git#1df8", "LicenseRef-HyperI", "first-party"),
+        (
+            "git+ssh://git@github.com/hyperi-io/app#1df8",
+            "LicenseRef-BUSL-1.1-HyperI",
+            "first-party",
+        ),
+        # A fork in the org keeps its own licence's answer.
+        (f"{_OURS}app#1df8", "GPL-3.0-only", "poisons"),
+        (f"{_OURS}app#1df8", "BUSL-1.1", "human"),
+        (f"{_OURS}app#1df8", None, "undeclared"),
+        # Anyone can publish a crate declaring our licence.
+        (
+            "registry+https://github.com/rust-lang/crates.io-index",
+            "LicenseRef-BUSL-1.1-HyperI",
+            "override-only",
+        ),
+        (None, "LicenseRef-BUSL-1.1-HyperI", "override-only"),
+        *(
+            (f"git+{url}#1df8", "LicenseRef-BUSL-1.1-HyperI", "override-only")
+            for url in (
+                "https://github.com/hyperi-io-x/app",
+                "https://github.com/hyperi-io/../x/app",
+                "https://github.com/x/hyperi-io/app",
+                "https://github.com.x.io/hyperi-io/app",
+                "https://x.io/?github.com/hyperi-io/app",
+            )
+        ),
+    ],
+)
+def test_a_crate_is_ours_by_its_source_and_licence(
+    tmp_path, policy, source, licence, rule
+):
+    crate = _crate(tmp_path, "dfe-core", licence) | {"source": source}
+    (finding,) = rust_licenses.findings_for([crate], policy, [])
+    assert finding.rule == rule
+    assert (source is not None and source in finding.evidence) == (
+        rule == "first-party"
+    )
 
 
 def test_rust_notices_carry_crate_licence_and_notice_files(policy, rust_metadata):
