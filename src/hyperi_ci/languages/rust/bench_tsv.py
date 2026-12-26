@@ -46,6 +46,7 @@ COLUMNS = (
     "host_class",
     "runner_version",
     "gungraun_version",
+    "lock_overlay",
     "rustc",
     "target",
     "rustflags",
@@ -59,6 +60,7 @@ COLUMNS = (
     "view_id",
     "state_digest",
     "end_state_digest",
+    "schedule",
     "standing",
     "until",
     "dropped_reason",
@@ -266,6 +268,7 @@ def row(arm: Arm, manifest: Mapping[str, object], run: Run) -> dict[str, str]:
         "host_class": run.host_class,
         "runner_version": _text(manifest.get("runner")) if gungraun_row else "",
         "gungraun_version": _text(manifest.get("gungraun")) if gungraun_row else "",
+        "lock_overlay": _text(manifest.get("overlay")) if gungraun_row else "",
         "rustc": _rustc_field(verbose, "release"),
         "target": _rustc_field(verbose, "host"),
         "rustflags": _text(provenance.get("rustflags")),
@@ -279,40 +282,84 @@ def row(arm: Arm, manifest: Mapping[str, object], run: Run) -> dict[str, str]:
         "view_id": view_id(meta, gungraun=arm.gungraun),
         "state_digest": _text(meta.get("state_digest")),
         "end_state_digest": _text(meta.get("end_state_digest")),
+        "schedule": _text(meta.get("schedule")),
         "standing": PROVISIONAL if conditions else SETTLED,
         "until": ",".join(conditions),
         "dropped_reason": "",
     }
 
 
+REWRITE_CMD = "hyperi-ci bench rewrite-baseline"
+
+
+def _load(baseline: Path) -> tuple[tuple[str, ...], list[dict[str, str]]]:
+    """Return the baseline's header and rows, both empty when the file is absent."""
+    if not baseline.is_file():
+        return (), []
+    with baseline.open(encoding="utf-8", newline="") as handle:
+        reader = csv.DictReader(handle, delimiter="\t")
+        rows = list(reader)
+        return tuple(reader.fieldnames or ()), rows
+
+
+def _check_rows(baseline: Path, rows: Sequence[Mapping[str, str]]) -> None:
+    """Fail the first row whose kind and sink don't hold together."""
+    for r in rows:
+        try:
+            check_kind(
+                r.get("id", ""),
+                r.get("row_kind", ""),
+                r.get("metric") or "",
+                r.get("net_sink", ""),
+            )
+        except ValueError as exc:
+            raise ValueError(f"{baseline.name}: {exc}") from None
+
+
 def read_rows(baseline: Path) -> list[dict[str, str]]:
     """Return the baseline TSV's rows, none when the file is absent.
 
-    An older baseline's ``digest`` column held the run's sum, not an expected
-    digest, so it's dropped and ``expect`` reads empty. A row with no
-    ``row_kind`` is a whole row.
+    Raises:
+        ValueError: The header isn't :data:`COLUMNS` (run :data:`REWRITE_CMD`),
+            or a row's kind and sink don't hold together (see ``check_kind``).
+
+    """
+    header, rows = _load(baseline)
+    if rows and header != COLUMNS:
+        missing = [c for c in COLUMNS if c not in header]
+        extra = [c for c in header if c not in COLUMNS]
+        raise ValueError(
+            f"{baseline.name} has an older column set (missing {missing or 'none'}, "
+            f"extra {extra or 'none'}). Run `{REWRITE_CMD} {baseline}` and commit it"
+        )
+    _check_rows(baseline, rows)
+    return rows
+
+
+def rewrite(baseline: Path) -> bool:
+    """Rewrite an older baseline in :data:`COLUMNS`, and return whether it changed.
+
+    A missing column reads empty. An older ``digest`` held the run's sum, not
+    an expected digest, so it's dropped and ``expect`` stays empty. A row with
+    no ``row_kind`` is a whole row.
 
     Raises:
         ValueError: A row's kind and sink don't hold together (see ``check_kind``).
 
     """
     if not baseline.is_file():
-        return []
-    with baseline.open(encoding="utf-8", newline="") as handle:
-        rows = list(csv.DictReader(handle, delimiter="\t"))
+        return False
+    _header, rows = _load(baseline)
     for r in rows:
-        if "expect" not in r:
-            r.pop("digest", None)
-            r["expect"] = ""
+        r.pop("digest", None)
         r["row_kind"] = r.get("row_kind") or WHOLE
         r["net_sink"] = r.get("net_sink") or ""
-        try:
-            check_kind(
-                r.get("id", ""), r["row_kind"], r.get("metric") or "", r["net_sink"]
-            )
-        except ValueError as exc:
-            raise ValueError(f"{baseline.name}: {exc}") from None
-    return rows
+    _check_rows(baseline, rows)
+    text = render(rows)
+    if baseline.read_text(encoding="utf-8") == text:
+        return False
+    baseline.write_text(text, encoding="utf-8", newline="\n")
+    return True
 
 
 def check_kind(row_id: str, kind: str, metric: str, sink: str) -> None:
