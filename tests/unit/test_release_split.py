@@ -87,6 +87,8 @@ ALLOWED_RUN_LINES = {
         r'echo "has=\$\{\{ secrets\.GH_APP_PRIVATE_KEY != \'\' \}\}" >> "\$GITHUB_OUTPUT"',
         r'if \[ "\$\{\{ steps\.bot\.outcome \}\}" = "success" \]; then',
         r'echo "Tagging and pushing as hypersec-ci-bot\."',
+        r'elif \[ "\$GITHUB_REPOSITORY_OWNER" != "hyperi-io" \]; then',
+        r'echo "Tagging and pushing as github-actions\."',
         r"else",
         r"fi",
         r'echo "::warning::GH_APP_PRIVATE_KEY is not visible to this repo [^"$`;|&]*"',

@@ -6,9 +6,8 @@
 # Copyright: (c) 2026 HYPERI PTY LIMITED
 """Resolve each CI job's runner label from the runner map.
 
-The map is the only place a runner label lives. hyperi-ci ships none. The org
-variable ``HYPERCI_RUNNERS`` holds it, and a repo's ``HYPERCI_RUNNERS_OVERRIDE``
-is merged over it key by key::
+The org variable ``HYPERCI_RUNNERS`` holds the map, and a repo's
+``HYPERCI_RUNNERS_OVERRIDE`` is merged over it key by key::
 
     {
       "private": {"linux-x64": {"light": "...", "small": "...", "large": "..."},
@@ -23,6 +22,11 @@ A size is any name the jobs use, and each platform a job runs on must carry
 it. A private repo's run fails when a label it resolves is GitHub-hosted,
 because GitHub bills it, unless the repo's override sets ``"allow_paid": true``.
 
+GitHub gives a pull request from a fork no variables, and a contributor's own
+fork has none, so a public run with no map takes the ``public`` pool of the
+shipped ``config/runners.json``. So does every run of a repo outside our org. A
+private run of ours with no map fails.
+
 Both are JSON, so a workflow expression reads them with ``fromJSON`` too. The
 predict-version composite loads this file by path, so it is stdlib only.
 """
@@ -34,7 +38,12 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Mapping
+from pathlib import Path
 from typing import Any
+
+#: The org whose private repos never run on a billed GitHub runner. The
+#: composite has no YAML reader, so a test holds this to config/org.yaml.
+HOME_ORG = "hyperi-io"
 
 #: Org variable holding the map.
 MAP_VARIABLE = "HYPERCI_RUNNERS"
@@ -43,6 +52,8 @@ MAP_VARIABLE = "HYPERCI_RUNNERS"
 OVERRIDE_VARIABLE = "HYPERCI_RUNNERS_OVERRIDE"
 
 POOLS = ("private", "public")
+
+_SHIPPED = Path(__file__).parent / "config" / "runners.json"
 
 #: The platform each Linux job key runs on.
 JOB_PLATFORMS = {
@@ -69,6 +80,11 @@ class RunnerMapError(ValueError):
     """The runner map is missing, unreadable, or lacks an entry a job needs."""
 
 
+def outside_org(owner: str) -> bool:
+    """Return whether ``owner`` is a known GitHub account other than our org."""
+    return owner.strip().lower() not in ("", HOME_ORG)
+
+
 def _parse(text: str, name: str) -> dict[str, Any]:
     try:
         data = json.loads(text)
@@ -91,25 +107,39 @@ def merge(base: Mapping[str, Any], override: Mapping[str, Any]) -> dict[str, Any
     return merged
 
 
-def load(org_text: str, override_text: str = "") -> tuple[dict[str, Any], bool]:
+def _shipped_public() -> dict[str, Any]:
+    """Return the shipped map without its private pool."""
+    shipped = _parse(_SHIPPED.read_text(encoding="utf-8"), _SHIPPED.name)
+    return {key: value for key, value in shipped.items() if key != "private"}
+
+
+def load(
+    org_text: str, override_text: str = "", pool: str = "private"
+) -> tuple[dict[str, Any], bool]:
     """Parse the org map and the repo override, and merge them.
 
     Args:
         org_text: ``HYPERCI_RUNNERS``, JSON.
         override_text: ``HYPERCI_RUNNERS_OVERRIDE``, empty when unset.
+        pool: The run's pool. ``public`` takes the shipped labels when the org
+            map is unset.
 
     Returns:
         The merged map, and whether the override sets ``allow_paid``.
 
     Raises:
-        RunnerMapError: If the org map is unset or either text is unreadable.
+        RunnerMapError: If a private run's org map is unset, or either text is
+            unreadable.
 
     """
-    if not org_text.strip():
+    if org_text.strip():
+        runner_map = _parse(org_text, MAP_VARIABLE)
+    elif pool == "public":
+        runner_map = _shipped_public()
+    else:
         raise RunnerMapError(
-            f"{MAP_VARIABLE} is not set, and hyperi-ci holds no runner labels"
+            f"{MAP_VARIABLE} is not set, so a private run has no runner labels"
         )
-    runner_map = _parse(org_text, MAP_VARIABLE)
     runner_map.pop("allow_paid", None)
     if not override_text.strip():
         return runner_map, False

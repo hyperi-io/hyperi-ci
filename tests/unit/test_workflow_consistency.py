@@ -1097,7 +1097,8 @@ class TestUnreleasedWorkIsSaidOutLoud:
             if "unreleased.py" in ln
         ]
         assert (
-            line.strip() == '$CONFIG_PYTHON "$GITHUB_ACTION_PATH/unreleased.py" || true'
+            line.strip()
+            == '"$CONFIG_PYTHON" "$GITHUB_ACTION_PATH/unreleased.py" || true'
         )
 
     def test_the_helper_runs_on_the_config_reader(self) -> None:
@@ -1373,6 +1374,8 @@ def _gate_outputs(expression: str) -> set[str]:
     names = set()
     # A job behind both build paths runs unless one failed, then reads its gates.
     expression = str(expression).removeprefix(_RUN_UNLESS_A_NEED_FAILED)
+    # The release stops on a need that timed out too.
+    expression = expression.removeprefix("!contains(needs.*.result, 'cancelled') && ")
     for clause in expression.split("||"):
         match = re.fullmatch(
             r"needs\.plan\.outputs\.([a-z0-9-]+) == 'true'", clause.strip()
@@ -2262,8 +2265,36 @@ _RUNNER_MAP = {
     "jobs": {"default": "small", "python": {"test": "medium"}},
 }
 
-_MAP = "fromJSON(vars.HYPERCI_RUNNERS || '{}')"
+# A `}}` in the default would close the expression in a parser that ignores quotes.
+_MAP = (
+    "fromJSON(vars.HYPERCI_RUNNERS || "
+    '\'{"public":{"linux-x64":{"light":"ubuntu-24.04"} } }\')'
+)
 _PLAN_RUNNERS = "fromJSON(needs.plan.outputs.runners || '{}')"
+
+
+@pytest.mark.parametrize("workflow_name", [*LANGUAGE_WORKFLOWS, "ci.yml"])
+def test_the_release_waits_for_the_commit_check(workflow_name: str) -> None:
+    """Commit messages is skipped off main, so its skip must not stop the release."""
+    tail = _load_workflow(workflow_name)["jobs"]["release-tail"]
+    assert "commit-check" in tail["needs"]
+    condition = str(tail["if"])
+    assert condition.startswith("always() && !cancelled()")
+    for result in ("failure", "cancelled"):
+        assert f"!contains(needs.*.result, '{result}')" in condition
+
+
+def test_the_fixture_token_reaches_the_fixture_repos_only() -> None:
+    root = Path(__file__).resolve().parents[2]
+    fleet = yaml.safe_load((root / "config/fixtures.yaml").read_text(encoding="utf-8"))
+    repos = {entry.get("repo") or entry["name"] for entry in fleet["fleet"]}
+    steps = [
+        step
+        for job in _load_workflow("ci.yml")["jobs"].values()
+        for step in job.get("steps", [])
+        if step.get("id") == "fixture-read-token"
+    ]
+    assert [set(s["with"]["repositories"].split()) for s in steps] == [repos]
 
 
 class TestRunnerSelection:
@@ -2277,10 +2308,13 @@ class TestRunnerSelection:
 
     POOL = (
         "(github.event.pull_request.head.repo.fork || "
-        "github.event.repository.visibility == 'public') && 'public' || 'private'"
+        "github.event.repository.visibility == 'public' || "
+        "(github.repository_owner != 'hyperi-io' && !vars.HYPERCI_RUNNERS)) "
+        "&& 'public' || 'private'"
     )
     PRE_PLAN = (
-        f"fromJSON(inputs.runners-override || '{{}}')[{POOL}]['linux-x64'].light || "
+        "fromJSON(github.event.pull_request.head.repo.fork != true "
+        f"&& inputs.runners-override || '{{}}')[{POOL}]['linux-x64'].light || "
         f"{_MAP}[{POOL}]['linux-x64'].light"
     )
     PRE_PLAN_CHAIN = f"${{{{ {PRE_PLAN} }}}}"
@@ -2345,6 +2379,15 @@ class TestRunnerSelection:
                 },
                 "gh-light",
             ),
+            (
+                {
+                    "github.event.pull_request.head.repo.fork": True,
+                    "inputs.runners-override": json.dumps(
+                        {"public": {"linux-x64": {"light": "arc-canary"}}}
+                    ),
+                },
+                "gh-light",
+            ),
         ],
         ids=[
             "public",
@@ -2357,6 +2400,7 @@ class TestRunnerSelection:
             "repo-override-var-ignored",
             "call-override-moves-plan",
             "public-ignores-a-private-override",
+            "fork-pr-ignores-every-override",
         ],
     )
     def test_the_pre_plan_chain_routes(
@@ -2369,9 +2413,64 @@ class TestRunnerSelection:
         )
         assert rendered == runner
 
-    def test_no_map_leaves_runs_on_empty(self) -> None:
-        # GitHub then fails the job at startup, unbilled, rather than guess.
-        assert _gh_render(self.PRE_PLAN_CHAIN, {}) is None
+    @pytest.mark.parametrize(
+        ("context", "runner"),
+        [
+            pytest.param(
+                {"github.event.pull_request.head.repo.fork": True},
+                "ubuntu-24.04",
+                id="fork-pr",
+            ),
+            pytest.param(
+                {"github.event.repository.visibility": "public"},
+                "ubuntu-24.04",
+                id="a-contributors-own-fork",
+            ),
+            pytest.param(
+                {
+                    "github.event.repository.visibility": "private",
+                    "github.repository_owner": "acme",
+                },
+                "ubuntu-24.04",
+                id="another-orgs-private-repo",
+            ),
+            # GitHub fails our job at startup, unbilled, rather than guess.
+            pytest.param(
+                {
+                    "github.event.repository.visibility": "private",
+                    "github.repository_owner": "hyperi-io",
+                },
+                None,
+                id="our-private-repo",
+            ),
+            pytest.param(
+                {"github.repository_owner": "hyperi-io"}, None, id="no-payload-repo"
+            ),
+        ],
+    )
+    def test_no_map_runs_free_or_not_at_all(
+        self, context: dict[str, object], runner: str | None
+    ) -> None:
+        assert _gh_render(self.PRE_PLAN_CHAIN, context) == runner
+
+    def test_the_built_in_defaults_match_the_shipped_public_pool(self) -> None:
+        shipped = json.loads(
+            (
+                Path(__file__).resolve().parents[2]
+                / "src/hyperi_ci/config/runners.json"
+            ).read_text(encoding="utf-8")
+        )
+        found = set()
+        for path in (
+            Path(__file__).resolve().parents[2] / ".github" / "workflows"
+        ).glob("*.yml"):
+            text = path.read_text(encoding="utf-8")
+            for default in re.findall(r"vars\.HYPERCI_RUNNERS \|\| '([^']+)'", text):
+                assert "}}" not in default, path.name
+                for platform, sizes in json.loads(default).get("public", {}).items():
+                    found.add(platform)
+                    assert sizes == {"light": shipped["public"][platform]["light"]}
+        assert "linux-x64" in found
 
     @pytest.mark.parametrize("workflow_name", [*LANGUAGE_WORKFLOWS, "iac-ci.yml"])
     def test_the_call_override_is_declared(self, workflow_name: str) -> None:
@@ -3118,7 +3217,10 @@ def _fires(expression: str, context: dict[str, str]) -> bool:
         return all(_fires(part, context) for part in ands)
     if expression.startswith("(") and expression.endswith(")"):
         return _fires(expression[1:-1], context)
-    if expression == "always()":
+    # No job in the model fails, times out or is cancelled.
+    if expression in ("always()", "!cancelled()") or re.fullmatch(
+        r"!contains\(needs\.\*\.result, '(?:failure|cancelled)'\)", expression
+    ):
         return True
     match = re.fullmatch(r"([\w.-]+) (==|!=) (?:'([^']*)'|(true|false))", expression)
     assert match, f"clause this model cannot read: {expression!r}"
@@ -3213,10 +3315,11 @@ class TestMergeGroup:
             needs = job.get("needs", [])
             needs = [needs] if isinstance(needs, str) else needs
             # Without a status function a job skips when any need skipped.
-            if "always()" not in condition and not set(needs) <= fired:
-                continue
-            if not condition or _fires(condition, context):
+            if ("always()" in condition or set(needs) <= fired) and (
+                not condition or _fires(condition, context)
+            ):
                 fired.add(name)
+            context[f"needs.{name}.result"] = "success" if name in fired else "skipped"
         return fired
 
     def test_the_model_reads_every_condition(self) -> None:
@@ -3227,6 +3330,7 @@ class TestMergeGroup:
             "needs.plan.outputs.run-build": "true",
             "needs.plan.outputs.run-checks": "true",
             "needs.plan.outputs.will-release": "true",
+            "needs.build.result": "success",
         }
         for job in _load_workflow("ci.yml")["jobs"].values():
             if "if" in job:

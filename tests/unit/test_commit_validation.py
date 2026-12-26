@@ -884,6 +884,113 @@ class TestRunSquashSubject:
         assert any("Could not read the PR's one commit" in w for w in log.warns)
 
 
+class TestAPullRequestFromAnotherRepo:
+    """Its commit messages reach main in the squash, where a trailer releases."""
+
+    @staticmethod
+    def _run(
+        repo: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        messages: list[str],
+        source: str | None,
+    ) -> tuple[int, _Log]:
+        base = commit(init_repo(repo), "fix: base")
+        for message in messages:
+            commit(repo, message)
+        head_repo = {"full_name": source, "fork": True} if source else None
+        pr = {
+            "number": _PR_NUMBER,
+            "title": "fix: a change",
+            "commits": len(messages) + 1,
+            "base": {"sha": base},
+            "head": {"sha": git(repo, "rev-parse", "HEAD"), "repo": head_repo},
+        }
+        event = repo / "event.json"
+        event.write_text(json.dumps({"pull_request": pr}), encoding="utf-8")
+        monkeypatch.chdir(repo)
+        monkeypatch.setenv("GITHUB_EVENT_NAME", "pull_request")
+        monkeypatch.setenv("GITHUB_EVENT_PATH", str(event))
+        monkeypatch.setenv("GITHUB_REPOSITORY", _REPO)
+        for name in ("GH_TOKEN", "GITHUB_TOKEN", "HYPERCI_ALLOW_FEAT"):
+            monkeypatch.delenv(name, raising=False)
+        monkeypatch.setattr(cv, "is_ci", lambda: True)
+        log = _Log(monkeypatch)
+        return cv.run(), log
+
+    @pytest.mark.parametrize(
+        ("message", "source", "expected"),
+        [
+            ("fix: a\n\nRelease: true", "alice/repo", 1),
+            ("fix: a\n\nrelease: TRUE\n\nmore text", "alice/repo", 1),
+            ("fix: a\n\nPublish: true", "alice/repo", 1),
+            ("fix: a\n\nHotfix: CVE-2026-1", "alice/repo", 1),
+            ("feat: a\n\nAllow-Feat: true", "alice/repo", 1),
+            ("fix: a\n\nBREAKING CHANGE: b", "alice/repo", 1),
+            ("fix: a\n\nbreaking-change: b", "alice/repo", 1),
+            ("Breaking change: b", "alice/repo", 1),
+            ("Merge branch 'x'\n\nRelease: true", "alice/repo", 1),
+            ("fix: a\n\nsee [CI Skip]", "alice/repo", 1),
+            ("fix: a\n\nskip-checks: true", "alice/repo", 1),
+            ("fix: a\n\nRelease: true", None, 1),
+            ("fix: a\n\nRelease: true", _REPO, 0),
+            ("fix: a\n\nIt reads the release: notes.", "alice/repo", 0),
+        ],
+        ids=[
+            "release",
+            "release-mid-body",
+            "legacy-publish",
+            "hotfix",
+            "allow-feat",
+            "breaking",
+            "breaking-lowercase",
+            "breaking-subject",
+            "merge-commit",
+            "skip-ci",
+            "skip-checks",
+            "deleted-fork",
+            "our-own-branch",
+            "prose",
+        ],
+    )
+    def test_a_release_line_is_refused(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        message: str,
+        source: str | None,
+        expected: int,
+    ) -> None:
+        rc, log = self._run(tmp_path, monkeypatch, [message, "fix: b"], source)
+        assert rc == expected
+        assert any("only a maintainer" in e for e in log.errors) == bool(expected)
+
+    def test_calling_itself_a_fork_hides_nothing(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # `classification: fork` reads the first-parent chain, and a PR's
+        # checkout is a merge commit whose first parent is the base branch.
+        (tmp_path / ".hyperi-ci.yaml").write_text(
+            "classification: fork\n", encoding="utf-8"
+        )
+        base = commit(init_repo(tmp_path), "fix: base")
+        git(tmp_path, "checkout", "-q", "-b", "theirs")
+        commit(tmp_path, "fix: a\n\nRelease: true")
+        git(tmp_path, "checkout", "-q", "-")
+        git(tmp_path, "merge", "-q", "--no-ff", "-m", "Merge theirs", "theirs")
+        event = tmp_path / "event.json"
+        head = {"repo": {"full_name": "alice/repo"}}
+        event.write_text(
+            json.dumps({"pull_request": {"base": {"sha": base}, "head": head}}),
+            encoding="utf-8",
+        )
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setenv("GITHUB_EVENT_NAME", "pull_request")
+        monkeypatch.setenv("GITHUB_EVENT_PATH", str(event))
+        monkeypatch.setenv("GITHUB_REPOSITORY", _REPO)
+        monkeypatch.setattr(cv, "is_ci", lambda: True)
+        assert cv.run() == 1
+
+
 class TestRunLocal:
     """`local=True` (hyperi-ci check pre-push) validates the unpushed range
     outside CI and is FATAL - catch a bad message before the push. Without

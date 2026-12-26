@@ -210,6 +210,25 @@ class TestReleaseNotesSupplement:
         assert "hunter2" not in result.stdout
 
 
+class TestTheNextVersionFile:
+    """The predict-version dry-run reads the version from a file the config writes."""
+
+    @pytest.mark.parametrize("named", [True, False], ids=["asked", "not-asked"])
+    def test_it_is_written_only_where_asked(self, tmp_path: Path, named: bool) -> None:
+        (exec_plugin,) = [
+            p for p in _CENTRAL["plugins"] if p[0] == "@semantic-release/exec"
+        ]
+        # semantic-release fills this in before the shell sees the command.
+        command = exec_plugin[1]["verifyReleaseCmd"].replace(
+            "${nextRelease.version}", "1.2.0-beta.1"
+        )
+        target = tmp_path / "next"
+        env = {"HYPERCI_NEXT_VERSION_FILE": str(target)} if named else {}
+        subprocess.run(["sh", "-c", command], cwd=tmp_path, env=env, check=True)
+        written = target.read_text(encoding="utf-8") if target.exists() else None
+        assert written == ("1.2.0-beta.1" if named else None)
+
+
 class TestTheConfigDirectory:
     def test_a_config_dir_releaserc_is_removed(self, tmp_path: Path) -> None:
         (tmp_path / ".config").mkdir()
