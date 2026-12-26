@@ -18,7 +18,7 @@ Idempotent: a repo with any ``v*`` tag is left alone.
 
 from pathlib import Path
 
-from hyperi_ci.common import error, info, run_cmd, success
+from hyperi_ci.common import error, info, run_cmd, success, warn
 from hyperi_ci.version_source import seed_version
 
 
@@ -69,7 +69,7 @@ def seed_tag(
         ["git", "rev-parse", "--verify", "HEAD"], capture=True, check=False, cwd=cwd
     )
     if head.returncode != 0 or not head.stdout.strip():
-        error("seed-tag: no commits yet -- commit something before seeding a version")
+        warn("seed-tag: no commits yet. Commit, then run `hyperi-ci seed-tag`")
         return 1
 
     existing = existing_version_tags(root)

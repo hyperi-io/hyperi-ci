@@ -395,7 +395,8 @@ def load_config(
     """Load and merge CI configuration from all sources.
 
     Cascade (highest last):
-      1. config/defaults.yaml (package defaults)
+      1. config/defaults.yaml (package defaults), with our own accounts
+         swapped for the owner's in a repo outside our org
       2. .hyperi-ci.yaml (project override)
       3. HYPERCI_* environment variables
 
@@ -422,6 +423,13 @@ def load_config(
 
     config: dict[str, Any] = _read_yaml(_CONFIG_DIR / "defaults.yaml") or {}
     project_dir = project_dir or Path.cwd()
+
+    # description_source, which reads the owner, imports this module.
+    from hyperi_ci.owner import other_owner
+
+    owner = other_owner(project_dir)
+    if owner:
+        config = merge_deep(config, _defaults_outside_our_org(owner))
 
     deprecated_keys: list[str] = []
     removed_keys: list[str] = []
@@ -501,6 +509,18 @@ def load_config(
         _raw=config,
     )
     return _config_cache
+
+
+def _defaults_outside_our_org(owner: str) -> dict[str, Any]:
+    """Return the shipped defaults that name our accounts, for ``owner``'s repo."""
+    registry = load_org_config().ghcr_registry
+    return {
+        "release": {
+            "destinations": {"binaries": "github-releases"},
+            "helm": {"registry": f"oci://{registry}/{owner.lower()}/charts"},
+        },
+        "notify": {"alerts": {"url": ""}},
+    }
 
 
 def _resolve_classification(

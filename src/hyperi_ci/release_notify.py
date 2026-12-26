@@ -48,6 +48,7 @@ from hyperi_ci.curl_config import config_line
 from hyperi_ci.fork_version import check_fork
 from hyperi_ci.gh import gh_api
 from hyperi_ci.labels import expected_labels
+from hyperi_ci.owner import other_owner
 from hyperi_ci.release_candidate import hotfix_reason, wants_candidates
 
 # `#123`, but not a colour literal (`#abc`) or a trailing digit of a word.
@@ -94,6 +95,16 @@ _BYPASS_MISSING = (
 )
 
 
+_REFUSED_OUTSIDE = (
+    "The branch has a ruleset or classic branch protection the release push "
+    "cannot bypass. GitHub never exempts `github-actions`, so create a GitHub "
+    "App with contents, issues and pull requests write. Add it to the rule's "
+    "bypass list, set the `GH_APP_CLIENT_ID` variable and the "
+    "`GH_APP_PRIVATE_KEY` secret, and pass the secret in the caller workflow's "
+    "`secrets:` list. Or drop the rule."
+)
+
+
 def refusal_advice(identity: str | None = None) -> str:
     """Say why GitHub refused a release push to a branch, and what fixes it.
 
@@ -105,6 +116,8 @@ def refusal_advice(identity: str | None = None) -> str:
         The cause and the fix as one paragraph.
 
     """
+    if other_owner():
+        return _REFUSED_OUTSIDE
     if identity is None:
         identity = os.environ.get(IDENTITY_ENV, "")
     if identity == "app":
@@ -184,7 +197,7 @@ def _previous_tag(version: str, *, cwd: str | None = None) -> str | None:
     return candidates[0] if candidates else None
 
 
-def _remote_tag_commit(repo: str, tag: str) -> tuple[str | None, str]:
+def remote_tag_commit(repo: str, tag: str) -> tuple[str | None, str]:
     """Resolve ``tag`` to its commit through the GitHub API.
 
     ``tag-head`` creates its tag there, so the job's clone never holds it. An
@@ -235,7 +248,7 @@ def _release_ref(
         return tag
     repo = repo or os.environ.get("GITHUB_REPOSITORY", "")
     if repo:
-        sha, why = _remote_tag_commit(repo, tag)
+        sha, why = remote_tag_commit(repo, tag)
     else:
         sha, why = None, "GITHUB_REPOSITORY is not set"
     if sha:

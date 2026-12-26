@@ -38,6 +38,7 @@ from hyperi_ci.native_deps import ensure_aws_cli
 from hyperi_ci.release.charts import release_notes as chart_release_notes
 from hyperi_ci.release_branches import effective_release_channel
 from hyperi_ci.release_names import NamedRelease, name_release, skipped_versions
+from hyperi_ci.release_notify import remote_tag_commit
 from hyperi_ci.seed import existing_version_tags
 from hyperi_ci.stamp import CHANGELOG_ENTRY_HEADING, CHANGELOG_FILE, repo_paths
 from hyperi_ci.tools import missing_tool_notice
@@ -105,12 +106,15 @@ def _release_targets_head(tag: str) -> bool:
     A release at another commit means a stale version resolved (issue #105).
     An unresolvable tag counts as a mismatch, so the caller refuses.
     """
-    tag_commit = run_cmd(
+    local = run_cmd(
         ["git", "rev-parse", "-q", "--verify", f"refs/tags/{tag}^{{commit}}"],
         capture=True,
         check=False,
     )
-    if tag_commit.returncode != 0 or not tag_commit.stdout.strip():
+    tag_commit = local.stdout.strip() if local.returncode == 0 else ""
+    if not tag_commit and (repo := repo_slug()):
+        tag_commit = remote_tag_commit(repo, tag)[0] or ""
+    if not tag_commit:
         return False
     head_commit = run_cmd(
         ["git", "rev-parse", "HEAD^{commit}"],
@@ -119,7 +123,7 @@ def _release_targets_head(tag: str) -> bool:
     )
     if head_commit.returncode != 0 or not head_commit.stdout.strip():
         return False
-    return tag_commit.stdout.strip() == head_commit.stdout.strip()
+    return tag_commit == head_commit.stdout.strip()
 
 
 def _top_changelog_entry(version: str, changelog: str) -> str | None:

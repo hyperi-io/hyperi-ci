@@ -39,6 +39,7 @@ from hyperi_ci.common import (
 )
 from hyperi_ci.config import CIConfig, load_org_config
 from hyperi_ci.languages.typescript._common import package_script_env
+from hyperi_ci.owner import other_owner
 
 TARBALL_FACT = "tarball"
 NPMJS_REGISTRY = "https://registry.npmjs.org/"
@@ -172,7 +173,7 @@ def _publish_npm(tarball: Path) -> int:
 
 
 def _publish_ghcr_npm(tarball: Path) -> int:
-    """Publish to the GitHub Packages npm registry, as the org scope.
+    """Publish to the GitHub Packages npm registry, under the owner's scope.
 
     Authenticates with GH_TOKEN or GITHUB_TOKEN.
 
@@ -185,11 +186,11 @@ def _publish_ghcr_npm(tarball: Path) -> int:
         error("GH_TOKEN/GITHUB_TOKEN not set -- cannot publish to GitHub Packages")
         return 1
 
-    org = load_org_config()
+    scope = (other_owner() or load_org_config().github_org).lower()
     rc = _npm_publish(
         tarball,
         [
-            f"@{org.github_org}:registry=https://npm.pkg.github.com/{org.github_org}",
+            f"@{scope}:registry=https://npm.pkg.github.com/{scope}",
             f"//npm.pkg.github.com/:_authToken={token}",
         ],
         ["--registry", GITHUB_NPM_REGISTRY],

@@ -27,6 +27,7 @@ def build_oci_labels(
     title: str,
     licenses: str,
     classification: str,
+    ours: bool = True,
     description: str = "",
     optimized: bool = True,
     created: str | None = None,
@@ -41,6 +42,8 @@ def build_oci_labels(
         licenses: SPDX licence id for the image.
         classification: The repo's effective category. ``fork`` and
             ``general-oss`` images carry no vendor label.
+        ours: Whether the repo is in our org. Another owner's image names no
+            vendor.
         description: Optional image description.
         optimized: Whether the build ran its optimisation stage. False stamps
                    ``io.hyperi.optimized=false``, so an image cut for a fast
@@ -69,7 +72,7 @@ def build_oci_labels(
         "io.hyperi.optimized": "true" if optimized else "false",
     }
 
-    if classification not in _UNBRANDED:
+    if ours and classification not in _UNBRANDED:
         labels["org.opencontainers.image.vendor"] = _VENDOR
 
     return labels

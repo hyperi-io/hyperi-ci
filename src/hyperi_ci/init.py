@@ -34,6 +34,7 @@ from hyperi_ci.config import load_config
 from hyperi_ci.crate_shape import crate_only
 from hyperi_ci.description_source import repo_slug
 from hyperi_ci.detect import detect_language
+from hyperi_ci.owner import is_ours, other_owner
 from hyperi_ci.preflight import unread_secrets
 from hyperi_ci.schedule import (
     ScheduleResult,
@@ -66,6 +67,15 @@ _SHARED_SECRETS = (
     "GH_APP_PRIVATE_KEY",
     "CI_TOOLS_APP_PRIVATE_KEY",
     "HYPERCI_BLOCKED_WORDS",
+)
+# Credentials for services only our org runs.
+OUR_SECRETS = frozenset(
+    {
+        "ALERT_BRIDGE_TOKEN",
+        "R2_ACCESS_KEY_ID",
+        "R2_SECRET_ACCESS_KEY",
+        "CI_TOOLS_APP_PRIVATE_KEY",
+    }
 )
 _LANGUAGE_SECRETS: dict[str, tuple[str, ...]] = {
     "python-ci.yml": ("PYPI_TOKEN",),
@@ -117,9 +127,10 @@ def _licence_in(text: str) -> str | None:
 def detect_license(project_dir: Path) -> str:
     """Return the licence the project's classification ships under.
 
-    The classification is the only source: an undeclared repo is internal. A
-    fork keeps its upstream licence, read from its LICENSE file or source
-    headers, and ``NOASSERTION`` when neither names one.
+    The classification is the only source for a repo of ours, and an undeclared
+    one is internal. A fork and anyone else's repo keep their own licence, read
+    from the LICENSE file or source headers, and ``NOASSERTION`` when neither
+    names one.
 
     Args:
         project_dir: Project root directory.
@@ -135,7 +146,7 @@ def detect_license(project_dir: Path) -> str:
 
     resolution, _ = resolve_checkout(project_dir)
     outbound = licenses.outbound(resolution.effective).get("licences") or []
-    if outbound and outbound[0] != licenses.INHERIT:
+    if is_ours(project_dir) and outbound and outbound[0] != licenses.INHERIT:
         return str(outbound[0])
 
     found = _licence_in(_read_head(project_dir / "LICENSE", 2000))
@@ -170,11 +181,20 @@ def _detect_submodules(project_dir: Path) -> str:
     return ""
 
 
-def _license_header_text(license_id: str) -> str:
-    """Return the license line for file headers."""
-    if license_id == "BUSL-1.1":
-        return "BUSL-1.1"
-    return f"{license_id} - HYPERI PTY LIMITED"
+def _file_header(project_name: str, path: str, purpose: str, license_id: str) -> str:
+    """Return a generated file's header, with no notice for an empty ``license_id``."""
+    header = (
+        f"# Project:   {project_name}\n# File:      {path}\n# Purpose:   {purpose}\n"
+    )
+    if not license_id:
+        return header
+    holder = "" if license_id == "BUSL-1.1" else " - HYPERI PTY LIMITED"
+    return (
+        f"{header}"
+        "#\n"
+        f"# License:   {license_id}{holder}\n"
+        "# Copyright: (c) 2026 HYPERI PTY LIMITED\n"
+    )
 
 
 def _render_hyperi_ci_yaml(
@@ -226,13 +246,9 @@ def _render_hyperi_ci_yaml(
     if submodules:
         config["submodules"] = submodules
 
+    notice = _file_header(project_name, CONFIG, "HyperI CI configuration", license_id)
     header = (
-        f"# Project:   {project_name}\n"
-        "# File:      .hyperi-ci.yaml\n"
-        "# Purpose:   HyperI CI configuration\n"
-        "#\n"
-        f"# License:   {_license_header_text(license_id)}\n"
-        "# Copyright: (c) 2026 HYPERI PTY LIMITED\n"
+        f"{notice}"
         "#\n"
         "# Override defaults with HYPERCI_* env vars.\n"
         "# Reference: config/defaults.yaml in hyperi-ci.\n"
@@ -250,12 +266,7 @@ def _render_makefile(
 ) -> str:
     """Render Makefile content with CI targets."""
     return (
-        f"# Project:   {project_name}\n"
-        "# File:      Makefile\n"
-        "# Purpose:   CI targets wrapping hyperi-ci\n"
-        "#\n"
-        f"# License:   {_license_header_text(license_id)}\n"
-        "# Copyright: (c) 2026 HYPERI PTY LIMITED\n"
+        f"{_file_header(project_name, MAKEFILE, 'CI targets wrapping hyperi-ci', license_id)}"
         "\n"
         ".PHONY: quality test build check\n"
         "\n"
@@ -290,12 +301,7 @@ def _render_workflow(
     # workflow does not declare fails to start.
     rust = workflow_file == "rust-ci.yml"
     base = (
-        f"# Project:   {project_name}\n"
-        "# File:      .github/workflows/ci.yml\n"
-        "# Purpose:   CI pipeline\n"
-        "#\n"
-        f"# License:   {_license_header_text(license_id)}\n"
-        "# Copyright: (c) 2026 HYPERI PTY LIMITED\n"
+        f"{_file_header(project_name, WORKFLOW, 'CI pipeline', license_id)}"
         "\n"
         "name: CI\n"
         "\n"
@@ -439,7 +445,9 @@ def _context_section(text: str) -> str:
 
 
 def render_contributing(project_dir: Path, existing: str = "") -> str | None:
-    """Return the CONTRIBUTING.md the repo's classification ships, None for a fork.
+    """Return the CONTRIBUTING.md the repo's classification ships.
+
+    None for a fork and for a repo that is not ours.
 
     The text comes from the classification's licence bundle, else the one-line
     pointer to the org guide. An existing ``## Context`` section is kept as is.
@@ -451,7 +459,7 @@ def render_contributing(project_dir: Path, existing: str = "") -> str | None:
     from hyperi_ci.classification import resolve_checkout
 
     resolution, _ = resolve_checkout(project_dir)
-    if resolution.effective == "fork":
+    if resolution.effective == "fork" or not is_ours(project_dir):
         return None
     source = licenses.outbound(resolution.effective).get("bundle")
     body = (_bundle_contributing(str(source)) if source else None) or GUIDE_POINTER
@@ -711,9 +719,16 @@ def init_project(
         return 1
 
     project_name = _project_name(project_dir, detected)
-    license_id = detect_license(project_dir)
+    ours = is_ours(project_dir)
+    license_id = detect_license(project_dir) if ours else ""
     submodules = _detect_submodules(project_dir)
-    info(f"Initialising {project_name} as {detected} project (license: {license_id})")
+    noted = f" (license: {license_id})" if license_id else ""
+    info(f"Initialising {project_name} as {detected} project{noted}")
+    if not ours and not repo_slug(project_dir):
+        info(
+            "  No GitHub remote and no `classification:`, so no licence notice is "
+            "written. A HyperI repo sets one of them first."
+        )
 
     workflow_file = _LANGUAGE_WORKFLOW_MAP.get(detected)
     if not workflow_file:
@@ -751,15 +766,19 @@ def init_project(
             files_written += 1
 
     if workflow_file and wanted(WORKFLOW):
+        config = load_config(project_dir=project_dir, reload=True)
+        unread = unread_secrets(config, project_dir)
+        if other_owner(project_dir):
+            unread |= OUR_SECRETS
+            if config.setting("notify.alerts.url"):
+                unread.discard("ALERT_BRIDGE_TOKEN")
         workflow_content = _render_workflow(
             project_name,
             workflow_file,
             license_id=license_id,
             submodules=submodules,
             cron=project_cron(project_dir),
-            unread=unread_secrets(
-                load_config(project_dir=project_dir, reload=True), project_dir
-            ),
+            unread=unread,
         )
         if _write_file(
             project_dir / WORKFLOW, workflow_content, force=overwrite(WORKFLOW)
@@ -786,7 +805,11 @@ def init_project(
             warn(f"  Skipped CONTRIBUTING.md: {exc}")
             contributing_content = None
         if contributing_content is None:
-            info("  Skipped CONTRIBUTING.md (a fork keeps its upstream's)")
+            info(
+                "  Skipped CONTRIBUTING.md (a fork keeps its upstream's)"
+                if ours
+                else "  Skipped CONTRIBUTING.md (yours to write)"
+            )
         elif _write_file(
             contributing_path, contributing_content, force=overwrite(CONTRIBUTING)
         ):

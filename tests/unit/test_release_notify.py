@@ -511,6 +511,14 @@ class TestNotifyCommitBackFailed:
         assert "explicit `secrets:` list" in advice
         assert "bypass list" in advice
 
+    def test_another_org_is_told_to_use_its_own_app(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("GITHUB_REPOSITORY", "acme/thing")
+        advice = release_notify.refusal_advice("app")
+        assert "GH_APP_CLIENT_ID" in advice
+        assert "hypersec" not in advice
+
     def test_a_later_version_comments_with_its_own_cause(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:

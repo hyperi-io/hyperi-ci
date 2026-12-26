@@ -75,6 +75,8 @@ from hyperi_ci.container.labels import (
     labels_to_index_annotation_args,
     oci_created,
 )
+from hyperi_ci.description_source import repo_slug
+from hyperi_ci.owner import other_owner
 from hyperi_ci.release_branches import effective_release_channel
 from hyperi_ci.release_mode import (
     DEV,
@@ -369,7 +371,7 @@ def run(config: CIConfig, *, language: str = "") -> int:
     org = load_org_config()
     # Every container publishes to GHCR. Docker Hub is only logged in to for
     # base-image pulls.
-    registry_base = f"{org.ghcr_registry}/{org.ghcr_org}"
+    registry_base = _registry_base(org)
 
     push_mode = resolve_push_mode(dev_push=_dev_push_opt_in(_section(config)))
     info(f"Container build from {dockerfile_name} ({push_mode})")
@@ -413,6 +415,18 @@ class _ImageSpec:
     container_cfg: dict
 
 
+def _registry_base(org: OrgConfig) -> str:
+    """Return the namespace images go to. GHCR takes lower case alone."""
+    return f"{org.ghcr_registry}/{other_owner().lower() or org.ghcr_org}"
+
+
+def _source_repo(org: OrgConfig, image_name: str) -> str:
+    """Return the ``owner/name`` an image's source label points at."""
+    if other_owner():
+        return repo_slug() or image_name
+    return f"{org.github_org}/{image_name}"
+
+
 def _image_spec(
     *,
     config: CIConfig,
@@ -441,9 +455,11 @@ def _image_spec(
         and holds_latest(version, "the GHCR :latest tag")
     )
 
+    # GHCR takes a lower-case name alone, and a repo's can hold capitals.
+    published_name = image_name.lower()
     tags = resolve_tags(
         registry_base=registry_base,
-        image_name=image_name,
+        image_name=published_name,
         version=version,
         sha=sha,
         channel=channel,
@@ -473,13 +489,14 @@ def _image_spec(
 
     revision = _checkout_sha()
     labels = build_oci_labels(
-        repo=f"{org.github_org}/{image_name}",
+        repo=_source_repo(org, image_name),
         revision=revision,
         version=version,
         title=image_name,
         description=description,
         licenses=detect_license(Path.cwd()),
         classification=resolve_checkout(Path.cwd())[0].effective,
+        ours=not other_owner(),
         optimized=not skip_optimize(config),
         created=created,
     )
@@ -500,7 +517,7 @@ def _image_spec(
 
     return _ImageSpec(
         image_name=image_name,
-        repo=f"{registry_base}/{image_name}",
+        repo=f"{registry_base}/{published_name}",
         revision=revision,
         tags=tags,
         labels=labels,
