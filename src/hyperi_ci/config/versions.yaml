@@ -495,34 +495,34 @@ tools:
   # A composite change cannot be rehearsed on a fixture (it runs @main), so a
   # bump here reaches every repo's release tagging at merge.
   semantic-release:
-    version: 25.0.9
+    version: 26.0.3
     npm: semantic-release
     lockfile: .github/actions/setup-semantic-release/package-lock.json
   semantic-release-commit-analyzer:
-    version: 13.0.1
+    version: 14.0.0
     npm: "@semantic-release/commit-analyzer"
     lockfile: .github/actions/setup-semantic-release/package-lock.json
   semantic-release-release-notes-generator:
-    version: 14.1.1
+    version: 15.0.1
     npm: "@semantic-release/release-notes-generator"
     lockfile: .github/actions/setup-semantic-release/package-lock.json
   semantic-release-changelog:
-    version: 7.0.0
+    version: 8.0.0
     npm: "@semantic-release/changelog"
     lockfile: .github/actions/setup-semantic-release/package-lock.json
   semantic-release-exec:
-    version: 7.1.0
+    version: 8.0.1
     npm: "@semantic-release/exec"
     lockfile: .github/actions/setup-semantic-release/package-lock.json
   semantic-release-github:
-    version: 12.0.10
+    version: 13.0.2
     npm: "@semantic-release/github"
     lockfile: .github/actions/setup-semantic-release/package-lock.json
-  # v10 broke the dry-run in every repo at once: release-notes-generator 14 and
-  # commit-analyzer 13 drive conventional-changelog-writer ^8. See `watch:`.
+  # Its major moves with commit-analyzer's and release-notes-generator's: a
+  # preset ahead of their conventional-changelog-writer breaks every dry-run.
   conventional-changelog-conventionalcommits:
-    version: 9.3.1
-    major: 9
+    version: 10.4.1
+    major: 10
     npm: conventional-changelog-conventionalcommits
     lockfile: .github/actions/setup-semantic-release/package-lock.json
 
@@ -608,13 +608,6 @@ watch:
       no release can upload binaries to R2.
     gate: "AWS publishes a successor key - replace the .asc and _AWS_CLI_KEY_FPR"
     issue: 155
-  conventionalcommits-v10:
-    what: "lift conventional-changelog-conventionalcommits past its `major: 9` hold"
-    blocked_by: >-
-      @semantic-release/release-notes-generator 14.1.1 and commit-analyzer
-      13.0.1 drive conventional-changelog-writer ^8, and preset v10 broke the
-      dry-run in every repo. The composite runs @main, so no PR run catches it.
-    gate: "release-notes-generator and commit-analyzer both take preset 10 - then drop `major:`"
 
 # Language runtimes (default versions in workflow inputs)
 #
@@ -646,18 +639,22 @@ runtimes:
     # before the version. test_workflow_consistency enforces it instead.
       - .github/actions/setup-runtime/action.yml
       - .github/actions/predict-version/action.yml
-  # 24 is Active LTS. 22 dropped to Maintenance on 2025-10-21, and 26 does not
-  # reach LTS until 2026-10-28 (nodejs/Release schedule.json). The runner image
-  # bakes this major alone (bootstrap.py), through the `tools.nvm` pin.
+  # The default for a project that declares nothing, on an LTS line until
+  # 2028-04-30 (nodejs/Release schedule.json). The runner image bakes this major
+  # alone (bootstrap.py), through the `tools.nvm` pin.
   node:
     version: "24"
     pin:
       - .github/workflows/ts-ci.yml
       - .github/workflows/_release-tail.yml
-      - .github/actions/setup-semantic-release/action.yml
       - .github/workflows/rust-ci.yml
       - .github/workflows/python-ci.yml
       - .github/workflows/go-ci.yml
+  # The oldest Node semantic-release runs on. The action takes this or any later
+  # minor, and no project's build moves with it.
+  node-tagger:
+    version: "26.13"
+    pin: .github/actions/setup-semantic-release/action.yml
   rust: stable
   # The Go the runner image bakes into /usr/local/go (bootstrap.py). CI jobs
   # take theirs from setup-go and the project's go.mod, so this is the image's

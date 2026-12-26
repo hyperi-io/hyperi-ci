@@ -16,7 +16,7 @@ so they predict semantic-release's bump without a Node install. When git is
 unavailable or there is no prior tag the caller treats the result as "no
 prediction" and fails open - see :mod:`hyperi_ci.quality.predicted_bump`.
 
-The default rules (commit-analyzer, semantic-release 25):
+The default rules (commit-analyzer, semantic-release 26):
 
     breaking (``!`` or ``BREAKING CHANGE:`` footer)  -> major
     feat                                             -> minor
@@ -42,7 +42,7 @@ import re
 _BUMP_ORDER = {"none": 0, "patch": 1, "minor": 2, "major": 3}
 
 # Mirror of @semantic-release/commit-analyzer default-release-rules.js
-# (semantic-release 25). `breaking` is handled structurally in
+# (semantic-release 26). `breaking` is handled structurally in
 # classify_commit (a `!` marker or a BREAKING CHANGE footer beats any type).
 _SEMREL_DEFAULT_BUMP: dict[str, str] = {
     "feat": "minor",
