@@ -144,25 +144,25 @@ class TestAutoUpdate:
     def test_bumps_past_the_cooldown_then_relocks(
         self, ssot: Path, npm: _Npm, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        # 0.18.14 is 7.5 days old at midnight; 0.18.15 is inside the soak.
+        # 99.0.0 is 7.5 days old at midnight; 99.0.1 is inside the soak.
         _registry(
             monkeypatch,
             {
                 "linkedom": [
-                    {"tag_name": "0.18.14", "published_at": "2026-05-20T12:00:00Z"},
-                    {"tag_name": "0.18.15", "published_at": "2026-05-21T12:00:00Z"},
+                    {"tag_name": "99.0.0", "published_at": "2026-05-20T12:00:00Z"},
+                    {"tag_name": "99.0.1", "published_at": "2026-05-21T12:00:00Z"},
                 ]
             },
         )
         assert relock._auto_update(TODAY) == 0
 
         written = yaml.safe_load(ssot.read_text("utf-8"))["tools"]
-        assert written["linkedom"]["version"] == "0.18.14"
+        assert written["linkedom"]["version"] == "99.0.0"
         (call,) = npm.calls
-        assert call["manifest"]["dependencies"]["linkedom"] == "0.18.14"
+        assert call["manifest"]["dependencies"]["linkedom"] == "99.0.0"
         assert "--before=2026-05-21" in call["cmd"]
         lock = json.loads(relock.LOCKFILE.read_text("utf-8"))
-        assert lock["from"]["dependencies"]["linkedom"] == "0.18.14"
+        assert lock["from"]["dependencies"]["linkedom"] == "99.0.0"
 
     def test_a_failed_relock_restores_the_pins(
         self, ssot: Path, npm: _Npm, monkeypatch: pytest.MonkeyPatch
@@ -172,14 +172,14 @@ class TestAutoUpdate:
         _registry(
             monkeypatch,
             {
-                "mermaid": [
+                "linkedom": [
                     {"tag_name": "99.0.0", "published_at": "2026-05-01T00:00:00Z"}
                 ]
             },
         )
         assert relock._auto_update(TODAY) == 1
         assert ssot.read_text("utf-8") == before
-        assert versions.tool_version("mermaid") != "99.0.0"
+        assert versions.tool_version("linkedom") != "99.0.0"
         assert not relock.LOCKFILE.exists()
 
     def test_nothing_newer_relocks_nothing(

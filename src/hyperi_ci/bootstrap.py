@@ -334,9 +334,8 @@ def install_node() -> int:
 
     nvm is the versions.yaml ``tools.nvm`` tag, through that tag's install.sh
     checked against its pinned sha256. One Node major only, the one the CI
-    workflows default to. ``--latest-npm`` because `npm install -g npm@latest`
-    over an existing npm leaves a broken dependency tree (MODULE_NOT_FOUND:
-    promise-retry), while nvm upgrades atomically.
+    workflows default to. npm is the one that Node ships, as on a GitHub-hosted
+    runner: a newer major can block dependency install scripts.
     """
     if not _is_linux():
         logger.info("Skipping Node bootstrap on non-Linux")
@@ -356,7 +355,7 @@ def install_node() -> int:
     script = (
         f'export NVM_DIR="{nvm_dir}"\n'
         f'. "$NVM_DIR/nvm.sh"\n'
-        f'nvm install "{major}" --latest-npm && '
+        f'nvm install "{major}" && '
         f'nvm alias default "{major}" && '
         f"npm install --global --ignore-scripts {corepack} && "
         f"nvm cache clear || exit 1\n"
