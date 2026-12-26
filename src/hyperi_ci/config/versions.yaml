@@ -650,10 +650,10 @@ runtimes:
       - .github/workflows/rust-ci.yml
       - .github/workflows/python-ci.yml
       - .github/workflows/go-ci.yml
-  # semantic-release 26 needs Node >=26.13, so the tagger has its own major and
-  # no project's build moves with it.
+  # The oldest Node semantic-release runs on. The action takes this or any later
+  # minor, and no project's build moves with it.
   node-tagger:
-    version: "26"
+    version: "26.13"
     pin: .github/actions/setup-semantic-release/action.yml
   rust: stable
   # The Go the runner image bakes into /usr/local/go (bootstrap.py). CI jobs
