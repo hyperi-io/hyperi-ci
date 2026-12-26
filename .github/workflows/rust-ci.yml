@@ -270,7 +270,7 @@ jobs:
         id: mirror-token
         if: steps.predict.outputs.run-checks == 'true' && github.event.pull_request.head.repo.fork != true && vars.CI_TOOLS_APP_CLIENT_ID != ''
         continue-on-error: true
-        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           client-id: ${{ vars.CI_TOOLS_APP_CLIENT_ID }}
           private-key: ${{ secrets.CI_TOOLS_APP_PRIVATE_KEY }}
@@ -425,7 +425,7 @@ jobs:
       # Runs on ARC too, so every job compiles with the requested toolchain, not
       # the one the runner image baked in (issue #509).
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: ${{ inputs.rust-toolchain }}
           components: clippy, rustfmt
@@ -580,7 +580,7 @@ jobs:
       # Runs on ARC too, so every job compiles with the requested toolchain, not
       # the one the runner image baked in (issue #509).
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: ${{ inputs.rust-toolchain }}
           # A Windows or macOS leg lints its own OS's code before the tests.
@@ -627,7 +627,7 @@ jobs:
         # checkouts and test-github-token: org need the CI tools App's.
         id: org-read-token
         if: (inputs.test-github-token == 'org' || inputs.submodules != '' || inputs.sibling-checkouts != '') && github.event.pull_request.head.repo.fork != true && vars.CI_TOOLS_APP_CLIENT_ID != ''
-        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           client-id: ${{ vars.CI_TOOLS_APP_CLIENT_ID }}
           private-key: ${{ secrets.CI_TOOLS_APP_PRIVATE_KEY }}
@@ -775,7 +775,7 @@ jobs:
           project-dir: ${{ inputs.project-dir }}
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: ${{ inputs.rust-toolchain }}
 
@@ -839,7 +839,7 @@ jobs:
       # Runs on ARC too, so every job compiles with the requested toolchain, not
       # the one the runner image baked in (issue #509).
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: ${{ inputs.rust-toolchain }}
 
@@ -961,7 +961,7 @@ jobs:
         run: ${{ env.HYPERCI_INSTALL }} stamp-version "$NEXT_VERSION"
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: ${{ inputs.rust-toolchain }}
 
@@ -1057,7 +1057,7 @@ jobs:
         run: ${{ env.HYPERCI_INSTALL }} stamp-version "$NEXT_VERSION"
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: ${{ inputs.rust-toolchain }}
 
@@ -1172,7 +1172,7 @@ jobs:
         run: ${{ env.HYPERCI_INSTALL }} stamp-version "$NEXT_VERSION"
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: ${{ inputs.rust-toolchain }}
 
@@ -1294,7 +1294,7 @@ jobs:
 
       # The BOLT fallback recompiles with cargo-pgo, so it needs the toolchain.
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: ${{ inputs.rust-toolchain }}
 

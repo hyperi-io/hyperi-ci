@@ -63,11 +63,11 @@ tools:
   # The PyPI wheel, because github.com/asamarts/alint no longer serves releases.
   # The digests are the wheels'.
   alint:
-    version: "0.23.0"
+    version: "0.24.0"
     pypi: alint
     sha256:
-      x86_64: 9b5dae83e058941ad1ea5c0b58fd7e31066cabddd7f1808de7430588d8662ece
-      aarch64: bf0754da6c507fb918a9d8b7fe0d83ab5a7849eb65774c858b8848233bff3fd0
+      x86_64: a5ae28dcb4cdef100a25cf21e69b29e1b2f90277f6326f85b42dcf29903c38f6
+      aarch64: 0f59f75c9d01b8046827faf91976a3c7a4fb8be0cb62c9be73ba5fbfa9b9325a
   gitleaks:
     version: v8.30.1
     repo: gitleaks/gitleaks
@@ -75,11 +75,11 @@ tools:
       x64: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
       arm64: e4a487ee7ccd7d3a7f7ec08657610aa3606637dab924210b3aee62570fb4b080
   hadolint:
-    version: "v2.16.1"
+    version: "v2.17.0"
     repo: hadolint/hadolint
     sha256:
-      x86_64: a61d39d96e6567f80066a978f37374116392ebae7024f1e09130eb1c96402244
-      arm64: 1456de767eff1cdd566a4a2f73d600f98d9f7af7e010212de98b40a02e02802e
+      x86_64: f6b18723466c74b16396a3d9a7018a7822592978a7246ddb6f4e2de1357706b3
+      arm64: 10253e832d05a2a0abeae267260d2b046517b7e6249340f55672b6eb300f6ecf
   kubeconform:
     version: v0.8.0
     repo: yannh/kubeconform
@@ -105,14 +105,14 @@ tools:
   # (`uv run scripts/relock-node-tools.py`), or `npm ci` refuses the mismatch.
   # `relock-node-tools.py --auto-update` makes the bump and the relock together.
   linkedom:
-    version: 0.18.13
+    version: 0.18.15
     npm: linkedom
     lockfile: src/hyperi_ci/config/node-tools/package-lock.json
   # Risk accepted: braces 3.0.3 (GHSA-vfj7-8cjw-p6xm, no fixed release) reaches
   # here through micromatch. It expands only the globs the linted repo supplies,
   # and that repo's `.markdownlint-cli2.cjs` already runs code in the same job.
   markdownlint-cli2:
-    version: 0.23.3
+    version: 0.25.0
     npm: markdownlint-cli2
     lockfile: src/hyperi_ci/config/node-tools/package-lock.json
   mermaid:
@@ -126,22 +126,10 @@ tools:
     version: 4.18.1
     npm: lodash-es
     lockfile: src/hyperi_ci/config/node-tools/package-lock.json
-  # markdownlint-cli2 pins smol-toml 1.8.0 exactly (quadratic parse, fixed in 1.9.0).
-  smol-toml:
-    version: 1.9.0
-    npm: smol-toml
-    lockfile: src/hyperi_ci/config/node-tools/package-lock.json
-  # markdownlint-cli2 0.23.3 pins markdown-it 15.0.1 exactly (GHSA-gfr2-rv44-r23c,
-  # GHSA-r7fv-28h4-cvq7, GHSA-vfgh-jcmw-g37q, fixed in 15.0.3). Drop this entry
-  # once a markdownlint-cli2 past the 7-day cooldown pins markdown-it 15.0.3 or later.
-  markdown-it:
-    version: 15.0.3
-    npm: markdown-it
-    lockfile: src/hyperi_ci/config/node-tools/package-lock.json
   # mermaid takes katex ^0.16, which carries the prototype-pollution trust bypass
   # fixed in 0.18.2. The mermaid check parses grammar and never renders maths.
   katex:
-    version: "0.19.0"
+    version: "0.19.1"
     npm: katex
     lockfile: src/hyperi_ci/config/node-tools/package-lock.json
   # linkedom's htmlparser2 10 takes domutils ^3.2.2, and no 3.x has the fix for its
@@ -164,12 +152,12 @@ tools:
   # code runs, so it cannot read this file. update-versions.py writes those
   # mirrors; never hand-edit a marked line.
   osv-scanner:
-    version: "v2.7.1"
+    version: "v2.8.0"
     repo: google/osv-scanner
     pin: .github/actions/setup-osv-scanner/action.yml
     sha256:
-      amd64: fb7dab19a8bd9bbe5c3189f09d4b7ee1820c9553a23bac202648a56efd2f6ee8
-      arm64: 983d22fbad9724514e3fcc6acc83b5fa64c5ffa6b0d9f510028f22c1b223ff81
+      amd64: 8ef2f8645e489d8801cfa658c6e7baca2a51e8972170a09e80bedd4ccb768494
+      arm64: ec0fa80a543d7d932b9dbc2e8dab5ccf683a10ca236dde51070509bb04a43f63
   golangci-lint:
     version: "v2.16.0"
     repo: golangci/golangci-lint
@@ -236,17 +224,17 @@ tools:
   # Upstream publishes a `.sha256` per asset - these were cross-checked against
   # it at pin time.
   cargo-nextest:
-    version: "0.9.152"
+    version: "0.9.154"
     repo: nextest-rs/nextest
     tag_prefix: cargo-nextest-
     pin: .github/actions/setup-nextest/action.yml
     sha256:
       # Linux is musl (static) on both arches. `macos` (one universal build) and
       # `windows` (x86_64-pc-windows-msvc) are platform keys, not arches.
-      amd64: 521c5f790ed07ee69d0a88403d9d86a8c8ab27977f12fc73f22aa4e7e14a0f71
-      arm64: f168dbfe9c9c3a4b247cf10d9c260f3dac90a1373f5c4b1bfd3b0b8ac8d77095
-      macos: 2fadf57df4243e691f088ee3bff4f4ab9af16da0c95a1db84b5cb1685e098a76
-      windows: 0384fc89a5a547d4fd5e183fcc101d31dba2837feafd8e64d5ea003a0ddb1941
+      amd64: 20e8811cceb5e48aadaec635b5f8429933d358ab701891f2eebb31a8e1c080a1
+      arm64: 175cfa276c1a5f13e26ea45ff75fed7e97e22b38d06bcd1dd0645d9c420c6358
+      macos: 0418664e66de28e13d9e2cf8c3e0db947b2f59c6d5133c593538aef4e23f4ca8
+      windows: f87b8ed439cdcee1a9d623a9535babf964ab02854904c8a25380d8bded267b40
   # Coverage for the TEST job, not quality -- `test.coverage` was honoured up
   # to the point a tool would run and then found none, so coverage had never
   # run on any repo (issue #140). Chosen over cargo-tarpaulin because
@@ -318,22 +306,22 @@ tools:
   # Releases, so `--stable` reads the tags and reports a bump for a hand edit:
   # take each digest from that archive's `<target>/rustup-init.sha256`.
   rustup:
-    version: 1.29.1
+    version: 1.29.4
     repo: rust-lang/rustup
     release_source: tags
     sha256:
-      x86_64: dda7234360b7f578ca8b0ddcb80145646fa61a67c1720a5abc7051b35c9fcb71
-      aarch64: 15f6e4ce9f583b929c996c91562bad6d4454f3281de858b02cdfdef615fac433
+      x86_64: dd881cd289f588cae10e098b675fe77e2dc66cba7246a2ef2381f33a0f363c13
+      aarch64: 62688ed6e38d7331725d3d7d6029811188350be85d74f07f6edf22929a8a9125
   # The bake runs nvm's install.sh from this tag, which installs that same tag.
   # The digest covers the script, arch-independent. The release carries no
   # assets, so `--stable` reports a bump for a hand edit: sha256 the tag's
   # raw.githubusercontent.com/nvm-sh/nvm/<tag>/install.sh, and cross-check
   # `git hash-object` of it against the contents API's blob sha at that ref.
   nvm:
-    version: v0.40.8
+    version: v0.42.0
     repo: nvm-sh/nvm
     sha256:
-      script: 48a0eee9a60e07422dce0eb5774754c83889570ca1ee2566c516acbe8af03a9e
+      script: 0c41bdc6d7fb9aa87d07a6e2dbac8584bc0ef76d59a2bfab625a83fe36917b80
   # hyperi-developer's pinned install mirrors this entry; nothing in hyperi-ci reads it.
   cargo-chef:
     version: v0.1.78
@@ -351,27 +339,27 @@ tools:
   # sign.py signs GHCR images and SHA256SUMS keyless with it. Digests from
   # upstream's cosign_checksums.txt.
   cosign:
-    version: v3.1.6
+    version: "v3.1.7"
     repo: sigstore/cosign
     sha256:
-      amd64: 318a99ade4156a0c4113aa983b46c0a0830fa7896a096c63121ee47b610a94c6
-      arm64: bbb2ebc765f483cf9fac42da8763dddc2b55b350ee12ea0c44a520a6d6d52334
+      amd64: 51c91de4d1a42872db0067b48518175e8cb08f6c1d53c21bdc8cb1c552f53afe
+      arm64: c84ae4e7cf6e53144927a255cc74f160d737d916332d2e78eec681ec33b90977
   # native_tools.py fetches Helm from get.helm.sh for a project's tests
   # (`test.native_tools`) and for lint-iac, and checks these digests. They were cross-checked
   # against upstream's `.sha256sum` files and the release notes at pin time.
   helm:
-    version: v4.3.0
+    version: v4.3.3
     repo: helm/helm
     sha256:
-      amd64: 86584a54def73570558f66f5111cc53dfed56689637ae32c1201205d494f54fb
-      arm64: 31c5794dd55c66a51e6b7d2e2ac7a114ae8b1de41ff1d9ba51748ac973b06a08
-      darwin-arm64: d3870437e1e95b67f8edbde964156c84a26503f560821d40c542441658934fba
+      amd64: 6cdf79e68da335e67f615c89c9ff090ff4733dbfef5ee8fd5f93ffbdd7460656
+      arm64: 4df87b2eb63600185b960efb3eb16524e4cc50a0165555943639fae4ca462637
+      darwin-arm64: f9159afca8952e25e7fd4f9b74b07cb402b11a6c38c5366f930cfd2ef27f5462
   # native_deps.ensure_aws_cli installs the versioned zip for the R2 upload. The
   # detached signature (not a digest here) is the integrity anchor. Tags are
   # bare semver on the v2 branch and the repo cuts no GitHub Releases, so
   # `--stable` reads the tags.
   aws-cli:
-    version: "2.43.7"
+    version: "2.44.5"
     repo: aws/aws-cli
     release_source: tags
   # lint-iac fetches these two through native_tools.py on Linux CI when the
@@ -407,11 +395,11 @@ tools:
   # when brew or choco leaves no protoc on PATH. Keyed by the asset's platform
   # spelling, digests from GitHub's recorded asset digests at pin time.
   protoc:
-    version: "v37.0"
+    version: "v37.1"
     repo: protocolbuffers/protobuf
     sha256:
-      win64: 52c6d9c7e3172f1b4fdd4fe4701f6f743acd95a0cb8cbc8d780cf540ce98ec54
-      osx-aarch_64: 72926acc267c6da43ae81b8d1ba099c700a6a453d517e44ee12980f05cd59be5
+      win64: 45c8ba4bd45cee831504da9a1bd410e5c50e3a48bf658553de5586071e7640c0
+      osx-aarch_64: 54960dc0dd71d714d653ec2050bd3f3b0e8393f4c3f174dffc89445e5cee601f
 
   # Quality tools resolved at JOB TIME through uvx / `uv run --with`. Unpinned,
   # each job took whatever PyPI served that morning, so a bad release could
@@ -420,7 +408,7 @@ tools:
   # reads PyPI's own upload times and applies the same 7-day cooldown. Python
   # reads these through hyperi_ci.versions, so there is no `pin:` and no copy.
   semgrep:
-    version: "1.189.0"
+    version: "1.190.0"
     pypi: semgrep
     # semgrep-core is killed on 3.15 (1.183.0 and 1.187.0 exit 2). Drop this
     # once a release scans clean on runtimes.python.
@@ -454,7 +442,7 @@ tools:
     version: "0.17.8"
     pypi: ruff
   ty:
-    version: "1.4.0"
+    version: "1.5.0"
     pypi: ty
   # Builds a Rust repo's PyO3 bindings. The zig extra brings the ziglang it
   # supports, for manylinux and musllinux wheels.
@@ -480,7 +468,7 @@ tools:
   # Mirrored into that composite's `default:`, which GitHub parses before our
   # code runs. uv fetches it from PyPI, so there is no release asset to digest.
   pyyaml:
-    version: "6.0.4"
+    version: "6.0.5"
     pypi: pyyaml
     pin: .github/actions/predict-version/action.yml
 
@@ -580,10 +568,10 @@ static_libs_release:
   # digests below. Delete this line to fetch from hyperi-ci's GitHub releases,
   # which the static-libs workflow always publishes to as well.
   base_url: https://downloads.hyperi.io/hyperi-ci/static-libs
-  tag: static-libs-rdkafka2.16.0-openssl3.5.9-152897e17d06
+  tag: static-libs-rdkafka2.16.0-openssl3.5.10-19b6b3aaa1aa
   sha256:
-    x86_64-unknown-linux-gnu: a23730d77608daffff81536c12ec3c286634acacdcc9f4cc083b9a89e6ef79cb
-    aarch64-unknown-linux-gnu: 57f78dc9883bd6691b507aef5a8ceaf785e52cfcba73c14a5587034fc3456ff9
+    x86_64-unknown-linux-gnu: a45eccbc796fbffa2b5aaedab7b1e364ea59d75571097fe66eab7cf189109408
+    aarch64-unknown-linux-gnu: 499cda165b2175b09c78cc96115016117b8eab670bf812899f7d2c2a9d39cd0f
 
 # Upstream capabilities we WANT but that are not ready yet.
 #
