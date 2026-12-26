@@ -2,8 +2,8 @@
 
 ## Container + k8s + IaC linting added
 
-The quality stage now runs hadolint as a **blocking Dockerfile gate** (plus the
-droast advisory), and `hyperi-ci lint-iac` covers gitops / infra repos (charts,
+The quality stage now runs hadolint as a **blocking Dockerfile gate**,
+and `hyperi-ci lint-iac` covers gitops / infra repos (charts,
 manifests, kustomize, OpenTofu, ansible, compose). Full reference:
 [quality-gate-tools.md](../quality-gate-tools.md).
 

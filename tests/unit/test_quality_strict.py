@@ -57,7 +57,6 @@ _NOT_SECURITY = frozenset(
         "hadolint",
         "actionlint",
         "runner_rules",
-        "droast",
         "kubeconform",
         "kube_linter",
         "compose_config",

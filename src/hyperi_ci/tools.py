@@ -97,16 +97,6 @@ _REGISTRY: dict[str, ToolInfo] = {
         ),
         url="https://github.com/hadolint/hadolint#install",
     ),
-    "droast": ToolInfo(
-        purpose="Dockerfile advisory - cache ordering / .dockerignore / npm ci (DF070/DF033/DF031)",
-        # Advisory-only, never auto-installed.
-        install=(
-            "cargo binstall dockerfile-roast",
-            "cargo install dockerfile-roast  # from source - slowest",
-            "download a release binary: https://github.com/immanuwell/dockerfile-roast/releases/latest",
-        ),
-        url="https://github.com/immanuwell/dockerfile-roast",
-    ),
     "kubeconform": ToolInfo(
         purpose="Kubernetes manifest schema validation gate",
         # Linux CI auto-installs the pinned release, so this is for local dev.
