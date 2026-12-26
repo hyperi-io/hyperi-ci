@@ -267,9 +267,11 @@ class TestExitCodes:
         monkeypatch.setattr(semgrep, "warn", logged.append)
         monkeypatch.setattr(semgrep, "error", logged.append)
 
-        assert semgrep.run(_cfg({"quality": {"semgrep": raw}})) == expected
+        limits = {"semgrep_rule_seconds": 60}
+        config = _cfg({"quality": {"semgrep": raw}, "limits": limits})
+        assert semgrep.run(config) == expected
         [cmd] = calls
-        assert cmd[cmd.index("--timeout") + 1] == str(semgrep.RULE_TIMEOUT_SECONDS)
+        assert cmd[cmd.index("--timeout") + 1] == "60"
         if said is None:
             assert logged == []
         else:

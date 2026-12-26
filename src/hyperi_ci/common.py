@@ -41,6 +41,7 @@ from scalo.logger import setup as _setup_logger
 from scalo.logger.scrub import ScrubConfig, SecretsConfig
 
 from hyperi_ci.ci_env import is_ci as is_ci
+from hyperi_ci.config import limit
 from hyperi_ci.repo_path import RepoPathError, confine
 from hyperi_ci.version_source import latest_tag_version
 from hyperi_ci.web_tls import web_context
@@ -727,12 +728,6 @@ def backoff(retry: int) -> float:
     return random.uniform(0.5, 1.0) * 2 ** (retry - 1)  # noqa: S311 -- retry jitter, not a cryptographic use
 
 
-# With backoff() this spans about 1+2+...+64 seconds, long enough to ride out a
-# GitHub release-download 504 burst.
-_CURL_RETRIES = 7
-# No retry starts once this many seconds have passed since the first attempt.
-_CURL_RETRY_MAX_TIME = 600
-_CURL_CONNECT_TIMEOUT = 10
 _CURL_MAX_TIME = 180
 # Seconds past --max-time before the process is killed.
 _CURL_BACKSTOP = 20
@@ -819,11 +814,12 @@ def curl_fetch(
     the ``-o`` file and only the HTTP status on stdout.
 
     A 5xx, 408 or 429, a transfer cut off mid-body, a timeout or any other curl
-    failure is retried up to 7 times with :func:`backoff` waits. No retry starts
-    more than 600s after the first attempt, or twice ``max_time`` when that is
-    longer, so a slow asset's timed-out attempt is retried once. Any other HTTP
-    status is final, because asking again gets the same answer and spends rate
-    limit.
+    failure is retried up to ``limits.download_retries`` times with
+    :func:`backoff` waits. No retry starts later than
+    ``limits.download_retry_window_seconds`` after the first attempt, or twice
+    ``max_time`` when that is longer, so a slow asset's timed-out attempt is
+    retried once. Any other HTTP status is final, because asking again gets the
+    same answer and spends rate limit.
 
     Only https is fetched, a redirect included. A curl that outlives its own
     ``--max-time`` is killed 20 seconds later and counts as a timeout (exit 28).
@@ -856,7 +852,7 @@ def curl_fetch(
         tls_floor(url),
         *(["-L"] if follow_redirects else []),
         "--connect-timeout",
-        str(_CURL_CONNECT_TIMEOUT),
+        str(limit("limits.download_connect_seconds")),
         "--max-time",
         str(max_time),
         "-w",
@@ -867,7 +863,8 @@ def curl_fetch(
         url,
     ]
     shown = _redact_url(url)
-    window = max(_CURL_RETRY_MAX_TIME, 2 * max_time)
+    retries = limit("limits.download_retries")
+    window = max(limit("limits.download_retry_window_seconds"), 2 * max_time)
     started = time.monotonic()
     retry = 0
     while True:
@@ -883,17 +880,12 @@ def curl_fetch(
         delay = backoff(retry + 1)
         # The wait before a retry counts toward the window.
         retry_starts = time.monotonic() - started + delay
-        if (
-            retry == _CURL_RETRIES
-            or retry_starts >= window
-            or not _curl_retryable(result)
-        ):
+        if retry == retries or retry_starts >= window or not _curl_retryable(result):
             info(f"{shown}: {reason}")
             return result
         retry += 1
         info(
-            f"{shown}: {reason}, retrying in {delay:.1f}s "
-            f"(retry {retry} of {_CURL_RETRIES})"
+            f"{shown}: {reason}, retrying in {delay:.1f}s (retry {retry} of {retries})"
         )
         time.sleep(delay)
 

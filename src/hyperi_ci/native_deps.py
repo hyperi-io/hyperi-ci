@@ -33,7 +33,6 @@ from scalo import logger
 
 from hyperi_ci.apt_retry import (
     APT_RETRY_OPTION,
-    APT_UPDATE_ATTEMPTS,
     APT_UPDATE_BACKOFF_SECONDS,
 )
 from hyperi_ci.common import (
@@ -52,6 +51,7 @@ from hyperi_ci.common import (
     url_read,
     warn,
 )
+from hyperi_ci.config import limit
 from hyperi_ci.llvm_version import (
     LLVMVersionError,
     default_llvm_major,
@@ -607,7 +607,8 @@ def _apt_update(apt_get: list[str], used_urls: Sequence[str] = ()) -> None:
     confined to sources hyperi-ci installs nothing from, such as a runner
     image's packages.microsoft.com entry, is logged once and not retried.
     """
-    for attempt in range(1, APT_UPDATE_ATTEMPTS + 1):
+    attempts = limit("limits.apt_update_attempts")
+    for attempt in range(1, attempts + 1):
         rc, output = stream_cmd([*apt_get, "update"], on_line=None, on_chunk=echo_chunk)
         if rc == 0:
             return
@@ -618,7 +619,7 @@ def _apt_update(apt_get: list[str], used_urls: Sequence[str] = ()) -> None:
                 "installs nothing from there, so the install goes ahead."
             )
             return
-        if attempt == APT_UPDATE_ATTEMPTS:
+        if attempt == attempts:
             logger.warning("apt-get update failed -- continuing anyway")
             return
         time.sleep(attempt * APT_UPDATE_BACKOFF_SECONDS)
