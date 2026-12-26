@@ -28,6 +28,7 @@ from typing import Any
 import yaml
 
 from hyperi_ci import badges, licenses
+from hyperi_ci.channel import COOLDOWN_DAYS
 from hyperi_ci.common import error, info, run_cmd, success, warn
 from hyperi_ci.config import load_config
 from hyperi_ci.crate_shape import crate_only
@@ -636,6 +637,7 @@ CONTRIBUTING = "CONTRIBUTING.md"
 README = "README.md"
 COMMIT_HOOK = ".githooks/commit-msg"
 PRE_PUSH_HOOK = ".githooks/pre-push"
+_FIRST_PARTY = ("hyperi-ci", "scalo", "grippo")
 OUTPUTS = (
     CONFIG,
     MAKEFILE,
@@ -645,6 +647,19 @@ OUTPUTS = (
     COMMIT_HOOK,
     PRE_PUSH_HOOK,
 )
+
+
+def _hook_uvx() -> str:
+    """Return the commit hook's uvx command, with the cooldown CI installs under.
+
+    Unpinned, uv takes the default Python and may resolve a release old enough
+    to support it.
+    """
+    exempt = " ".join(f"--exclude-newer-package {name}=P0D" for name in _FIRST_PARTY)
+    return (
+        f"uvx --python {runtime_version('python')} "
+        f"--exclude-newer P{COOLDOWN_DAYS}D {exempt} hyperi-ci"
+    )
 
 
 def init_project(
@@ -795,9 +810,13 @@ def init_project(
             "if command -v hyperi-ci >/dev/null 2>&1; then\n"
             '    hyperi-ci check-commit "$1"\n'
             "elif command -v uvx >/dev/null 2>&1; then\n"
-            # Unpinned, uv takes the default Python and may resolve a release
-            # old enough to support it.
-            f'    uvx --python {runtime_version("python")} hyperi-ci check-commit "$1"\n'
+            f"    cli=({_hook_uvx()})\n"
+            '    if ! "${cli[@]}" --version >/dev/null; then\n'
+            '        echo "Warning: could not fetch hyperi-ci, so this commit message '
+            'was not checked. CI checks it." >&2\n'
+            "        exit 0\n"
+            "    fi\n"
+            '    "${cli[@]}" check-commit "$1"\n'
             "else\n"
             '    echo "Warning: hyperi-ci not found -- skipping commit validation" >&2\n'
             "    exit 0\n"
@@ -825,15 +844,14 @@ def init_project(
             "    exit 0\n"
             "fi\n"
             "\n"
-            "echo ''\n"
-            "echo '  Push blocked. Use hyperi-ci push instead of git push.'\n"
-            "echo ''\n"
-            "echo '    hyperi-ci push            # normal push with pre-checks'\n"
-            "echo '    hyperi-ci push --release  # push + auto-publish if CI passes'\n"
-            "echo '    hyperi-ci push --no-ci    # push, skip CI'\n"
-            "echo ''\n"
-            "echo '  To bypass (emergency): HYPERCI_PUSH=1 git push'\n"
-            "echo ''\n"
+            "cat >&2 <<'EOF'\n"
+            "\n"
+            "  Push blocked. Use hyperi-ci push instead of git push.\n"
+            "\n"
+            "    hyperi-ci push            # normal push with pre-checks\n"
+            "    hyperi-ci push --release  # push + auto-publish if CI passes\n"
+            "\n"
+            "EOF\n"
             "exit 1\n",
             encoding="utf-8",
             newline="\n",

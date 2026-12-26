@@ -1823,6 +1823,16 @@ class TestRuntimeDrift:
         out = update_versions._runtime_drift(self.SSOT, date(2026, 11, 1))
         assert ("drift", "node: 24 but latest LTS is 26") in out
 
+    @pytest.mark.parametrize(
+        ("pinned", "level"), [("24.13", "ok"), ("22.13", "drift"), ("2.4", "drift")]
+    )
+    def test_a_minor_pin_is_checked_on_its_major(
+        self, monkeypatch, pinned: str, level: str
+    ) -> None:
+        self._upstream(monkeypatch)
+        ssot = {"runtimes": {"node-tagger": {"version": pinned}}}
+        assert update_versions._runtime_drift(ssot, self.TODAY)[0][0] == level
+
     def test_gap_between_lts_lines_is_still_checked(self, monkeypatch) -> None:
         # v24 enters maintenance 2026-10-20, v26 enters LTS 2026-10-28.
         self._upstream(monkeypatch)

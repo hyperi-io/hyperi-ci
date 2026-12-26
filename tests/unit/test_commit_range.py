@@ -20,6 +20,7 @@ import pytest
 
 from hyperi_ci.commit_range import (
     commits_in_range,
+    git_log,
     is_harmless_path,
     is_release_worthy,
     is_zero_sha,
@@ -28,6 +29,7 @@ from hyperi_ci.commit_range import (
     unreleased_annotation,
     unreleased_since_tag,
 )
+from hyperi_ci.release_rules import classify_commit
 from tests.git_helpers import commit, commit_at, git, init_repo
 
 
@@ -41,6 +43,13 @@ def _on_push(monkeypatch: pytest.MonkeyPatch, repo: Path, payload: Path) -> None
     monkeypatch.chdir(repo)
     monkeypatch.setenv("GITHUB_EVENT_NAME", "push")
     monkeypatch.setenv("GITHUB_EVENT_PATH", str(payload))
+
+
+def test_a_breaking_line_right_under_the_subject_stays_a_line(tmp_path: Path) -> None:
+    repo = init_repo(tmp_path)
+    commit(repo, "fix: x\nBREAKING CHANGE: y")
+    _, ((_, message),) = git_log(["-1"], cwd=repo)
+    assert classify_commit(message) == "major"
 
 
 class TestCommitsInRange:

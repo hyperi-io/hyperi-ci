@@ -918,7 +918,7 @@ jobs:
         # VERSION file overrides the default at predict time). The plan is the ONE
         # version oracle, so its next-version is materialised via tag-head
         # (idempotent, off-HEAD-guarded, works with persist-credentials: false),
-        # then first-release-notes.mjs renders the CHANGELOG.md entry semantic-release
+        # then first-release-notes renders the CHANGELOG.md entry semantic-release
         # would have. Once the first tag exists this branch never fires again.
         if: ${{ (github.event_name == 'push' || (inputs.from-head == 'true' && inputs.bump == 'auto')) && inputs.fork != 'true' && inputs.candidate != 'true' }}
         env:
@@ -929,7 +929,7 @@ jobs:
           if [ -z "$(git tag --list 'v[0-9]*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' || true)" ]; then
             echo "Tag-less repo -- first release: tagging HEAD v${RELEASE_VERSION} from the plan's prediction"
             GH_TOKEN="$GITHUB_TOKEN" ${{ env.HYPERCI_INSTALL }} tag-head --bump "$RELEASE_VERSION"
-            node "$HYPERCI_FIRST_RELEASE_NOTES" "$RELEASE_VERSION" "https://github.com/${GITHUB_REPOSITORY}"
+            first-release-notes "$RELEASE_VERSION" "https://github.com/${GITHUB_REPOSITORY}"
           else
             semantic-release --repository-url "https://github.com/${GITHUB_REPOSITORY}"
           fi
