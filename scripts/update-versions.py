@@ -930,19 +930,12 @@ def _tag_releases(repo: str, now: datetime) -> list[dict[str, Any]] | None:
     return out
 
 
-def _commit_date(entry: object) -> str:
-    """Return the committer date of one GitHub API commit, or an empty string."""
-    if not isinstance(entry, dict):
-        return ""
-    return str(entry.get("commit", {}).get("committer", {}).get("date") or "")
-
-
 def _latest_commit(repo: str, current: str, now: datetime) -> tuple[str | None, str]:
     """Newest commit past the cooldown on the default branch of ``repo``.
 
     For `release_source: commits`, a data repo whose tags don't follow what it
-    publishes. Returns what :func:`_latest_tool_release` does. A pin younger than
-    the cooldown is left alone, never rolled back.
+    publishes. Returns what :func:`_latest_tool_release` does. A pin the branch
+    does not lead on from is left alone, never rolled back.
     """
     until = (now - timedelta(days=_cooldown())).strftime("%Y-%m-%dT%H:%M:%SZ")
     aged = _gh_json(f"/repos/{repo}/commits?until={until}&per_page=1")
@@ -950,16 +943,17 @@ def _latest_commit(repo: str, current: str, now: datetime) -> tuple[str | None, 
         return None, "lookup-failed"
     if not aged:
         return None, "no-candidate"
-    latest = str(aged[0].get("sha") or "")
-    if latest == current:
-        return None, "current"
-    pinned = _commit_date(_gh_json(f"/repos/{repo}/commits/{current}"))
-    if not latest or not pinned:
+    latest = str(aged[0]["sha"])
+    compared = _gh_json(f"/repos/{repo}/compare/{current}...{latest}?per_page=1")
+    if not isinstance(compared, dict):
         return None, "lookup-failed"
-    # ISO 8601 UTC stamps sort as text.
-    if _commit_date(aged[0]) <= pinned:
-        return None, "current"
-    return latest, "ok"
+    match compared.get("status"):
+        case "ahead":
+            return latest, "ok"
+        case "identical" | "behind":
+            return None, "current"
+        case _:
+            return None, "no-candidate"
 
 
 def _pypi_releases(package: str) -> list[dict[str, Any]] | None:

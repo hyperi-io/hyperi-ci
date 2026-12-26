@@ -11,9 +11,6 @@ GitHub limits anonymous downloads per address, which hosted runners share. So
 each catalogue is fetched with git instead, one fetch at the commit pinned in
 ``versions.yaml``, into the hyperi-ci cache. A second run at the same pin needs
 no network.
-
-The CRD catalogue holds hundreds of API groups, so only the groups the
-manifests name are fetched.
 """
 
 import contextlib
@@ -38,10 +35,8 @@ CRDS = "crds-catalog"
 _KUBERNETES_FILE = "{{.ResourceKind}}{{.KindSuffix}}.json"
 _CRD_FILE = "{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json"
 
-# A group with no dot (`apps`, `batch`) is built in, so no CRD schema has one.
-_CRD_GROUP = re.compile(
-    r"""\bapiVersion["']?\s*:\s*["']?([a-z0-9][a-z0-9-]*(?:\.[a-z0-9-]+)+)/"""
-)
+# A manifest can hold any text as its group, and a group becomes a folder name.
+_GROUP = re.compile(r"[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?")
 
 _UNUSED_DAYS = 7
 _GIT_TIMEOUT_SECS = 120
@@ -52,27 +47,20 @@ _GIT_REPO_ENV = (
     "GIT_COMMON_DIR",
     "GIT_DIR",
     "GIT_INDEX_FILE",
+    "GIT_NAMESPACE",
     "GIT_OBJECT_DIRECTORY",
     "GIT_PREFIX",
+    "GIT_QUARANTINE_PATH",
+    "GIT_SHALLOW_FILE",
     "GIT_WORK_TREE",
 )
+
+# Why a catalogue could not be fetched, so lint-iac's next check doesn't wait again.
+_failed: dict[str, str] = {}
 
 
 class SchemaFetchError(RuntimeError):
     """A schema catalogue could not be fetched."""
-
-
-def crd_groups(manifests: Iterable[Path]) -> list[str]:
-    """Return the dotted API groups the manifests name, sorted.
-
-    A manifest that cannot be read is left for kubeconform to report.
-    """
-    groups: set[str] = set()
-    for path in manifests:
-        with contextlib.suppress(OSError):
-            text = path.read_text(encoding="utf-8", errors="replace")
-            groups.update(_CRD_GROUP.findall(text))
-    return sorted(groups)
 
 
 def _source(name: str) -> str:
@@ -97,20 +85,22 @@ def _git(clone: Path, *args: str) -> str:
         )
     except subprocess.TimeoutExpired:
         return f"git {args[0]} gave no result within {_GIT_TIMEOUT_SECS}s"
-    except OSError as exc:
-        return f"could not run git ({exc})"
     if result.returncode == 0:
         return ""
     lines = (result.stderr or "").strip().splitlines()
-    return lines[-1] if lines else f"git {args[0]} exited {result.returncode}"
+    # The first error is the cause. Later ones only say what it stopped.
+    causes = [ln for ln in lines if ln.startswith(("fatal:", "error:"))] or lines[-1:]
+    return causes[0] if causes else f"git {args[0]} exited {result.returncode}"
 
 
-def _clone(name: str, folders: Sequence[str], clone: Path) -> None:
+def _download(name: str, folders: Sequence[str], clone: Path) -> str:
     """Check ``folders`` of a catalogue out at its pin, into the empty ``clone``.
 
+    Returns:
+        Why the network steps failed, or an empty string.
+
     Raises:
-        SchemaFetchError: git failed, after ``limits.download_retries`` retries
-            of the steps that use the network.
+        SchemaFetchError: A step that uses no network failed.
 
     """
     for step in (
@@ -120,32 +110,64 @@ def _clone(name: str, folders: Sequence[str], clone: Path) -> None:
     ):
         if why := _git(clone, *step):
             raise SchemaFetchError(f"could not set up a clone of {name}: {why}")
-
     fetch_args = ("fetch", "-q", "--depth", "1", "--filter=blob:none", "origin")
+    # The checkout downloads the files the filter left out.
+    return _git(clone, *fetch_args, tool_version(name)) or _git(
+        clone, "checkout", "-q", "FETCH_HEAD"
+    )
+
+
+def _add(name: str, folders: Sequence[str], pinned: Path) -> None:
+    """Fetch ``folders`` into ``pinned``, with waits between failed attempts.
+
+    Raises:
+        SchemaFetchError: No attempt worked within ``limits.download_retries``
+            and ``limits.download_retry_window_seconds``.
+
+    """
     retries = limit("limits.download_retries")
+    give_up = time.monotonic() + limit("limits.download_retry_window_seconds")
     retry = 0
     while True:
-        # The checkout downloads the files the filter left out.
-        why = _git(clone, *fetch_args, tool_version(name)) or _git(
-            clone, "checkout", "-q", "FETCH_HEAD"
-        )
-        if not why:
-            return
-        if retry == retries:
-            raise SchemaFetchError(f"could not fetch {_source(name)}: {why}")
+        # A git that was killed leaves lock files, so each attempt has a new clone.
+        with tempfile.TemporaryDirectory(
+            dir=pinned.parent, prefix=".fetch-", ignore_cleanup_errors=True
+        ) as tmp:
+            why = _download(name, folders, Path(tmp))
+            if not why:
+                for folder in folders:
+                    _store(Path(tmp) / folder, pinned / folder)
+                return
         retry += 1
         delay = backoff(retry)
+        if retry > retries or time.monotonic() + delay > give_up:
+            raise SchemaFetchError(f"could not fetch {_source(name)}: {why}")
         info(f"  {name}: {why}, retrying in {delay:.1f}s (retry {retry} of {retries})")
         time.sleep(delay)
 
 
+def _store(fetched: Path, target: Path) -> None:
+    """Move a fetched folder into place, or make an empty one if there is none."""
+    if not fetched.is_dir():
+        target.mkdir(exist_ok=True)
+        return
+    try:
+        fetched.rename(target)
+    except OSError:
+        # A run beside this one may have put the same folder there first.
+        if not target.is_dir():
+            raise
+
+
 def _drop_unused(catalogue: Path, keep: Path) -> None:
-    """Remove the copies of other pins that no run has used for a week."""
+    """Remove other pins and abandoned clones that no run has used for a week."""
     cutoff = time.time() - _UNUSED_DAYS * 86400
-    for pin in catalogue.iterdir():
+    for entry in catalogue.iterdir():
         with contextlib.suppress(OSError):
-            if pin != keep and pin.stat().st_mtime < cutoff:
-                shutil.rmtree(pin)
+            if entry != keep and entry.stat().st_mtime < cutoff:
+                # Renamed first, so a removal cut short leaves no partial copy.
+                doomed = entry.rename(entry.with_name(f".drop-{entry.name}"))
+                shutil.rmtree(doomed)
 
 
 def fetch(name: str, folders: Sequence[str]) -> Path:
@@ -155,7 +177,8 @@ def fetch(name: str, folders: Sequence[str]) -> Path:
     kept as an empty folder, so it is not asked for again.
 
     Raises:
-        SchemaFetchError: The catalogue could not be fetched or stored.
+        SchemaFetchError: The catalogue could not be fetched or stored, now or
+            earlier in this process.
 
     """
     catalogue = CACHE_DIR / "k8s-schemas" / name
@@ -167,42 +190,44 @@ def fetch(name: str, folders: Sequence[str]) -> Path:
         missing = [f for f in folders if not (pinned / f).is_dir()]
         if not missing:
             return pinned
+        if name in _failed:
+            raise SchemaFetchError(_failed[name])
         info(f"  {name}: fetching {len(missing)} folder(s) at {pinned.name[:12]}")
-        with tempfile.TemporaryDirectory(
-            dir=pinned, prefix=".fetch-", ignore_cleanup_errors=True
-        ) as tmp:
-            _clone(name, missing, Path(tmp))
-            for folder in missing:
-                _store(Path(tmp) / folder, pinned / folder)
+        _add(name, missing, pinned)
+    except SchemaFetchError as exc:
+        _failed[name] = str(exc)
+        raise
     except OSError as exc:
-        raise SchemaFetchError(f"could not store {name} in {pinned}: {exc}") from exc
+        raise SchemaFetchError(f"could not fetch {name} into {pinned}: {exc}") from exc
     return pinned
 
 
-def _store(fetched: Path, target: Path) -> None:
-    """Move a fetched folder into place, unless a run beside this one did."""
-    fetched.mkdir(exist_ok=True)
-    try:
-        fetched.rename(target)
-    except OSError:
-        if not target.is_dir():
-            raise
-
-
-def locations(manifests: Sequence[Path], *, strict: bool) -> list[str]:
-    """Return kubeconform's schema locations for ``manifests``, all local files.
+def kubernetes(*, strict: bool) -> str:
+    """Return the schema location of the kinds Kubernetes itself defines.
 
     Raises:
-        SchemaFetchError: A catalogue could not be fetched, or the Kubernetes
-            one has no schemas where they are expected. kubeconform skips a kind
-            with no schema, so an empty folder would pass every manifest.
+        SchemaFetchError: The catalogue could not be fetched, or has no schemas
+            where they are expected. kubeconform skips a kind with no schema, so
+            an empty folder would pass every manifest.
 
     """
     folder = "master-standalone-strict" if strict else "master-standalone"
-    kubernetes = fetch(KUBERNETES, [folder]) / folder
-    if not any(kubernetes.glob("*.json")):
+    schemas = fetch(KUBERNETES, [folder]) / folder
+    if not any(schemas.glob("*.json")):
         raise SchemaFetchError(f"{_source(KUBERNETES)} has no schemas in {folder}")
-    found = [f"{kubernetes}/{_KUBERNETES_FILE}"]
-    if groups := crd_groups(manifests):
-        found.append(f"{fetch(CRDS, groups)}/{_CRD_FILE}")
-    return found
+    return f"{schemas}/{_KUBERNETES_FILE}"
+
+
+def crds(api_versions: Iterable[str]) -> str | None:
+    """Return the schema location of the CRDs in ``api_versions``.
+
+    Returns:
+        The location, or None when no API version names a group.
+
+    Raises:
+        SchemaFetchError: The catalogue could not be fetched.
+
+    """
+    named = {v.partition("/")[0] for v in api_versions if "/" in v}
+    groups = sorted(group for group in named if _GROUP.fullmatch(group))
+    return f"{fetch(CRDS, groups)}/{_CRD_FILE}" if groups else None

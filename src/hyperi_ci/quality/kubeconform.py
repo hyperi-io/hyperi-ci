@@ -10,7 +10,9 @@ It takes manifests already rendered by :mod:`hyperi_ci.quality.render` plus
 plain ones (Argo CRs, loose YAML). It reads the Kubernetes schemas and the
 datreeio CRD catalogue from local copies (:mod:`hyperi_ci.quality.k8s_schemas`),
 and ``-ignore-missing-schemas`` reports a CRD with no schema as ``skipped``, not
-``invalid``. ``-strict`` is on unless ``quality.kubeconform.strict`` reads as off.
+``invalid``. It runs on the Kubernetes schemas alone first, and what it skips
+names the CRD groups to fetch for a second run. ``-strict`` is on unless
+``quality.kubeconform.strict`` reads as off.
 
 A ``quality.kubeconform.schema_locations`` URL is downloaded by kubeconform and
 cached per kubeconform pin for at most 7 days. It can spend all its own tries on
@@ -21,6 +23,7 @@ and multi-source ArgoCD apps render with in-repo defaults only.
 """
 
 import contextlib
+import subprocess
 import time
 from pathlib import Path
 
@@ -39,22 +42,6 @@ _CACHE_DAYS = 7
 # kubeconform's message once its own tries at a schema URL are spent.
 _DOWNLOAD_FAILED = "failed downloading schema"
 _DOWNLOAD_RULE = "schema-download"
-
-
-def _schema_locations(config: CIConfig, manifests: list[Path]) -> list[str]:
-    """Return the schema search path: Kubernetes, CRD catalogue, then extras.
-
-    Extras come from the ``quality.kubeconform.schema_locations`` list.
-
-    Raises:
-        SchemaFetchError: A catalogue could not be fetched.
-
-    """
-    locs = k8s_schemas.locations(manifests, strict=strict(config))
-    extra = config.get("quality.kubeconform.schema_locations", [])
-    if isinstance(extra, list):
-        locs.extend(str(x) for x in extra)
-    return locs
 
 
 def _parse(stdout: str) -> list[fdg.Finding] | None:
@@ -91,6 +78,16 @@ def _parse(stdout: str) -> list[fdg.Finding] | None:
     return out
 
 
+def _skipped(stdout: str) -> list[str]:
+    """Return the API version of each resource kubeconform had no schema for."""
+    doc = fdg.load_report(stdout, "resources", list) or {}
+    return [
+        str(r.get("version", ""))
+        for r in doc.get("resources", [])
+        if isinstance(r, dict) and "skipped" in str(r.get("status", "")).lower()
+    ]
+
+
 def strict(config: CIConfig) -> bool:
     """Return whether ``-strict`` is on: ``quality.kubeconform.strict``, default on.
 
@@ -99,6 +96,12 @@ def strict(config: CIConfig) -> bool:
     """
     raw = config.get("quality.kubeconform.strict")
     return raw is None or truthy(raw)
+
+
+def _extra_locations(config: CIConfig) -> list[str]:
+    """Return the ``quality.kubeconform.schema_locations`` list."""
+    extra = config.get("quality.kubeconform.schema_locations", [])
+    return [str(x) for x in extra] if isinstance(extra, list) else []
 
 
 def _schema_cache() -> Path:
@@ -119,12 +122,23 @@ def _schema_cache() -> Path:
 
 def _validate(
     cmd: list[str], mode: str, timeout: float | None
-) -> list[fdg.Finding] | int:
+) -> tuple[list[fdg.Finding] | int, list[str]]:
     """Run kubeconform, again with waits while a schema download fails.
 
     A run keeps the schemas it did fetch in the cache, so the next one asks only
     for the rest.
+
+    Returns:
+        The findings, or the exit code of a run that gave none, and the API
+        versions it had no schema for.
+
     """
+    skipped: list[str] = []
+
+    def parse(result: subprocess.CompletedProcess[str]) -> list[fdg.Finding] | None:
+        skipped[:] = _skipped(result.stdout)
+        return _parse(result.stdout)
+
     retries = limit("limits.download_retries")
     retry = 0
     while True:
@@ -132,14 +146,14 @@ def _validate(
             "kubeconform",
             cmd,
             mode,
-            lambda result: _parse(result.stdout),
+            parse,
             timeout=timeout,
         )
         if isinstance(found, int) or retry == retries:
-            return found
+            return found, skipped
         failed = [f for f in found if f.rule == _DOWNLOAD_RULE]
         if not failed:
-            return found
+            return found, skipped
         retry += 1
         delay = backoff(retry)
         info(
@@ -173,21 +187,22 @@ def run(
     if not exe:
         return missing_tool("kubeconform", mode)
 
-    try:
-        locations = _schema_locations(config, manifests)
-    except k8s_schemas.SchemaFetchError as exc:
-        return fdg.checked_nothing("kubeconform", mode, str(exc))
-
-    cmd = [exe, "-output", "json", "-summary", "-ignore-missing-schemas"]
+    cmd = [exe, "-output", "json", "-summary", "-verbose", "-ignore-missing-schemas"]
     cmd += ["-cache", str(_schema_cache())]
     if strict(config):
         cmd.append("-strict")
-    for loc in locations:
-        cmd += ["-schema-location", loc]
-    cmd += [str(p) for p in manifests]
+    files = [str(p) for p in manifests]
 
     info(f"  kubeconform: validating {len(manifests)} manifest file(s)...")
-    found = _validate(cmd, mode, timeout)
+    try:
+        cmd += ["-schema-location", k8s_schemas.kubernetes(strict=strict(config))]
+        found, skipped = _validate([*cmd, *files], mode, timeout)
+        if skipped:
+            for location in (k8s_schemas.crds(skipped), *_extra_locations(config)):
+                cmd += ["-schema-location", location] if location else []
+            found, _ = _validate([*cmd, *files], mode, timeout)
+    except k8s_schemas.SchemaFetchError as exc:
+        return fdg.checked_nothing("kubeconform", mode, str(exc))
     if isinstance(found, int):
         return found
 

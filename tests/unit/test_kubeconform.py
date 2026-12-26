@@ -161,30 +161,81 @@ class TestAFailedSchemaDownload:
         assert [f.rule for f in found] == ["schema-download"]
 
 
+@pytest.mark.usefixtures("no_schema_fetch")
 class TestSchemaLocations:
-    @pytest.mark.usefixtures("no_schema_fetch")
-    def test_extra_appended(self) -> None:
-        cfg = _cfg({"quality": {"kubeconform": {"schema_locations": ["/my/crds"]}}})
-        assert kubeconform._schema_locations(cfg, []) == ["/schemas", "/my/crds"]
+    """The first run finds the kinds Kubernetes lacks, and the second checks them."""
 
+    _K8S = "/k8s-strict-True"
+
+    @staticmethod
+    def _report(status: str, version: str) -> str:
+        item = {"filename": "a", "kind": "X", "version": version, "status": status}
+        return json.dumps({"resources": [item]})
+
+    def _run(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        outputs: list[str],
+        quality: dict | None = None,
+    ) -> tuple[int, list[list[str]]]:
+        """Return the exit code and the schema locations of each run."""
+        seen: list[list[str]] = []
+
+        def _run_cmd(cmd: list[str], **_: object) -> SimpleNamespace:
+            flags = [i for i, a in enumerate(cmd) if a == "-schema-location"]
+            seen.append([cmd[i + 1] for i in flags])
+            stdout = outputs[len(seen) - 1]
+            return SimpleNamespace(stdout=stdout, returncode="Invalid" in stdout)
+
+        monkeypatch.setattr(kubeconform, "ci_binary", lambda _name: "kubeconform")
+        monkeypatch.setattr(fdg, "run_cmd", _run_cmd)
+        cfg = _cfg({"quality": {"kubeconform": quality or {}}})
+        return kubeconform.run([Path("a.yaml")], cfg), seen
+
+    @pytest.mark.parametrize("status", ["statusValid", "statusInvalid"])
+    def test_one_run_is_enough_when_kubernetes_has_every_kind(
+        self, monkeypatch: pytest.MonkeyPatch, status: str
+    ) -> None:
+        extra = {"schema_locations": ["/my/crds"]}
+        rc, seen = self._run(monkeypatch, [self._report(status, "v1")], extra)
+        assert rc == (status == "statusInvalid")
+        assert seen == [[self._K8S]]
+
+    @pytest.mark.parametrize(
+        ("status", "rc"),
+        [("statusValid", 0), ("statusSkipped", 0), ("statusInvalid", 1)],
+    )
+    def test_a_skipped_kind_is_checked_against_the_catalogue_then_the_extras(
+        self, monkeypatch: pytest.MonkeyPatch, status: str, rc: int
+    ) -> None:
+        outputs = [self._report(s, "a.io/v1") for s in ("statusSkipped", status)]
+        extra = {"schema_locations": ["/my/crds"]}
+        got, seen = self._run(monkeypatch, outputs, extra)
+        assert got == rc
+        assert seen == [[self._K8S], [self._K8S, "/crds/['a.io/v1']", "/my/crds"]]
+
+    @pytest.mark.parametrize("which", ["kubernetes", "crds"])
     @pytest.mark.parametrize(
         ("mode", "ci", "rc"),
         [("blocking", True, 1), ("blocking", False, 0), ("warn", True, 0)],
     )
-    def test_a_failed_fetch_is_one_line_and_runs_nothing(
-        self, monkeypatch: pytest.MonkeyPatch, mode: str, ci: bool, rc: int
+    def test_a_failed_fetch_is_one_line_and_no_verdict(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        which: str,
+        mode: str,
+        ci: bool,
+        rc: int,
     ) -> None:
-        def _fail(*_a: object, **_k: object) -> list[str]:
+        def _fail(*_a: object, **_k: object) -> str:
             raise k8s_schemas.SchemaFetchError("could not fetch X")
 
         warned: list[str] = []
-        monkeypatch.setattr(k8s_schemas, "locations", _fail)
-        monkeypatch.setattr(kubeconform, "ci_binary", lambda _name: "kubeconform")
+        monkeypatch.setattr(k8s_schemas, which, _fail)
         monkeypatch.setattr(fdg, "warn", warned.append)
-        monkeypatch.setattr(fdg, "run_cmd", _fail)
         _set_ci(monkeypatch, lambda: ci)
-        cfg = _cfg({"quality": {"kubeconform": mode}})
-        assert kubeconform.run([Path("a.yaml")], cfg) == rc
+        skipped = [self._report("statusSkipped", "a.io/v1")]
+        assert self._run(monkeypatch, skipped, {"mode": mode})[0] == rc
         assert warned == ["  kubeconform: could not fetch X"]
 
 

@@ -332,6 +332,7 @@ class TestKubeconformStrict:
         kubeconform.run([tmp_path / "a.yaml"], CIConfig(_raw={"quality": quality}))
         assert ("-strict" in calls[0]) is strict
         assert "-cache" in calls[0]
+        assert f"/k8s-strict-{strict}" in calls[0]
 
     def test_schema_cache_is_per_pin_and_drops_week_old_entries(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

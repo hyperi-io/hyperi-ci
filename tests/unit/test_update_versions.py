@@ -955,35 +955,29 @@ class TestCommitReleaseSource:
     NOW = datetime(2026, 5, 28, tzinfo=UTC)
 
     @pytest.mark.parametrize(
-        ("aged", "pinned", "answer"),
+        ("aged", "compared", "answer"),
         [
-            ([("new", "2026-05-20")], "2026-05-01", ("new", "ok")),
-            ([("pin", "2026-05-01")], "2026-05-01", (None, "current")),
-            ([("old", "2026-05-20")], "2026-05-26", (None, "current")),
-            ([], "2026-05-01", (None, "no-candidate")),
-            (None, "2026-05-01", (None, "lookup-failed")),
-            ([("new", "2026-05-20")], None, (None, "lookup-failed")),
+            ([{"sha": "new"}], {"status": "ahead"}, ("new", "ok")),
+            ([{"sha": "new"}], {"status": "identical"}, (None, "current")),
+            ([{"sha": "new"}], {"status": "behind"}, (None, "current")),
+            ([{"sha": "new"}], {"status": "diverged"}, (None, "no-candidate")),
+            ([{"sha": "new"}], None, (None, "lookup-failed")),
+            ([], None, (None, "no-candidate")),
+            (None, None, (None, "lookup-failed")),
         ],
-        ids=["newer", "same", "younger pin", "none", "no list", "no pin"],
     )
-    def test_the_newest_commit_past_the_cooldown(
+    def test_the_newest_aged_commit_that_leads_on_from_the_pin(
         self,
         monkeypatch: pytest.MonkeyPatch,
-        aged: list[tuple[str, str]] | None,
-        pinned: str | None,
+        aged: list[dict[str, str]] | None,
+        compared: dict[str, str] | None,
         answer: tuple[str | None, str],
     ) -> None:
         asked: list[str] = []
 
-        def _commit(sha: str, day: str) -> dict[str, object]:
-            date = f"{day}T00:00:00Z"
-            return {"sha": sha, "commit": {"committer": {"date": date}}}
-
         def _fake(path: str) -> object:
             asked.append(path)
-            if path == "/repos/a/schemas/commits/pin":
-                return _commit("pin", pinned) if pinned else None
-            return None if aged is None else [_commit(*c) for c in aged]
+            return compared if "/compare/pin...new?" in path else aged
 
         monkeypatch.setattr(update_versions, "_gh_json", _fake)
         monkeypatch.setattr(update_versions, "_cooldown", lambda: 7)

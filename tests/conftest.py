@@ -362,10 +362,11 @@ def no_registry_lookups(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.fixture
 def no_schema_fetch(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Give kubeconform a schema location without fetching the catalogues."""
+    """Give kubeconform schema locations without fetching the catalogues."""
     monkeypatch.setattr(
-        k8s_schemas, "locations", lambda _manifests, *, strict: ["/schemas"]
+        k8s_schemas, "kubernetes", lambda *, strict: f"/k8s-strict-{strict}"
     )
+    monkeypatch.setattr(k8s_schemas, "crds", lambda versions: f"/crds/{versions}")
 
 
 @pytest.fixture(autouse=True)
