@@ -53,7 +53,6 @@ from hyperi_ci.quality import (
     charset,
     commit_validation,
     deprecated_files,
-    droast,
     gitleaks,
     hadolint,
     lint_docs,
@@ -340,14 +339,12 @@ def stage_quality(language: str, config: CIConfig, *, local: bool = False) -> in
         if rc != 0:
             return rc
 
-    # hadolint GATES on error severity (including a broken RUN shell), droast
-    # ADVISES and never blocks. Both skip a repo with no Dockerfile.
+    # hadolint GATES on error severity (including a broken RUN shell) and skips a
+    # repo with no Dockerfile.
     with group("hadolint Dockerfile linting"):
         rc = hadolint.run(config)
         if rc != 0:
             return rc
-    with group("droast Dockerfile advisory"):
-        droast.run(config)
 
     iac = _run_all_iac if language == NO_LANGUAGE else _run_lint_iac
     rc = iac(config)

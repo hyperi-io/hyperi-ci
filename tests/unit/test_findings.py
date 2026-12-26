@@ -165,7 +165,7 @@ class TestSarif:
 
     def test_notice_maps_to_note(self, tmp_path: Path) -> None:
         out = tmp_path / "r.sarif"
-        findings.write_sarif("droast", [_f("notice", rule="DF033")], out)
+        findings.write_sarif("kube-linter", [_f("notice", rule="DF033")], out)
         doc = json.loads(out.read_text(encoding="utf-8"))
         assert doc["runs"][0]["results"][0]["level"] == "note"
 
@@ -185,7 +185,7 @@ class TestParseSarif:
                     {
                         "tool": {
                             "driver": {
-                                "name": "droast",
+                                "name": "kube-linter",
                                 "rules": [
                                     {"id": "DF070", "helpUri": "https://x/DF070"}
                                 ],
@@ -210,10 +210,10 @@ class TestParseSarif:
                 ]
             }
         )
-        out = findings.parse_sarif(text, "droast") or []
+        out = findings.parse_sarif(text, "kube-linter") or []
         assert len(out) == 1
         f = out[0]
-        assert f.tool == "droast"
+        assert f.tool == "kube-linter"
         assert f.rule == "DF070"
         assert f.level == "warning"
         assert f.path == "Dockerfile"
@@ -271,7 +271,7 @@ class TestSurface:
         monkeypatch.setenv("GITHUB_ACTIONS", "true")
         # Two tools in one process share the budget: 6 + 6 errors -> 2 overflow.
         findings.surface("hadolint", [_f("error") for _ in range(6)])
-        assert findings.surface("droast", [_f("error") for _ in range(6)]) == 2
+        assert findings.surface("kube-linter", [_f("error") for _ in range(6)]) == 2
 
     def test_writes_summary_and_sarif(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path

@@ -118,7 +118,6 @@ quality:
 
   # Container linting (cross-language, dispatch-level, auto-detect Dockerfiles).
   hadolint: blocking         # Dockerfile GATE - blocks on ERROR severity only (shellcheck-on-RUN)
-  droast: warn               # Dockerfile ADVISORY - cache order / .dockerignore / npm ci; never gates
 
   # IaC linting (`hyperi-ci lint-iac`). May be a mode string OR a dict with
   # `mode` + tool options (see docs/quality-gate-tools.md).
