@@ -210,7 +210,7 @@ class TestParseSarif:
                 ]
             }
         )
-        out = findings.parse_sarif(text, "droast")
+        out = findings.parse_sarif(text, "droast") or []
         assert len(out) == 1
         f = out[0]
         assert f.tool == "droast"
@@ -233,7 +233,8 @@ class TestParseSarif:
                 ]
             }
         )
-        assert findings.parse_sarif(text, "t")[0].level == "notice"
+        (found,) = findings.parse_sarif(text, "t") or []
+        assert found.level == "notice"
 
     def test_no_location(self) -> None:
         text = json.dumps(
@@ -248,12 +249,14 @@ class TestParseSarif:
                 ]
             }
         )
-        f = findings.parse_sarif(text, "t")[0]
+        (f,) = findings.parse_sarif(text, "t") or []
         assert f.path == "" and f.line is None
 
     def test_malformed_returns_empty(self) -> None:
-        assert findings.parse_sarif("not json", "t") == []
-        assert findings.parse_sarif("[]", "t") == []
+        assert findings.parse_sarif("not json", "t") is None
+        assert findings.parse_sarif("[]", "t") is None
+        assert findings.parse_sarif("{}", "t") is None
+        assert findings.parse_sarif("", "t") == []
 
 
 class TestSurface:
@@ -401,6 +404,22 @@ class TestRunCheck:
         rc: int,
     ) -> None:
         assert self._run(monkeypatch, cmd, mode, ci) == rc
+
+    @pytest.mark.parametrize(
+        ("mode", "ci", "rc"),
+        [("blocking", False, 0), ("blocking", True, 1), ("warn", True, 0)],
+    )
+    def test_unreadable_output_is_not_a_clean_pass(
+        self, monkeypatch: pytest.MonkeyPatch, mode: str, ci: bool, rc: int
+    ) -> None:
+        monkeypatch.setattr(findings, "is_ci", lambda: ci)
+        result = findings.run_check(
+            "t",
+            ["echo", "a new output format"],
+            mode,
+            lambda r: findings.parse_sarif(r.stdout, "t"),
+        )
+        assert result == rc
 
     def test_an_accepted_exit_returns_what_parse_found(
         self, monkeypatch: pytest.MonkeyPatch

@@ -51,15 +51,17 @@ def _schema_locations(config: CIConfig) -> list[str]:
     return locs
 
 
-def _parse(stdout: str) -> list[fdg.Finding]:
+def _parse(stdout: str) -> list[fdg.Finding] | None:
     """Parse kubeconform ``-output json`` into findings, invalid and error only.
+
+    Malformed output returns None.
 
     Status spelling varies by version ("INVALID", "statusInvalid"), so it is
     matched case-insensitively by substring.
     """
-    doc = fdg.load_json(stdout, dict)
+    doc = fdg.load_report(stdout, "resources", list)
     if doc is None:
-        return []
+        return None
     out: list[fdg.Finding] = []
     for r in doc.get("resources", []) or []:
         if not isinstance(r, dict):

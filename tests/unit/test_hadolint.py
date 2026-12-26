@@ -64,7 +64,7 @@ class TestParse:
                 },
             ]
         )
-        found = hadolint._parse(payload)
+        found = hadolint._parse(payload) or []
         assert len(found) == 2
         assert found[0].level == "error"
         assert found[0].url == "https://www.shellcheck.net/wiki/SC2086"
@@ -72,8 +72,8 @@ class TestParse:
         assert found[1].url == "https://github.com/hadolint/hadolint/wiki/DL3008"
 
     def test_blank_is_empty(self) -> None:
-        assert hadolint._parse("") == []
-        assert hadolint._parse("not json") == []
+        assert hadolint._parse("") is None
+        assert hadolint._parse("not json") is None
 
 
 _ERROR_FINDING = json.dumps(

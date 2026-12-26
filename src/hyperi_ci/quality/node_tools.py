@@ -23,6 +23,7 @@ import json
 import shutil
 import subprocess
 import tempfile
+import time
 from pathlib import Path
 
 from hyperi_ci.common import info, is_ci, run_cmd, warn
@@ -46,6 +47,9 @@ _DONE = ".hyperi-ci-installed"
 # npm ci over a cold cache fetches ~220 tarballs; this bounds a hung registry.
 _NPM_TIMEOUT = 600
 
+# A tree is about 200 MB, and every lock change starts another.
+_KEEP_SECONDS = 30 * 24 * 3600
+
 
 def manifest() -> dict[str, object]:
     """Return the ``package.json`` for the pinned set, versions from the SSOT."""
@@ -62,6 +66,23 @@ def _install_dir() -> Path:
     key = hashlib.sha256(LOCKFILE.read_bytes())
     key.update(json.dumps(manifest(), sort_keys=True).encode("utf-8"))
     return CACHE_DIR / "node-tools" / key.hexdigest()[:16]
+
+
+def _prune_old(current: Path) -> None:
+    """Delete every other tree installed over 30 days ago.
+
+    A version still in use reinstalls. Each tree is renamed first, so a delete
+    cut short never leaves one that looks finished.
+    """
+    cutoff = time.time() - _KEEP_SECONDS
+    for tree in list(current.parent.iterdir()):
+        try:
+            if tree == current or tree.stat().st_mtime >= cutoff:
+                continue
+            old = tree.rename(tree.with_name(f"{tree.name}.old"))
+        except OSError:
+            continue
+        shutil.rmtree(old, ignore_errors=True)
 
 
 @functools.cache
@@ -119,6 +140,7 @@ def install() -> Path | None:
             pass
     finally:
         shutil.rmtree(staging, ignore_errors=True)
+    _prune_old(final)
 
     return final / "node_modules" if (final / _DONE).is_file() else None
 

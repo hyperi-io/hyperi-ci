@@ -125,6 +125,7 @@ def run(
 
         info(f"  checkov: scanning {root} ({', '.join(str(f) for f in frameworks)})...")
         problem = None
+        found: list[fdg.Finding] = []
         try:
             result = run_cmd(
                 cmd,
@@ -151,6 +152,10 @@ def run(
                 problem = (
                     f"  checkov exited {result.returncode} with no report ({detail})"
                 )
+            elif (parsed := fdg.parse_sarif(text, "checkov")) is None:
+                problem = "  checkov wrote a report that is not SARIF"
+            else:
+                found = [_in_tree(f, root) for f in parsed]
 
     if problem is not None:
         note_not_run("checkov")
@@ -160,7 +165,6 @@ def run(
         warn(f"{problem} - advisory only, not failing")
         return 0
 
-    found = [_in_tree(f, root) for f in fdg.parse_sarif(text, "checkov")]
     fdg.report("checkov", found, mode, sarif_path=sarif_path)
 
     return fdg.verdict("checkov", len(found), mode, "no findings")

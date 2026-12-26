@@ -128,22 +128,23 @@ class TestLycheeParsing:
     )
 
     def test_both_error_kinds_are_parsed_with_their_line(self) -> None:
-        found = doc_links.parse(self.REAL_OUTPUT)
+        found = doc_links.parse(self.REAL_OUTPUT) or []
         assert len(found) == 2
         assert [f.line for f in found] == [3, 5]
         assert all(f.level == "error" for f in found)
         assert all(f.rule == "docs/broken-link" for f in found)
 
     def test_an_offline_excluded_link_is_not_a_finding(self) -> None:
-        messages = " ".join(f.message for f in doc_links.parse(self.REAL_OUTPUT))
+        messages = " ".join(f.message for f in doc_links.parse(self.REAL_OUTPUT) or [])
         assert "example.com" not in messages
 
     def test_a_clean_run_parses_to_nothing(self) -> None:
         assert doc_links.parse(json.dumps({"total": 0, "error_map": {}})) == []
 
     def test_unparseable_output_yields_nothing_rather_than_raising(self) -> None:
-        assert doc_links.parse("not json at all") == []
-        assert doc_links.parse("") == []
+        assert doc_links.parse("not json at all") is None
+        assert doc_links.parse("") is None
+        assert doc_links.parse("{}") is None
 
 
 class TestLycheeInvocation:
@@ -711,17 +712,19 @@ class TestAFindingsExitWithNothingParsedIsNotAPass:
         ("mode", "ci", "rc"),
         [("blocking", True, 1), ("blocking", False, 0), ("warn", True, 0)],
     )
-    def test_lychee_exit_2(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode, ci, rc
+    @pytest.mark.parametrize("exit_code", [0, 2])
+    def test_lychee_with_no_report(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, exit_code, mode, ci, rc
     ) -> None:
-        exe = self._tool(tmp_path, "lychee", 2)
+        exe = self._tool(tmp_path, "lychee", exit_code)
         monkeypatch.setattr(doc_links, "ci_binary", lambda _n: exe)
         monkeypatch.setattr(fdg, "is_ci", lambda: ci)
         lines = self._logged(monkeypatch)
         doc = tmp_path / "README.md"
         doc.write_text("# x\n", encoding="utf-8")
         assert doc_links.run([doc], _config(doc_links=mode), root=tmp_path) == rc
-        assert any("exited 2 with no parseable output" in line for line in lines)
+        said = f"exited {exit_code} with no parseable output"
+        assert any(said in line for line in lines)
         assert not any("resolves" in line for line in lines)
 
     @pytest.mark.parametrize(
@@ -788,7 +791,7 @@ class TestDiagramCheck:
         if subdir:
             output = output.replace(f"{subdir}/", "")
         monkeypatch.chdir(tmp_path)
-        found = diagram_check.parse(output, tmp_path / subdir)
+        found = diagram_check.parse(output, tmp_path / subdir) or []
         assert [(f.path, f.line, f.rule, f.message) for f in found] == [
             (
                 "docs/page.md",
@@ -812,7 +815,7 @@ class TestDiagramCheck:
     ) -> None:
         logged: list[str] = []
         monkeypatch.setattr(diagram_check, "info", logged.append)
-        found = diagram_check.parse(self.REAL_OUTPUT, tmp_path)
+        found = diagram_check.parse(self.REAL_OUTPUT, tmp_path) or []
         assert all(f.rule != "landscape" for f in found)
         assert logged == [
             "  diagram-check: docs/ok.md:9 accepted "
@@ -821,6 +824,12 @@ class TestDiagramCheck:
 
     def test_an_empty_report_has_no_findings(self, tmp_path: Path) -> None:
         assert diagram_check.parse('{"page": [], "diagrams": []}', tmp_path) == []
+
+    @pytest.mark.parametrize("output", ["", "not json", "{}"])
+    def test_an_unreadable_report_is_not_a_clean_one(
+        self, tmp_path: Path, output: str
+    ) -> None:
+        assert diagram_check.parse(output, tmp_path) is None
 
     @pytest.mark.parametrize(
         ("ci", "mode", "rc"),

@@ -17,6 +17,7 @@ import os
 import re
 import shutil
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
@@ -216,6 +217,25 @@ class TestInstall:
         node_tools.install.cache_clear()
         assert node_tools.install() == first
         assert len(calls) == 1
+
+    @pytest.mark.parametrize(("days_old", "kept"), [(29, True), (31, False)])
+    def test_an_install_deletes_trees_over_30_days_old(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path: Path,
+        days_old: int,
+        kept: bool,
+    ) -> None:
+        _fake_npm(monkeypatch, tmp_path)
+        cache = tmp_path / "cache" / "node-tools"
+        installed = time.time() - days_old * 24 * 3600
+        # The second is what a delete cut short leaves.
+        for name in ("0123456789abcdef", "fedcba9876543210.old"):
+            (cache / name / "node_modules").mkdir(parents=True)
+            os.utime(cache / name, (installed, installed))
+        modules = node_tools.install()
+        assert modules is not None and modules.is_dir()
+        assert len(list(cache.iterdir())) == (3 if kept else 1)
 
     def test_a_failed_npm_ci_leaves_nothing_behind(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
