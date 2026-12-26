@@ -30,17 +30,17 @@ inputs:
     # Mirrors `tools.osv-scanner` in src/hyperi_ci/config/versions.yaml - the SSoT. Kept in
     # step by scripts/update-versions.py --apply; do not hand-edit.
     # hyperi-ci:pin tools.osv-scanner
-    default: v2.7.1
+    default: v2.8.0
   sha256-amd64:
     description: sha256 of the linux-amd64 osv-scanner binary
     required: false
     # hyperi-ci:pin tools.osv-scanner.sha256.amd64
-    default: fb7dab19a8bd9bbe5c3189f09d4b7ee1820c9553a23bac202648a56efd2f6ee8
+    default: 8ef2f8645e489d8801cfa658c6e7baca2a51e8972170a09e80bedd4ccb768494
   sha256-arm64:
     description: sha256 of the linux-arm64 osv-scanner binary
     required: false
     # hyperi-ci:pin tools.osv-scanner.sha256.arm64
-    default: 983d22fbad9724514e3fcc6acc83b5fa64c5ffa6b0d9f510028f22c1b223ff81
+    default: ec0fa80a543d7d932b9dbc2e8dab5ccf683a10ca236dde51070509bb04a43f63
 
 runs:
   using: composite

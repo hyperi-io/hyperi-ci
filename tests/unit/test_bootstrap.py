@@ -69,6 +69,7 @@ class TestNodeIsTheVersionsDefault:
         assert (shell, flag) == ("bash", "-c")
         assert re.findall(r'nvm install "([^"]+)"', script) == [major]
         assert f'nvm alias default "{major}"' in script
+        assert "latest-npm" not in script
 
     @pytest.mark.parametrize(
         ("nvm", "npm", "linked"),
