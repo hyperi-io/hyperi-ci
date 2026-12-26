@@ -65,6 +65,8 @@ def test_default_map_is_a_copy() -> None:
         (" feat: leading space", "none"),
         ("\n\nfeat: leading blank lines", "minor"),
         ("foo-bar!: hyphen in the type", "none"),
+        ("fix(api)!: drop v1 (deprecated): use v2", "major"),
+        ("fix(api): drop v1 (deprecated)!: use v2", "major"),
         ("FEAT: x", "minor"),
         ("FIX: x", "patch"),
         ("Fix: x", "none"),

@@ -227,6 +227,19 @@ class TestFeatTrailerSurvivesTheSquash:
         assert result.error_type == "breaking_change_without_opt_in"
 
 
+@pytest.mark.parametrize(
+    ("message", "error_type"),
+    [
+        ("fix:correct the parser", "no_space"),
+        ("fix(core):correct the parser", "no_space"),
+        ("fix:  correct the parser", ""),
+        ("fix:", "description_too_short"),
+    ],
+)
+def test_the_colon_needs_a_space(message: str, error_type: str) -> None:
+    assert validate_message(message).error_type == error_type
+
+
 class TestBreakingChangeGate:
     """A body line semantic-release reads as breaking needs HYPERCI_ALLOW_BREAKING.
 
@@ -237,7 +250,8 @@ class TestBreakingChangeGate:
         "line",
         ["BREAKING CHANGE: renamed", "breaking-change: renamed"],
     )
-    def test_it_is_rejected_with_the_line_named(self, line: str) -> None:
+    def test_it_is_rejected_with_the_line_named(self, monkeypatch, line: str) -> None:
+        monkeypatch.delenv("HYPERCI_ALLOW_BREAKING", raising=False)
         result = validate_message(f"fix: rename helper function\n\n{line}\n")
         assert result.error_type == "breaking_change_without_opt_in"
         assert repr(line) in result.reason

@@ -156,6 +156,13 @@ def validate_message(msg: str, *, suffix: str = "") -> ValidationResult:
             error_type="unknown_type",
         )
 
+    if description and subject[match.start(2) - 1] != " ":
+        return ValidationResult(
+            valid=False,
+            reason=f"'{commit_type}:' needs a space after the colon, or semantic-release ignores the commit",
+            error_type="no_space",
+        )
+
     if len(description) < _MIN_DESCRIPTION_LENGTH:
         return ValidationResult(
             valid=False,

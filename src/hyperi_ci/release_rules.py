@@ -52,7 +52,9 @@ _SEMREL_DEFAULT_BUMP: dict[str, str] = {
 
 # The conventionalcommits preset's header pattern: any word as the type, any
 # scope, and a space after the colon.
-_HEADER_RE = re.compile(r"(?P<type>\w*)(?:\(.*\))?(?P<bang>!)?: ", re.ASCII)
+_HEADER_RE = re.compile(r"(?P<type>\w*)(?:\(.*\))?!?: ", re.ASCII)
+# Matched apart, because a later `): ` in the subject hides the `!` from the above.
+_BREAKING_HEADER_RE = re.compile(r"\w*(?:\(.*\))?!: ", re.ASCII)
 # conventional-commits-parser's note pattern, matched line by line.
 _BREAKING_LINE_RE = re.compile(r"(?:\*\s+)?BREAKING[ -]CHANGE:", re.IGNORECASE)
 # A `-- text --` line. The parser reads everything below it as that field's value.
@@ -89,11 +91,11 @@ def classify_commit(message: str, type_bump: dict[str, str] | None = None) -> st
     if breaking_line(message):
         return "major"
     message = message.lstrip("\r\n")
-    m = _HEADER_RE.match(message)
-    if m and m.group("bang"):
+    if _BREAKING_HEADER_RE.match(message):
         return "major"
     if _REVERT_RE.match(message):
         return "patch"
+    m = _HEADER_RE.match(message)
     return type_bump.get(m.group("type"), "none") if m else "none"
 
 
