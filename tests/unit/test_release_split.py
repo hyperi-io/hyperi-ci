@@ -84,6 +84,8 @@ ALLOWED_RUN_LINES = {
         r'uv python install --no-config "\$PYTHON_VERSION"',
         r'rm -rf "\$RUNNER_TEMP/release-prepared/stamped"',
         rf"{_INSTALL} release-verify",
+        # cosign signs the prepared dist/ files and runs no repo code.
+        rf"{_INSTALL} sign dist",
         r'echo "has=\$\{\{ secrets\.GH_APP_PRIVATE_KEY != \'\' \}\}" >> "\$GITHUB_OUTPUT"',
         r'if \[ "\$\{\{ steps\.bot\.outcome \}\}" = "success" \]; then',
         r'echo "Tagging and pushing as hypersec-ci-bot\."',

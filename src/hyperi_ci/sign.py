@@ -4,17 +4,25 @@
 #
 # License:   BUSL-1.1 - HYPERI PTY LIMITED
 # Copyright: (c) 2026 HYPERI PTY LIMITED
-"""Keyless Sigstore signing of release images and checksum files.
+r"""Keyless Sigstore signing of release images and checksum files.
 
 cosign signs with the job's GitHub OIDC token: Fulcio certifies the workflow
 that signed, and the public Rekor log records each signing. The job needs
 ``id-token: write``, which its caller has to grant. Without it, signing warns
 and the release goes on unsigned.
 
-Verify an image with ``cosign verify``, passing
-``--certificate-identity-regexp '^https://github.com/hyperi-io/hyperi-ci/'`` and
-``--certificate-oidc-issuer https://token.actions.githubusercontent.com``.
-Verify a release file the same way with ``cosign verify-blob --bundle
+Every release signs from hyperi-ci's own release tail, so the certificate
+identity is the same for every repo. Pin the releasing repo and its ref as well,
+or a signature from any repo that calls the release tail passes::
+
+    cosign verify <image> \
+      --certificate-identity \
+        https://github.com/hyperi-io/hyperi-ci/.github/workflows/_release-tail.yml@refs/heads/main \
+      --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+      --certificate-github-workflow-repository hyperi-io/<repo> \
+      --certificate-github-workflow-ref refs/heads/main
+
+Verify a release file with the same flags on ``cosign verify-blob --bundle
 <file>.sigstore.json <file>``.
 """
 
