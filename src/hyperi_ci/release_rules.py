@@ -16,7 +16,7 @@ so they predict semantic-release's bump without a Node install. When git is
 unavailable or there is no prior tag the caller treats the result as "no
 prediction" and fails open - see :mod:`hyperi_ci.quality.predicted_bump`.
 
-The default rules (commit-analyzer, semantic-release 25):
+The default rules (commit-analyzer, semantic-release 26):
 
     breaking (``!``, or a ``breaking_line``)         -> major
     feat                                             -> minor
@@ -27,10 +27,8 @@ The default rules (commit-analyzer, semantic-release 25):
 ``hotfix`` / ``sec`` / ``security`` do not release on their own: ship a
 security patch as ``fix(security): ...``.
 
-``revert`` is left out of the map. semantic-release patch-bumps a revert by the
-parser's flag (a body carrying ``This reverts commit <sha>``), not the type
-prefix, and a header-only mirror cannot see that. The pre-push gate only blocks
-minor/major, so the under-count is harmless.
+``revert`` is left out of the map, because its type alone releases nothing. The
+message ``git revert`` writes, with ``This reverts commit <sha>.``, is a patch.
 """
 
 # predict-version loads this file by path on the runner's python3, which may predate 3.14.
@@ -42,7 +40,7 @@ import re
 _BUMP_ORDER = {"none": 0, "patch": 1, "minor": 2, "major": 3}
 
 # Mirror of @semantic-release/commit-analyzer default-release-rules.js
-# (semantic-release 25). `breaking` is handled structurally in
+# (semantic-release 26). `breaking` is handled structurally in
 # classify_commit (a `!` marker or a breaking line beats any type).
 _SEMREL_DEFAULT_BUMP: dict[str, str] = {
     "feat": "minor",
@@ -53,9 +51,12 @@ _SEMREL_DEFAULT_BUMP: dict[str, str] = {
 # The conventionalcommits preset's header pattern: any word as the type, any
 # scope, and a space after the colon.
 _HEADER_RE = re.compile(r"(?P<type>\w*)(?:\(.*\))?(?P<bang>!)?: ", re.ASCII)
-# conventional-commits-parser's note pattern. It reads one line at a time, in
-# any case, and needs no colon.
-_BREAKING_LINE_RE = re.compile(r"[\s|*]*BREAKING[ -]CHANGE[:\s]", re.IGNORECASE)
+# conventional-commits-parser's note pattern, matched line by line.
+_BREAKING_LINE_RE = re.compile(r"(?:\*\s+)?BREAKING[ -]CHANGE:", re.IGNORECASE)
+# The preset's pattern for the message `git revert` writes.
+_REVERT_RE = re.compile(
+    r"revert:?\s.+?This reverts commit \w*\.", re.IGNORECASE | re.DOTALL
+)
 
 
 def default_type_bump() -> dict[str, str]:
@@ -66,7 +67,7 @@ def default_type_bump() -> dict[str, str]:
 def breaking_line(message: str) -> str:
     """Return the first line after the subject that makes a major, or empty."""
     for line in message.strip("\r\n").split("\n")[1:]:
-        if _BREAKING_LINE_RE.match(line.removesuffix("\r")):
+        if _BREAKING_LINE_RE.match(line):
             return line.strip()
     return ""
 
@@ -81,12 +82,13 @@ def classify_commit(message: str, type_bump: dict[str, str] | None = None) -> st
         type_bump = _SEMREL_DEFAULT_BUMP
     if breaking_line(message):
         return "major"
-    m = _HEADER_RE.match(message.lstrip("\r\n"))
-    if not m:
-        return "none"
-    if m.group("bang"):
+    message = message.lstrip("\r\n")
+    m = _HEADER_RE.match(message)
+    if m and m.group("bang"):
         return "major"
-    return type_bump.get(m.group("type"), "none")
+    if _REVERT_RE.match(message):
+        return "patch"
+    return type_bump.get(m.group("type"), "none") if m else "none"
 
 
 def releases(commit_type: str, type_bump: dict[str, str] | None = None) -> bool:

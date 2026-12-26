@@ -191,7 +191,7 @@ def validate_message(msg: str, *, suffix: str = "") -> ValidationResult:
         )
 
     # Bump-discipline gates, kept because AI agents default to `feat:` and start
-    # a line with "breaking change", which semantic-release reads as a real major.
+    # a line with "breaking change:", which semantic-release reads as a real major.
     # An opt-in costs seconds; rolling back a wrong release costs tags and yanks.
     if commit_type == "feat" and not _feat_confirmed(msg):
         return ValidationResult(
@@ -215,8 +215,8 @@ def validate_message(msg: str, *, suffix: str = "") -> ValidationResult:
             valid=False,
             reason=(
                 f"The body line {marker!r} triggers a MAJOR bump: any line "
-                "starting with `breaking change` or `breaking-change` does, in "
-                "any case, colon or not. Start the line with another word, or "
+                "starting with `breaking change:` or `breaking-change:` does, "
+                "in any case. Start the line with another word, or "
                 "put the phrase in backticks. If a major bump IS intentional, set "
                 "HYPERCI_ALLOW_BREAKING=1 to confirm: "
                 "`HYPERCI_ALLOW_BREAKING=1 git commit ...`"

@@ -18,6 +18,8 @@ from code, so the lock and its install cannot disagree.
 Usage:
     uv run scripts/relock-node-tools.py                # relock the current pins
     uv run scripts/relock-node-tools.py --auto-update  # bump the pins, then relock
+
+Run it on the Node major in ``runtimes.node-tagger``.
 """
 
 import argparse
@@ -99,12 +101,15 @@ def _relock(
         (work / "package.json").write_text(text, encoding="utf-8", newline="\n")
         # --before holds the TRANSITIVE tree to the same soak as the direct pins;
         # without it a dependency published this morning lands in the lock.
+        # --engine-strict fails on a Node too old for a package. Without it npm
+        # locks an older release, or a prerelease, that accepts this Node.
         result = run_cmd(
             [
                 npm,
                 "install",
                 "--package-lock-only",
                 "--ignore-scripts",
+                "--engine-strict",
                 "--no-audit",
                 "--no-fund",
                 f"--before={before.isoformat()}",

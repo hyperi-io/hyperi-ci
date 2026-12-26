@@ -235,7 +235,7 @@ class TestBreakingChangeGate:
 
     @pytest.mark.parametrize(
         "line",
-        ["BREAKING CHANGE: renamed", "Breaking change detection is on"],
+        ["BREAKING CHANGE: renamed", "breaking-change: renamed"],
     )
     def test_it_is_rejected_with_the_line_named(self, line: str) -> None:
         result = validate_message(f"fix: rename helper function\n\n{line}\n")
@@ -251,11 +251,11 @@ class TestBreakingChangeGate:
     @pytest.mark.parametrize(
         "line",
         [
-            "Document the breaking-change footer convention.",
+            "Breaking change detection is on.",
             "`BREAKING CHANGE:` footers are written by a person.",
         ],
     )
-    def test_the_rewordings_it_suggests_pass(self, line: str) -> None:
+    def test_other_mentions_pass(self, line: str) -> None:
         assert validate_message(f"fix: tidy the guidance\n\n{line}\n").valid is True
 
 

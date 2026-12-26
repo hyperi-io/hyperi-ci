@@ -2597,6 +2597,9 @@ def test_every_workflow_pins_the_cli_interpreter() -> None:
             f"{name}: HYPERCI_INSTALL must pin the CLI's own interpreter with "
             f"`{expected}`.\n  actual: {install}"
         )
+    action = WORKFLOW_DIR.parent / "actions/setup-runtime/action.yml"
+    fallback = yaml.safe_load(action.read_text(encoding="utf-8"))["inputs"]
+    assert expected in fallback["hyperci-install"]["default"]
 
 
 # Steps in _release-tail.yml that PUSH to the default branch or create a tag.
