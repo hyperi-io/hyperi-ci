@@ -11,7 +11,8 @@ environment leaves unset gets a placeholder, so the check runs on CI and a
 local run with real values checks those. Pins are
 :mod:`hyperi_ci.quality.compose_pins`' job. A file that fails alone and is
 named like an overlay (``docker-compose.<x>.yml``) is retried on top of its
-base, see :func:`overlay_stack`. A file whose services carry neither ``image``
+base, see :func:`overlay_stack`. One that still fails is retried with the repo
+root as its project directory. A file whose services carry neither ``image``
 nor ``build`` is a fragment that compose rejects standalone, so it is named in
 the log and skipped.
 """
@@ -19,6 +20,7 @@ the log and skipped.
 import os
 import re
 import shutil
+from collections.abc import Sequence
 from pathlib import Path
 
 from hyperi_ci.common import error, info, run_cmd
@@ -150,23 +152,43 @@ def compose_available() -> bool:
         return False
 
 
-def _validate(path: Path, timeout: float | None = None) -> fdg.Finding | None:
-    """Resolve ``path`` alone; if it fails and is an overlay, retry it with its stack.
+def _validate(
+    path: Path, timeout: float | None = None, peers: Sequence[Path] = ()
+) -> fdg.Finding | None:
+    """Resolve ``path`` alone, then with its overlay stack, then from the repo root.
 
     A file that resolves alone is never merged with its base. The stacked result
-    replaces the standalone one, see :func:`overlay_stack`.
+    replaces the standalone one, see :func:`overlay_stack`. The last try is for a
+    file its repo runs with ``--project-directory .``, whose paths start at the
+    root, and it takes placeholders for ``peers`` too because the file may extend
+    one of them.
     """
-    alone = _resolve([path], timeout)
-    if alone is None:
+    found = _resolve([path], timeout)
+    if found is None:
         return None
-    stack = overlay_stack(path)
-    return _resolve(stack, timeout) if stack else alone
+    if stack := overlay_stack(path):
+        found = _resolve(stack, timeout)
+    if found is None or path.parent.resolve() == Path.cwd():
+        return found
+    from_root = _resolve([path], timeout, project=Path.cwd(), peers=peers)
+    return found if from_root is not None else None
 
 
-def _resolve(layers: list[Path], timeout: float | None) -> fdg.Finding | None:
-    """Run ``docker compose config -q`` over ``layers``; return a finding on failure."""
+def _resolve(
+    layers: list[Path],
+    timeout: float | None,
+    *,
+    project: Path | None = None,
+    peers: Sequence[Path] = (),
+) -> fdg.Finding | None:
+    """Run ``docker compose config -q`` over ``layers``; return a finding on failure.
+
+    ``project`` is the directory relative paths start at, by default the file's own.
+    """
     path = layers[-1]
     files = [arg for layer in layers for arg in ("-f", layer.name)]
+    if project is not None:
+        files += ["--project-directory", str(project)]
     result = fdg.run_tool(
         ["docker", "compose", *files, "config", "-q"],
         lambda kind, why: fdg.Finding(
@@ -179,7 +201,7 @@ def _resolve(layers: list[Path], timeout: float | None) -> fdg.Finding | None:
         ),
         timeout=timeout,
         cwd=path.parent,
-        env=placeholder_env(*layers),
+        env=placeholder_env(*layers, *peers),
     )
     if isinstance(result, fdg.Finding):
         return result
@@ -233,7 +255,7 @@ def run(
         return 0
 
     info(f"  compose-config: resolving {len(stacks)} compose file(s)...")
-    found = [f for f in (_validate(p, timeout) for p in stacks) if f is not None]
+    found = [f for f in (_validate(p, timeout, files) for p in stacks) if f is not None]
 
     fdg.report("compose-config", found, mode, sarif_path=sarif_path)
 
