@@ -180,6 +180,13 @@ class TestNoReport:
         cfg = _cfg({"quality": {"checkov": "blocking"}})
         assert checkov.run(tmp_path, cfg) == 1
 
+    @pytest.mark.parametrize(("mode", "rc"), [("warn", 0), ("blocking", 1)])
+    def test_a_report_that_is_not_sarif_is_not_a_clean_pass(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str, rc: int
+    ) -> None:
+        _stub(monkeypatch, "a new report format")
+        assert checkov.run(tmp_path, _cfg({"quality": {"checkov": mode}})) == rc
+
 
 def _chart(root: Path, chart_dir: str) -> None:
     chart = root / chart_dir if chart_dir else root

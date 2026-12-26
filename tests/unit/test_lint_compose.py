@@ -218,7 +218,30 @@ class TestStandaloneFirst:
         found = compose_config._validate(overlay)
         assert found is not None
         assert found.message.startswith('service "app" has neither')
-        assert len(calls) == 1
+        assert not any(cmd.count("-f") > 1 for cmd in calls)
+
+
+@pytest.mark.skipif(
+    not compose_config.compose_available(), reason="docker compose is not installed"
+)
+@pytest.mark.parametrize(
+    ("extended", "rc"), [("docker-compose.yml", 0), ("gone.yml", 1)]
+)
+def test_a_file_run_from_the_repo_root_resolves_there(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, extended: str, rc: int
+) -> None:
+    monkeypatch.delenv("APP_VERSION", raising=False)
+    monkeypatch.chdir(tmp_path)
+    base = _write(
+        Path("docker-compose.yml"),
+        "services:\n  app:\n    image: x/app:${APP_VERSION:?set it}\n",
+    )
+    job = _write(
+        Path("compose/one-shots.yml"),
+        "services:\n  job:\n    image: x/job:1\n"
+        f"    extends: {{file: {extended}, service: app}}\n",
+    )
+    assert compose_config.run([base, job], _cfg()) == rc
 
 
 class TestErrorDetail:

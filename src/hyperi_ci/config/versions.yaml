@@ -324,6 +324,10 @@ tools:
     repo: nvm-sh/nvm
     sha256:
       script: 0c41bdc6d7fb9aa87d07a6e2dbac8584bc0ef76d59a2bfab625a83fe36917b80
+  # Resolves a project's `packageManager` pin. Node ships none from version 25.
+  corepack:
+    version: 0.37.0
+    npm: corepack
   # hyperi-developer's pinned install mirrors this entry; nothing in hyperi-ci reads it.
   cargo-chef:
     version: v0.1.78

@@ -15,11 +15,9 @@ its own docs. A ``quality.ignore`` entry with ``tool: diagram-check`` names a
 page to leave out.
 """
 
-import json
 import os
 import re
 import shutil
-import subprocess
 import tomllib
 from collections.abc import Mapping
 from pathlib import Path
@@ -39,9 +37,11 @@ _LOCATION = re.compile(r"^(?P<path>.+?):(?P<line>\d+)\s+(?P<message>.*)$")
 _RULE = re.compile(r"^\[(?P<code>[\w-]+)\]\s*(?P<rest>.*)$")
 
 
-def parse(output: str, root: Path) -> list[fdg.Finding]:
-    """Turn merrow's ``--json`` report into findings."""
-    report = json.loads(output)
+def parse(output: str, root: Path) -> list[fdg.Finding] | None:
+    """Turn merrow's ``--json`` report into findings, None if malformed."""
+    report = fdg.load_report(output, "diagrams", list)
+    if report is None:
+        return None
     lines = list(report.get("page") or [])
     for diagram in report.get("diagrams") or []:
         name = diagram.get("name", "")
@@ -145,10 +145,9 @@ def run(
         cmd.append("--no-render")
     cmd += [fdg.relpath(page, root) for page in pages]
 
-    def parsed(result: subprocess.CompletedProcess[str]) -> list[fdg.Finding]:
-        return parse(result.stdout, root) if result.stdout.strip() else []
-
-    found = fdg.run_check("diagram-check", cmd, mode, parsed, cwd=root)
+    found = fdg.run_check(
+        "diagram-check", cmd, mode, lambda result: parse(result.stdout, root), cwd=root
+    )
     if isinstance(found, int):
         return found
     fdg.report("diagram-check", found, mode, sarif_path=sarif_path)

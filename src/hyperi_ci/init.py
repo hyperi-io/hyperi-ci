@@ -835,8 +835,8 @@ def init_project(
             "elif command -v uvx >/dev/null 2>&1; then\n"
             f"    cli=({_hook_uvx()})\n"
             '    if ! "${cli[@]}" --version >/dev/null; then\n'
-            '        echo "Warning: could not fetch hyperi-ci, so this commit message '
-            'was not checked. CI checks it." >&2\n'
+            '        echo "Warning: hyperi-ci did not start (the reason is above), so this '
+            'commit message was not checked. CI checks it." >&2\n'
             "        exit 0\n"
             "    fi\n"
             '    "${cli[@]}" check-commit "$1"\n'
@@ -862,8 +862,9 @@ def init_project(
             "#!/usr/bin/env bash\n"
             "# Enforce hyperi-ci push instead of bare git push\n"
             "# hyperi-ci push sets HYPERCI_PUSH=1 before calling git push\n"
+            "# A contributor without hyperi-ci pushes as usual\n"
             "\n"
-            'if [ "${HYPERCI_PUSH:-}" = "1" ]; then\n'
+            'if [ "${HYPERCI_PUSH:-}" = "1" ] || ! command -v hyperi-ci >/dev/null 2>&1; then\n'
             "    exit 0\n"
             "fi\n"
             "\n"

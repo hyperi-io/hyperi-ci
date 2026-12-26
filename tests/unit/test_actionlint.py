@@ -54,9 +54,14 @@ def test_finding_maps_kind_and_shellcheck_severity(
     assert found.path == ".github/workflows/ci.yml"
 
 
-@pytest.mark.parametrize("stdout", ["", "not json", "{}", "[]", '["x"]'])
-def test_parse_returns_nothing_for_empty_or_malformed(stdout: str) -> None:
-    assert actionlint.parse(stdout) == []
+@pytest.mark.parametrize(
+    ("stdout", "found"),
+    [("[]", []), ('["x"]', []), ("", None), ("not json", None), ("{}", None)],
+)
+def test_parse_tells_no_findings_from_malformed_output(
+    stdout: str, found: list | None
+) -> None:
+    assert actionlint.parse(stdout) == found
 
 
 @pytest.mark.parametrize(

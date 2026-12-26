@@ -32,11 +32,11 @@ def _rule_url(code: str) -> str:
     return ""
 
 
-def _parse(stdout: str) -> list[fdg.Finding]:
-    """Parse hadolint's ``--format json`` array into findings; ``[]`` if malformed."""
+def _parse(stdout: str) -> list[fdg.Finding] | None:
+    """Parse hadolint's ``--format json`` array into findings; None if malformed."""
     raw = fdg.load_json(stdout, list)
     if raw is None:
-        return []
+        return None
     out: list[fdg.Finding] = []
     for item in raw:
         if not isinstance(item, dict):

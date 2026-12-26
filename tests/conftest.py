@@ -399,7 +399,7 @@ _UNAVOIDABLE_SKIPS = {
     "linux": re.compile(r"asserts the non-Linux branch"),
     "darwin": re.compile(
         r"\bLinux\b"
-        r"|\b(alint|gitleaks|kube-linter|kubeconform|kustomize|lychee|osv-scanner|tofu)\b"
+        r"|\b(alint|docker compose|gitleaks|kube-linter|kubeconform|kustomize|lychee|osv-scanner|tofu)\b"
         r"|needs (/bin/true, objcopy and readelf|an x86_64 host with strip|ldd and dpkg)"
     ),
 }
