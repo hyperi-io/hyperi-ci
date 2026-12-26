@@ -27,7 +27,7 @@ Under `true` a missing Dockerfile fails the stage. The decision is made *before*
 
 In CI a Docker Hub base pinned as `name:tag@sha256:...`, on a `FROM` line or an `ARG` default, is pulled from `ghcr.io/hyperi-io/mirror`. The Dockerfile stays as it is, and the digest makes the two copies the same bytes. [`hyperi-ci mirror ensure`](test-tiers.md#the-docker-hub-mirror) copies the pin there in Plan.
 
-A tag with no digest still comes from Docker Hub, because the mirror's copy of a tag can be older. Docker Hub limits anonymous pulls per address, and shared runners reach that limit, so pin the digest. A pin the mirror lacks comes from Docker Hub too.
+A tag with no digest still comes from Docker Hub, because the mirror's copy of a tag can be older. Docker Hub limits anonymous pulls per address, and shared runners reach that limit, so pin the digest. A pin the mirror lacks comes from Docker Hub too, and a build that fails on the mirror is run again from Docker Hub.
 
 ## The container legs skip `release.stamp_cmd`
 

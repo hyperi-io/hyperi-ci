@@ -6,6 +6,7 @@
 # Copyright: (c) 2026 HYPERI PTY LIMITED
 """Execute docker buildx build with optional multi-registry push."""
 
+import functools
 import json
 import string
 import time
@@ -43,6 +44,23 @@ MIRROR_MARKERS = (
 def mirror_marker(output: str) -> str | None:
     """Return the first :data:`MIRROR_MARKERS` entry found in ``output``, or None."""
     return next((m for m in MIRROR_MARKERS if m in output), None)
+
+
+def _context_failed(output: str, build_contexts: Mapping[str, str]) -> bool:
+    """Return True when buildx failed on a named context, not on the Dockerfile.
+
+    Its last error line then names the context's image, or the flag itself where
+    the Dockerfile's ``# syntax=`` line is older than 1.4.
+    """
+    errors = [ln for ln in output.splitlines() if ln.startswith("ERROR:")]
+    if not errors:
+        return False
+    # The path without its registry is in both an image ref and a /v2/ URL.
+    images = (
+        source.removeprefix("docker-image://").partition("/")[2].partition(":")[0]
+        for source in build_contexts.values()
+    )
+    return any(part in errors[-1] for part in ("--build-context", *images))
 
 
 def retry_settings(container_cfg: Mapping[str, object]) -> tuple[int, float]:
@@ -236,7 +254,8 @@ def build_and_push(
 
     A failed build whose output carries a :data:`MIRROR_MARKERS` entry is run
     again, up to ``attempts`` in all. BuildKit's layer cache means the re-run
-    redoes only the failed layer. Any other failure returns at once.
+    redoes only the failed layer. A build that failed on ``build_contexts`` is
+    run once more without them. Any other failure returns at once.
 
     Args:
         dockerfile_path: Path to the Dockerfile.
@@ -260,7 +279,8 @@ def build_and_push(
         Exit code (0 = success).
 
     """
-    cmd = buildx_command(
+    command = functools.partial(
+        buildx_command,
         dockerfile_path=dockerfile_path,
         context=context,
         tags=tags,
@@ -270,7 +290,6 @@ def build_and_push(
         push=push,
         metadata_file=metadata_file,
         output=output,
-        build_contexts=build_contexts,
     )
 
     if output is not None:
@@ -282,11 +301,17 @@ def build_and_push(
     for name, source in sorted((build_contexts or {}).items()):
         info(f"Base image {name} comes from {source.removeprefix('docker-image://')}")
 
-    returncode = 0
-    for attempt in range(1, max(attempts, 1) + 1):
-        returncode, tail = stream_cmd(cmd, on_line=None, on_chunk=echo_chunk)
+    attempt = 1
+    while True:
+        returncode, tail = stream_cmd(
+            command(build_contexts=build_contexts), on_line=None, on_chunk=echo_chunk
+        )
         if returncode == 0:
             break
+        if build_contexts and _context_failed(tail, build_contexts):
+            warn("the image mirror could not serve a base, rebuilding from Docker Hub")
+            build_contexts = None
+            continue
         marker = mirror_marker(tail)
         if marker is None or attempt >= attempts:
             break
@@ -295,6 +320,7 @@ def build_and_push(
             f"rebuilding in {retry_delay:g}s (attempt {attempt + 1} of {attempts})"
         )
         sleep(retry_delay)
+        attempt += 1
 
     if returncode != 0:
         error("docker buildx build failed")

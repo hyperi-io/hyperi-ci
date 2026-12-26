@@ -287,7 +287,8 @@ def _manifest_status(pin: Pin, prefix: str) -> int:
             return 404
         if resp.status != 200:
             return resp.status
-        token = json.loads(body).get("token")
+        reply = json.loads(body)
+        token = reply.get("token") if isinstance(reply, dict) else None
         if not token:
             raise ValueError(f"no token in the reply from {registry}")
         headers = {"Authorization": f"Bearer {token}", "Accept": _MANIFEST_TYPES}
@@ -335,8 +336,8 @@ def build_contexts(dockerfile: Path, prefix: str) -> dict[str, str]:
 
     BuildKit reads a named context in place of the image of that name. Only a
     digest pin gets one, because the mirror's copy of a bare tag can be older than
-    Docker Hub's. A pin the mirror lacks, or can't answer for, still comes from
-    Docker Hub.
+    Docker Hub's. A pin the mirror lacks still comes from Docker Hub, and so does
+    each one left once the mirror gives no answer.
 
     Args:
         dockerfile: The Dockerfile to read.
@@ -348,6 +349,9 @@ def build_contexts(dockerfile: Path, prefix: str) -> dict[str, str]:
 
     """
     text = dockerfile.read_text(encoding="utf-8", errors="replace")
+    # A comment holds no base, and BuildKit pulls a `# syntax=` image itself.
+    lines = (ln for ln in text.splitlines() if not ln.lstrip().startswith("#"))
+    text = "\n".join(lines)
     contexts: dict[str, str] = {}
     for pin in sorted(extract("Dockerfile", text, [])):
         if not pin.digest:
@@ -355,8 +359,8 @@ def build_contexts(dockerfile: Path, prefix: str) -> dict[str, str]:
         try:
             mirrored = is_mirrored(pin, prefix)
         except MirrorError as exc:
-            info(f"Base image comes from Docker Hub, no answer from the mirror: {exc}")
-            continue
+            info(f"No answer from the image mirror, using Docker Hub: {exc}")
+            break
         if mirrored:
             name = f"{pin.name.removeprefix('library/')}:{pin.tag}@{pin.digest}"
             contexts[name] = f"docker-image://{pin.mirrored(prefix)}@{pin.digest}"

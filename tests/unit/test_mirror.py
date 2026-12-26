@@ -370,25 +370,37 @@ def test_is_mirrored_retries_only_what_can_change(
         ),
         pytest.param(f"FROM alpine:3.24.2@{ALPINE}\n", [200, 404], "", id="absent"),
         pytest.param(f"FROM alpine:3.24.2@{ALPINE}\n", [200, 400], "", id="no-answer"),
-        pytest.param("FROM alpine:3.24.2\n", [], "", id="tag-only-is-never-asked"),
-        pytest.param(f"FROM gcr.io/a/b:1@{ALPINE}\n", [], "", id="other-registry"),
-        pytest.param("FROM scratch\n", [], "", id="scratch"),
+        pytest.param("FROM alpine:3.24.2\n", None, "", id="tag-only"),
+        pytest.param(f"FROM gcr.io/a/b:1@{ALPINE}\n", None, "", id="other-registry"),
+        pytest.param(
+            f"# syntax=docker/dockerfile:1@{ALPINE}\n  # FROM a:1@{ALPINE}\nFROM scratch\n",
+            None,
+            "",
+            id="comments",
+        ),
+        pytest.param(
+            f"FROM alpine:3.24.2@{ALPINE} AS a\nFROM debian:13@{DEBIAN}\n",
+            [200, 400],
+            "",
+            id="no-answer-ends-the-asking",
+        ),
     ],
 )
 def test_build_contexts_serve_only_digest_pins_the_mirror_holds(
     registry: tuple[str, list[int]],
     tmp_path: Path,
     dockerfile: str,
-    script: list[int],
+    script: list[int] | None,
     name: str,
 ) -> None:
+    """``script`` is None where the registry must not be asked at all."""
     prefix, replies = registry
-    replies.extend(script)
+    replies.extend([200, 200] if script is None else script)
     path = tmp_path / "tmpabc.Dockerfile"
     path.write_text(dockerfile, encoding="utf-8")
     source = f"docker-image://{prefix}/library/alpine:3.24.2@{ALPINE}"
     assert build_contexts(path, prefix) == ({name: source} if name else {})
-    assert replies == []
+    assert replies == ([200, 200] if script is None else [])
 
 
 @pytest.mark.parametrize(
