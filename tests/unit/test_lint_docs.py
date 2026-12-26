@@ -128,14 +128,14 @@ class TestLycheeParsing:
     )
 
     def test_both_error_kinds_are_parsed_with_their_line(self) -> None:
-        found = doc_links.parse(self.REAL_OUTPUT)
+        found = doc_links.parse(self.REAL_OUTPUT) or []
         assert len(found) == 2
         assert [f.line for f in found] == [3, 5]
         assert all(f.level == "error" for f in found)
         assert all(f.rule == "docs/broken-link" for f in found)
 
     def test_an_offline_excluded_link_is_not_a_finding(self) -> None:
-        messages = " ".join(f.message for f in doc_links.parse(self.REAL_OUTPUT))
+        messages = " ".join(f.message for f in doc_links.parse(self.REAL_OUTPUT) or [])
         assert "example.com" not in messages
 
     def test_a_clean_run_parses_to_nothing(self) -> None:
@@ -791,7 +791,7 @@ class TestDiagramCheck:
         if subdir:
             output = output.replace(f"{subdir}/", "")
         monkeypatch.chdir(tmp_path)
-        found = diagram_check.parse(output, tmp_path / subdir)
+        found = diagram_check.parse(output, tmp_path / subdir) or []
         assert [(f.path, f.line, f.rule, f.message) for f in found] == [
             (
                 "docs/page.md",
@@ -815,7 +815,7 @@ class TestDiagramCheck:
     ) -> None:
         logged: list[str] = []
         monkeypatch.setattr(diagram_check, "info", logged.append)
-        found = diagram_check.parse(self.REAL_OUTPUT, tmp_path)
+        found = diagram_check.parse(self.REAL_OUTPUT, tmp_path) or []
         assert all(f.rule != "landscape" for f in found)
         assert logged == [
             "  diagram-check: docs/ok.md:9 accepted "

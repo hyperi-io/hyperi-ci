@@ -210,7 +210,7 @@ class TestParseSarif:
                 ]
             }
         )
-        out = findings.parse_sarif(text, "droast")
+        out = findings.parse_sarif(text, "droast") or []
         assert len(out) == 1
         f = out[0]
         assert f.tool == "droast"
@@ -233,7 +233,8 @@ class TestParseSarif:
                 ]
             }
         )
-        assert findings.parse_sarif(text, "t")[0].level == "notice"
+        (found,) = findings.parse_sarif(text, "t") or []
+        assert found.level == "notice"
 
     def test_no_location(self) -> None:
         text = json.dumps(
@@ -248,7 +249,7 @@ class TestParseSarif:
                 ]
             }
         )
-        f = findings.parse_sarif(text, "t")[0]
+        (f,) = findings.parse_sarif(text, "t") or []
         assert f.path == "" and f.line is None
 
     def test_malformed_returns_empty(self) -> None:

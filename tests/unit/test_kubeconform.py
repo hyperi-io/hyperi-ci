@@ -71,7 +71,7 @@ class TestParse:
                 ]
             }
         )
-        found = kubeconform._parse(payload)
+        found = kubeconform._parse(payload) or []
         assert len(found) == 1
         assert found[0].level == "error"
         assert found[0].path == "a.yaml"
@@ -85,7 +85,7 @@ class TestParse:
                 ]
             }
         )
-        assert len(kubeconform._parse(payload)) == 1
+        assert len(kubeconform._parse(payload) or []) == 1
 
     def test_blank(self) -> None:
         assert kubeconform._parse("") is None

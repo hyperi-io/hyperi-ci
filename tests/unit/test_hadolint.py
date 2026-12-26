@@ -64,7 +64,7 @@ class TestParse:
                 },
             ]
         )
-        found = hadolint._parse(payload)
+        found = hadolint._parse(payload) or []
         assert len(found) == 2
         assert found[0].level == "error"
         assert found[0].url == "https://www.shellcheck.net/wiki/SC2086"

@@ -154,7 +154,7 @@ class TestDiagnostics:
             '{"diagnostics": [{"severity": "warning", "summary": "Deprecated", '
             '"detail": "use y\\nmore", "range": {"filename": "a.tf", "start": {"line": 4}}}]}'
         )
-        (f,) = tofu._diagnostics(stdout, tmp_path)
+        (f,) = tofu._diagnostics(stdout, tmp_path) or []
         assert (f.path, f.line, f.level) == (str(tmp_path / "a.tf"), 4, "warning")
         assert f.message == "Deprecated: use y"
 
