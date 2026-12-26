@@ -17,5 +17,4 @@ re-run after a pause long enough for the sync to finish.
 """
 
 APT_RETRY_OPTION = "-o Acquire::Retries=5"
-APT_UPDATE_ATTEMPTS = 4
 APT_UPDATE_BACKOFF_SECONDS = 15

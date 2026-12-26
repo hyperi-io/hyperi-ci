@@ -12,12 +12,15 @@ real directory, so the test fails if the shipped script changes behaviour.
 
 import json
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
 
 import pytest
 import yaml
+
+from hyperi_ci.versions import runtime_version
 
 _ACTION_DIR = (
     Path(__file__).resolve().parents[2]
@@ -243,6 +246,94 @@ class TestTheConfigDirectory:
         result = _run(tmp_path)
         assert result.returncode == 1
         assert "::error::" in result.stdout
+
+
+def _step(name: str) -> dict:
+    (step,) = [s for s in _steps() if s.get("name", "").startswith(name)]
+    return step
+
+
+class TestTheTaggerKeepsItsNodeToItself:
+    """A TypeScript release runs `npm publish` after this action, on its own Node."""
+
+    @staticmethod
+    def _bash(script: str, cwd: Path, **env: str) -> None:
+        subprocess.run(
+            ["bash", "-e", "-c", script], cwd=cwd, env=os.environ | env, check=True
+        )
+
+    @pytest.mark.parametrize("job_node", ["", "/opt/cache/node/24.24.0/x64/bin"])
+    def test_only_the_wrappers_join_path(self, tmp_path: Path, job_node: str) -> None:
+        fakes = tmp_path / "node26"
+        fakes.mkdir()
+        (fakes / "npm").write_text("#!/bin/sh\n", encoding="utf-8")
+        (fakes / "node").write_text('#!/bin/sh\necho "node26 $*"\n', encoding="utf-8")
+        for tool in fakes.iterdir():
+            tool.chmod(0o755)
+        path_file, env_file = tmp_path / "path", tmp_path / "env"
+        self._bash(
+            _step("Install")["run"],
+            tmp_path,
+            PATH=f"{fakes}:{os.environ['PATH']}",
+            GITHUB_ACTION_PATH=str(_ACTION_DIR),
+            GITHUB_PATH=str(path_file),
+            GITHUB_ENV=str(env_file),
+            JOB_NODE=job_node,
+        )
+        root = tmp_path / "semantic-release"
+        added = path_file.read_text(encoding="utf-8").split()
+        assert added == [*([job_node] if job_node else []), str(root / "bin")]
+        assert {tool.name: self._runs(tool) for tool in (root / "bin").iterdir()} == {
+            "semantic-release": f"node26 {root}/node_modules/semantic-release/bin/"
+            "semantic-release.js --dry-run",
+            "first-release-notes": f"node26 {root}/first-release-notes.mjs --dry-run",
+        }
+
+    @staticmethod
+    def _runs(tool: Path) -> str:
+        done = subprocess.run(
+            [str(tool), "--dry-run"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=True,
+        )
+        return done.stdout.strip()
+
+    @pytest.mark.parametrize("cached", [True, False])
+    def test_only_a_node_a_step_set_up_is_restored(
+        self, tmp_path: Path, cached: bool
+    ) -> None:
+        cache = tmp_path / "cache"
+        node = (cache / "node/24.24.0/x64/bin" if cached else tmp_path / "usr") / "node"
+        node.parent.mkdir(parents=True)
+        node.write_text("#!/bin/sh\n", encoding="utf-8")
+        node.chmod(0o755)
+        output = tmp_path / "output"
+        output.touch()
+        self._bash(
+            _step("Note the Node")["run"],
+            tmp_path,
+            PATH=f"{node.parent}:{os.environ['PATH']}",
+            RUNNER_TOOL_CACHE=str(cache),
+            GITHUB_OUTPUT=str(output),
+        )
+        assert output.read_text(encoding="utf-8") == (
+            f"dir={node.parent}\n" if cached else ""
+        )
+
+    def test_the_pin_meets_the_locked_engines(self) -> None:
+        lock = json.loads((_ACTION_DIR / "package-lock.json").read_text("utf-8"))
+        engines = {
+            spec["engines"]["node"]
+            for path, spec in lock["packages"].items()
+            if re.fullmatch(r"node_modules/(@semantic-release/)?[\w-]+", path)
+            and "semantic-release" in path
+            and spec["engines"]["node"].startswith(">=26")
+        }
+        assert engines == {f">={runtime_version('node-tagger')}"}
+        assert _step("Set up Node")["with"]["node-version"].startswith("^")
 
 
 class TestNothingRunsFromTheCheckout:

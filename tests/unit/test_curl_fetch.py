@@ -28,7 +28,9 @@ from pathlib import Path
 import pytest
 
 from hyperi_ci import common
+from hyperi_ci.config import shipped_default
 
+_RETRIES = shipped_default("limits.download_retries")
 _ROOT = Path(__file__).resolve().parents[2]
 _SRC = _ROOT / "src" / "hyperi_ci"
 _ACTIONS = _ROOT / ".github" / "actions"
@@ -261,7 +263,7 @@ class TestCurlRetryRule:
         self, scripted_curl: Script, tmp_path: Path
     ) -> None:
         outcomes, attempts, sleeps, _ = scripted_curl
-        retries = common._CURL_RETRIES
+        retries = _RETRIES
         outcomes.extend([(22, "503", "")] * retries + [(28, "000", "")])
         assert _fetch(tmp_path) == 28
         assert len(attempts) == retries + 1
@@ -345,7 +347,7 @@ class TestCurlRetryRule:
         self, scripted_curl: Script, tmp_path: Path
     ) -> None:
         outcomes, attempts, sleeps, logged = scripted_curl
-        retries = common._CURL_RETRIES
+        retries = _RETRIES
         outcomes.extend(_backstop_kill() for _ in range(retries + 1))
         result = common.curl_fetch("https://example.invalid/x", tmp_path / "o")
         assert result.returncode == 28
@@ -380,7 +382,7 @@ class TestCurlRetryRule:
         self, scripted_curl: Script, tmp_path: Path
     ) -> None:
         outcomes, _, _, logged = scripted_curl
-        attempts = common._CURL_RETRIES + 1
+        attempts = _RETRIES + 1
         rejected = (3, "000", "curl: (3) URL rejected: Bad hostname")
         outcomes.extend([rejected] * attempts)
         url = "https://ci-bot:s3cret@[::1/x"
@@ -402,7 +404,7 @@ class TestCurlRetryRule:
         assert _fetch(tmp_path) == 22
         retried, final = logged
         assert "error: 503" in retried
-        assert f"retry 1 of {common._CURL_RETRIES}" in retried
+        assert f"retry 1 of {_RETRIES}" in retried
         assert final.startswith("https://example.invalid/x: ")
         assert final.endswith("curl: (22) The requested URL returned error: 404")
 
@@ -582,7 +584,7 @@ class TestHungCurl:
             "PATH", f"{stand_in.parent}{os.pathsep}{os.environ.get('PATH', '')}"
         )
         monkeypatch.setattr(common, "_CURL_BACKSTOP", 0)
-        monkeypatch.setattr(common, "_CURL_RETRIES", 1)
+        monkeypatch.setattr(common, "limit", lambda _key: 1)
         monkeypatch.setattr(common.time, "sleep", lambda _s: None)
         started = time.monotonic()
 
@@ -646,7 +648,7 @@ class TestDownloadArtefact:
         self, scripted_curl: Script, errors: list[str]
     ) -> None:
         outcomes, attempts, _, _ = scripted_curl
-        retries = common._CURL_RETRIES
+        retries = _RETRIES
         outcomes.extend(_backstop_kill() for _ in range(retries + 1))
         assert common.download_artefact("tool", "https://x.invalid") is None
         assert len(attempts) == retries + 1
@@ -802,8 +804,8 @@ def test_the_composite_actions_carry_the_helpers_retry_budget() -> None:
     # --retry-delay: it turns off curl's doubling backoff, which is the shape
     # backoff() follows.
     retry = (
-        f"--retry {common._CURL_RETRIES} --retry-all-errors "
-        f"--retry-max-time {common._CURL_RETRY_MAX_TIME}"
+        f"--retry {_RETRIES} --retry-all-errors "
+        f"--retry-max-time {shipped_default('limits.download_retry_window_seconds')}"
     )
     downloads = [
         line.strip()

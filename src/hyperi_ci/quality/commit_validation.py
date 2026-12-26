@@ -25,7 +25,7 @@ from hyperi_ci.config import CIConfig
 from hyperi_ci.fork_version import check_fork
 from hyperi_ci.gh import gh_run
 from hyperi_ci.release_candidate import HOTFIX_TRAILER
-from hyperi_ci.release_rules import default_type_bump
+from hyperi_ci.release_rules import breaking_line, default_type_bump
 from hyperi_ci.vocabulary import LEGACY_TRAILER_KEY, TRAILER_KEY, trailer_values
 
 # Accepted message types only: which ones release is hyperi_ci.release_rules' call,
@@ -176,6 +176,13 @@ def validate_message(msg: str, *, suffix: str = "") -> ValidationResult:
             error_type="unknown_type",
         )
 
+    if description and subject[match.start(2) - 1] != " ":
+        return ValidationResult(
+            valid=False,
+            reason=f"'{commit_type}:' needs a space after the colon, or semantic-release ignores the commit",
+            error_type="no_space",
+        )
+
     if len(description) < _MIN_DESCRIPTION_LENGTH:
         return ValidationResult(
             valid=False,
@@ -210,8 +217,8 @@ def validate_message(msg: str, *, suffix: str = "") -> ValidationResult:
             error_type="uppercase_description",
         )
 
-    # Bump-discipline gates, kept because AI agents default to `feat:` and write
-    # `BREAKING CHANGE:` as prose, which semantic-release reads as a real major.
+    # Bump-discipline gates, kept because AI agents default to `feat:` and start
+    # a line with "breaking change:", which semantic-release reads as a real major.
     # An opt-in costs seconds; rolling back a wrong release costs tags and yanks.
     if commit_type == "feat" and not _feat_confirmed(msg):
         return ValidationResult(
@@ -229,14 +236,15 @@ def validate_message(msg: str, *, suffix: str = "") -> ValidationResult:
             error_type="feat_without_opt_in",
         )
 
-    if _has_breaking_change_marker(msg) and not env_true("HYPERCI_ALLOW_BREAKING"):
+    marker = breaking_line(msg)
+    if marker and not env_true("HYPERCI_ALLOW_BREAKING"):
         return ValidationResult(
             valid=False,
             reason=(
-                "Commit body contains `BREAKING CHANGE:` -- this triggers a "
-                "MAJOR bump even when written as documentation reference. "
-                "Rephrase as `breaking-change footer` or `breaking change "
-                "marker`. If a major bump IS intentional, set "
+                f"The body line {marker!r} triggers a MAJOR bump: any line "
+                "starting with `breaking change:` or `breaking-change:` does, "
+                "in any case. Start the line with another word, or "
+                "put the phrase in backticks. If a major bump IS intentional, set "
                 "HYPERCI_ALLOW_BREAKING=1 to confirm: "
                 "`HYPERCI_ALLOW_BREAKING=1 git commit ...`"
             ),
@@ -244,18 +252,6 @@ def validate_message(msg: str, *, suffix: str = "") -> ValidationResult:
         )
 
     return ValidationResult(valid=True, reason="", error_type="")
-
-
-_BREAKING_CHANGE_RE = re.compile(r"BREAKING[ \-]CHANGE:")
-
-
-def _has_breaking_change_marker(msg: str) -> bool:
-    """Return True when ``msg`` contains ``BREAKING CHANGE:`` or ``BREAKING-CHANGE:``.
-
-    Lowercase and colon-less forms pass. The match is unanchored because
-    semantic-release fires on the marker anywhere in the body, mid-line included.
-    """
-    return bool(_BREAKING_CHANGE_RE.search(msg))
 
 
 def format_type_list() -> str:
@@ -386,7 +382,8 @@ def _refuse_release_lines(pr: dict | None) -> int:
     rc = 0
     for where, message in incoming:
         found = [f"{key}:" for key in _RELEASE_TRAILERS if trailer_values(message, key)]
-        if _has_breaking_change_marker(message):
+        # A squash turns every subject but the first into a body line.
+        if breaking_line(f"squash\n{message}"):
             found.append("BREAKING CHANGE:")
         found += _SKIP_CI_RE.findall(message)
         if not found:

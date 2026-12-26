@@ -297,15 +297,15 @@ class Deltas:
 
 def required_arms(side_dir: Path) -> list[Arm]:
     """Return the required arms the side's committed baseline TSV lists."""
-    path = side_dir / BASELINE_TSV
-    if not path.is_file():
+    rows = bench_tsv.read_rows(side_dir / BASELINE_TSV)
+    if not rows:
         raise ReuseError(
-            f"{side_dir.name} has no committed {BASELINE_TSV} "
+            f"{side_dir.name} has no row in a committed {BASELINE_TSV} "
             "(--first-baseline builds the first one)"
         )
     arms = {
         r["id"]: Arm(r["id"], r.get("unit", ""))
-        for r in bench_tsv.read_rows(path)
+        for r in rows
         if r.get("required", "").lower() == "true"
         and not (r.get("dropped_reason") or "").strip()
     }
@@ -2538,8 +2538,10 @@ def reuse(
             raise ReuseError("a first baseline has no required arm to drop")
         if first_baseline and equivalents:
             raise ReuseError("a first baseline has no old output to decode")
-        if first_baseline and (out / "before" / BASELINE_TSV).is_file():
-            raise ReuseError(f"before has a {BASELINE_TSV}: not a first baseline")
+        if first_baseline and bench_tsv.read_rows(out / "before" / BASELINE_TSV):
+            raise ReuseError(
+                f"before's {BASELINE_TSV} already has rows: not a first baseline"
+            )
         if not first_baseline:
             arms = _drop(required_arms(out / "before"), drops)
             # Sink arms are known only once the runs report them, so they're checked then.

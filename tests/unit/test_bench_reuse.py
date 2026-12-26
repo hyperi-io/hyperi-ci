@@ -302,13 +302,22 @@ def test_a_first_baseline_requires_the_static_inventory(
         }
 
 
-def test_a_first_baseline_refuses_a_revision_with_a_baseline(
-    repo: Path, tmp_path: Path
+@pytest.mark.parametrize(
+    ("required", "first_baseline", "rc"),
+    [
+        pytest.param(["W1/a"], True, 1, id="has-a-baseline"),
+        pytest.param([], True, 0, id="header-only"),
+        pytest.param([], False, 1, id="header-only-without-the-flag"),
+    ],
+)
+def test_a_first_baseline_needs_a_tsv_with_no_rows(
+    repo: Path, tmp_path: Path, required: list[str], first_baseline: bool, rc: int
 ) -> None:
-    rev = _commit(repo, {"W1/a": 100.0}, ["W1/a"], inventory=["W1/a"])
+    rev = _commit(repo, {"W1/a": 100.0}, required, inventory=["W1/a"])
     out = tmp_path / "bundle"
     assert _build(repo, rev, rev, out) == 0
-    assert br.reuse(out, repeats=1, first_baseline=True) == (1, "")
+    got_rc, text = br.reuse(out, repeats=1, first_baseline=first_baseline)
+    assert (got_rc, bool(text)) == (rc, rc == 0)
 
 
 @pytest.mark.parametrize(
@@ -3202,7 +3211,7 @@ def _floors(host: str, bare: int, burnt: int) -> dict:
         ),
         pytest.param(
             {"counts": {"bare": 500, "burnt": 500}},
-            _floors(br.host_id(socket.gethostname()), 500, 500),
+            _floors(br.host_id("this-machine"), 500, 500),
             "",
             id="no-hostname-takes-this-machine",
         ),
@@ -3245,6 +3254,8 @@ def test_the_setup_proof_reads_the_counter_floor(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake: dict, floor: dict, why: str
 ) -> None:
     monkeypatch.delenv("BENCH_FIXTURES", raising=False)
+    # A cloud host can be renamed on first boot, between collection and this test.
+    monkeypatch.setattr(socket, "gethostname", lambda: "this-machine")
     side = tmp_path / "after"
     _proof_side(side, **fake)
     assert br.read_proof(side) == (floor, why)

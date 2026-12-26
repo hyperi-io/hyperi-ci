@@ -28,7 +28,8 @@ from pathlib import Path
 from hyperi_ci.release_rules import classify_commit, default_type_bump
 
 _COMMIT_SEPARATOR = "----END----"
-_COMMIT_FMT = f"%H%n%s%n%b%n{_COMMIT_SEPARATOR}"
+# %B, because %s folds a breaking line right under the subject into it.
+_COMMIT_FMT = f"%H%n%B%n{_COMMIT_SEPARATOR}"
 
 # Highest bump first, for rendering the mix in a warning.
 _BUMP_RENDER_ORDER = ("major", "minor", "patch")
