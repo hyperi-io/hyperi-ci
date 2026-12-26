@@ -172,14 +172,14 @@ class TestAutoUpdate:
         _registry(
             monkeypatch,
             {
-                "mermaid": [
+                "linkedom": [
                     {"tag_name": "99.0.0", "published_at": "2026-05-01T00:00:00Z"}
                 ]
             },
         )
         assert relock._auto_update(TODAY) == 1
         assert ssot.read_text("utf-8") == before
-        assert versions.tool_version("mermaid") != "99.0.0"
+        assert versions.tool_version("linkedom") != "99.0.0"
         assert not relock.LOCKFILE.exists()
 
     def test_nothing_newer_relocks_nothing(
