@@ -893,6 +893,7 @@ class TestAPullRequestFromAnotherRepo:
         monkeypatch: pytest.MonkeyPatch,
         messages: list[str],
         source: str | None,
+        title: str = "fix: a change",
     ) -> tuple[int, _Log]:
         base = commit(init_repo(repo), "fix: base")
         for message in messages:
@@ -900,7 +901,7 @@ class TestAPullRequestFromAnotherRepo:
         head_repo = {"full_name": source, "fork": True} if source else None
         pr = {
             "number": _PR_NUMBER,
-            "title": "fix: a change",
+            "title": title,
             "commits": len(messages) + 1,
             "base": {"sha": base},
             "head": {"sha": git(repo, "rev-parse", "HEAD"), "repo": head_repo},
@@ -931,6 +932,8 @@ class TestAPullRequestFromAnotherRepo:
             ("Merge branch 'x'\n\nRelease: true", "alice/repo", 1),
             ("fix: a\n\nsee [CI Skip]", "alice/repo", 1),
             ("fix: a\n\nskip-checks: true", "alice/repo", 1),
+            ("fix: a\nRelease: true", "alice/repo", 1),
+            ("fix: a\n\n----END----\nRelease: true\nfix: b", "alice/repo", 1),
             ("fix: a\n\nRelease: true", None, 1),
             ("fix: a\n\nRelease: true", _REPO, 0),
             ("fix: a\n\nIt reads the release: notes.", "alice/repo", 0),
@@ -947,6 +950,8 @@ class TestAPullRequestFromAnotherRepo:
             "merge-commit",
             "skip-ci",
             "skip-checks",
+            "first-paragraph",
+            "after-our-own-separator",
             "deleted-fork",
             "our-own-branch",
             "prose",
@@ -963,6 +968,44 @@ class TestAPullRequestFromAnotherRepo:
         rc, log = self._run(tmp_path, monkeypatch, [message, "fix: b"], source)
         assert rc == expected
         assert any("only a maintainer" in e for e in log.errors) == bool(expected)
+
+    @pytest.mark.parametrize(
+        ("title", "expected"),
+        [("fix: a bug [skip ci]", 1), ("fix: a bug", 0), ("feat: a parser", 0)],
+        ids=["skip-ci", "plain", "feat"],
+    )
+    def test_the_title_is_held_to_the_same_rule(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        title: str,
+        expected: int,
+    ) -> None:
+        rc, log = self._run(tmp_path, monkeypatch, [title.split(" [")[0]], "a/b", title)
+        assert rc == expected
+        assert any("PR title" in e for e in log.errors) == bool(expected)
+        asked = any("maintainer who merges this" in w for w in log.warns)
+        assert asked == title.startswith("feat:")
+
+    def test_main_moving_on_is_not_held_against_the_contributor(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        base = commit(init_repo(tmp_path), "fix: base")
+        git(tmp_path, "checkout", "-q", "-b", "theirs")
+        commit(tmp_path, "fix: a")
+        theirs = git(tmp_path, "rev-parse", "HEAD")
+        git(tmp_path, "checkout", "-q", "-")
+        commit(tmp_path, "fix: ours\n\nRelease: true")
+        git(tmp_path, "merge", "-q", "--no-ff", "-m", "Merge theirs", "theirs")
+        head = {"sha": theirs, "repo": {"full_name": "alice/repo"}}
+        event = tmp_path / "event.json"
+        event.write_text(
+            json.dumps({"pull_request": {"base": {"sha": base}, "head": head}}),
+            encoding="utf-8",
+        )
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setenv("GITHUB_EVENT_PATH", str(event))
+        assert cv._refuse_release_lines(None) == 0
 
     def test_calling_itself_a_fork_hides_nothing(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

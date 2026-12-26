@@ -144,6 +144,38 @@ def event_payload() -> dict:
         return {}
 
 
+def pull_request_commits() -> list[tuple[str, str]] | None:
+    """Return each commit the pull request adds, with its message as written.
+
+    :func:`git_log` folds the first paragraph into one line and splits on a
+    marker a message can hold, so a check an outsider may try to pass reads this.
+
+    Returns:
+        ``(hash, message)`` pairs, or None when git cannot list them.
+    """
+    pr = event_payload().get("pull_request") or {}
+    head = str((pr.get("head") or {}).get("sha") or "")
+    base = str((pr.get("base") or {}).get("sha") or "")
+    git_range = f"{base}..HEAD"
+    # The payload's base can be older than the main this merge was built on.
+    if head and git_out(["rev-parse", "--verify", "-q", "HEAD^2"], Path.cwd()) == head:
+        git_range = "HEAD^1..HEAD^2"
+    elif not base:
+        return None
+    result = subprocess.run(
+        ["git", "log", "-z", "--format=%H%n%B", git_range],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=False,
+    )
+    if result.returncode != 0:
+        return None
+    records = (r.partition("\n") for r in result.stdout.split("\0") if r.strip())
+    return [(sha, message) for sha, _, message in records]
+
+
 def commits_in_range(
     *, first_parent: bool = False
 ) -> tuple[list[tuple[str, str]], bool]:

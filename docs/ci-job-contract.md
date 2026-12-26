@@ -18,11 +18,11 @@ Each `<lang>-ci.yml` is a `workflow_call` reusable workflow with the same jobs, 
 | Job | needs | if | Purpose |
 |---|---|---|---|
 | `plan` | - | always | Decide whether this run is a release; emit gate outputs |
-| `commit-check` | - | push to main, `pull_request` or `merge_group` | Conventional-commit **landing gate**: fatal for what lands, advisory for branch commits on a PR. A PR from another repo also fails on a commit carrying `Release:`, `Publish:`, `Hotfix:`, `Allow-Feat:` or a breaking-change marker, because a squash merge copies it to main. The release waits for this job. NOT `run-checks`-gated (next section) |
+| `commit-check` | - | push to main, `pull_request` or `merge_group` | Conventional-commit **landing gate**: fatal for what lands, advisory for branch commits on a PR. A PR from another repo also fails when its title or a commit carries `Release:`, `Publish:`, `Hotfix:`, `Allow-Feat:`, `[skip ci]` or a breaking-change marker, because a squash merge copies it to main. Its `feat:` passes with a warning, and the maintainer who merges it adds `Allow-Feat: true` to the squash message. The release waits for this job. NOT `run-checks`-gated (next section) |
 | `quality` | `[plan]` | `run-checks` | Lint / typecheck / security scan |
 | `test` | `[plan]` | `run-checks` | Tests at the plan's `test-tier`, named `Test (<tier>, <runner>)`; a full run passes `--tier full` |
 | `build` | `[plan, quality, test]` | `run-build` | Compile binaries / wheels / packages, stamp version, upload `dist/` |
-| `release-tail` | `[plan, build]` | own gates | Container, prepare and tag-and-release, via shared `_release-tail.yml` |
+| `release-tail` | `[plan, commit-check, build]` | own gates | Container, prepare and tag-and-release, via shared `_release-tail.yml` |
 | `gate` | `[plan, quality, test, build]` | always | `hyperi-ci gate-check`: fails when a required job did not pass, and names the test tier. The context a ruleset should require (issue #177) |
 
 ## `commit-check`: the landing gate
