@@ -355,6 +355,37 @@ def shipped_default(key: str) -> Any:
     raise KeyError(f"{key} is not declared in src/hyperi_ci/config/defaults.yaml")
 
 
+# A pull request sets its own run's config, so a limit goes up to this many times
+# its shipped value and never below it.
+_LIMIT_CEILING = 10
+
+
+def _checked_limits(limits: Any) -> dict[str, int]:
+    """Return the ``limits:`` section, a value out of range replaced and warned about."""
+    given = limits if isinstance(limits, dict) else {}
+    checked: dict[str, int] = {}
+    for key, shipped in shipped_default("limits").items():
+        value = given.get(key, shipped)
+        ceiling = shipped * _LIMIT_CEILING
+        if not isinstance(value, int) or not shipped <= value <= ceiling:
+            warn(
+                f"limits.{key}: {value!r} is not a whole number from {shipped} to "
+                f"{ceiling}, so {shipped} applies"
+            )
+            value = shipped
+        checked[key] = value
+    return checked
+
+
+def limit(key: str) -> int:
+    """Return a ``limits.*`` setting from the loaded config, else the shipped one.
+
+    A download can run before a command loads its project's config, and loading
+    it here could read the wrong directory's.
+    """
+    return (_config_cache or CIConfig()).setting(key)
+
+
 def load_config(
     *,
     reload: bool = False,
@@ -425,6 +456,8 @@ def load_config(
             if path and path[0] == LEGACY_CONFIG_NAMESPACE:
                 path = [CONFIG_NAMESPACE, *path[1:]]
             _set_nested(config, path, _parse_env_value(value))
+
+    config["limits"] = _checked_limits(config.get("limits"))
 
     release = config.get("release")
     if isinstance(release, dict):

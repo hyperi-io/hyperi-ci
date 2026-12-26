@@ -2844,6 +2844,9 @@ def _install_each(
     from hyperi_ci.native_deps import install_native_deps as _install
     from hyperi_ci.native_deps import print_needed
 
+    if not dry_run:
+        # The installs' retry counts come from the loaded config.
+        load_config(reload=True, project_dir=project_dir, report_removed=False)
     for name in names:
         if dry_run:
             print_needed(

@@ -44,10 +44,6 @@ _FINDINGS = 1
 # The tail of a failed install, where uv names the package that would not build.
 _PROBE_LINES = 40
 
-# Seconds per rule per file. semgrep's 5s default drops rules on a 15K-line
-# Python file, and 30s scanned that file in full.
-RULE_TIMEOUT_SECONDS = 30
-
 # Every caller passes `secrets: inherit` to hyperi-ci's own reusable workflows
 # by policy, so a per-repo secret map is upkeep nobody wants.
 EXCLUDED_RULES = ("yaml.github-actions.security.secrets-inherit.secrets-inherit",)
@@ -177,7 +173,8 @@ def run(config: CIConfig, *, language: str | None = None) -> int:
 
     # No --quiet: it drops the error text, so a crashed scan logs nothing.
     cmd += ["scan", "--config", "auto", "--error"]
-    cmd += ["--timeout", str(RULE_TIMEOUT_SECONDS)]
+    rule_seconds = config.setting("limits.semgrep_rule_seconds")
+    cmd += ["--timeout", str(rule_seconds)]
     for exc in get_exclude_dirs(config._raw):
         cmd.extend(["--exclude", exc])
     for entry in for_tool(load_ignores(config._raw), "semgrep"):
@@ -203,7 +200,8 @@ def run(config: CIConfig, *, language: str | None = None) -> int:
         files = ", ".join(f"{path} ({n})" for path, n in timed_out.most_common())
         message = (
             f"  semgrep: {timed_out.total()} rule(s) timed out at "
-            f"{RULE_TIMEOUT_SECONDS}s and did not scan: {files}"
+            f"{rule_seconds}s and did not scan: {files}. "
+            "`limits.semgrep_rule_seconds` in .hyperi-ci.yaml raises it."
         )
         if mode == "blocking":
             error(message)
