@@ -16,6 +16,7 @@ from hyperi_ci.config import CIConfig
 from hyperi_ci.languages.rust.quality import (
     _deny_warnings,
     _doc_feature_args,
+    _doc_warnings,
     _feature_set_findings,
     _run_feature_matrix,
     _run_feature_matrix_tests,
@@ -392,6 +393,30 @@ def test_doc_feature_args(
     )
     fm = None if exclude is None else {"exclude": exclude}
     assert _doc_feature_args(_make_config(fm)) == expected
+
+
+@pytest.mark.parametrize(
+    ("output", "expected"),
+    [
+        (
+            "warning: unresolved link to `Foo`\n  --> src/lib.rs:42:5\n   |\n",
+            [("src/lib.rs", 42, "unresolved link to `Foo`")],
+        ),
+        (
+            "warning: an option cargo renamed\n\nwarning: bare URL\n --> a.rs:1:2\n",
+            [("", None, "an option cargo renamed"), ("a.rs", 1, "bare URL")],
+        ),
+        ("warning: aws-lc-fips-sys@0.13.4: building with CMake\n", []),
+        ("warning: `x` (lib doc) generated 1 warning\n", []),
+        ("sccache: warning: The server looks like it shut down\n", []),
+    ],
+    ids=["located", "no-location", "build-script", "crate-total", "sccache"],
+)
+def test_doc_warnings_names_each_warning_and_skips_the_noise(
+    output: str, expected: list[tuple[str, int | None, str]]
+) -> None:
+    found = _doc_warnings(output)
+    assert [(f.path, f.line, f.message) for f in found] == expected
 
 
 @pytest.mark.usefixtures("_force_lib_target")

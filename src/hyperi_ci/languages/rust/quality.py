@@ -46,6 +46,7 @@ from hyperi_ci.languages.rust._manifest import (
 from hyperi_ci.languages.rust.bench_config import BenchConfigError, Source, load_block
 from hyperi_ci.languages.rust.targets import cargo_metadata
 from hyperi_ci.quality import cargo_flags, cargo_lock, osv_scanner
+from hyperi_ci.quality import findings as fdg
 from hyperi_ci.quality.ignores import IgnoreEntry, for_tool, load_ignores
 from hyperi_ci.tools import matches_pin
 from hyperi_ci.versions import tool_version
@@ -956,6 +957,30 @@ def _first_error(output: str) -> str:
     return "no error line"
 
 
+# Cargo's per-crate total, and a dependency's build script speaking (`name@1.2.3: `).
+_NOT_A_DOC_WARNING = re.compile(r"generated \d+ warnings?\b|^[\w-]+@\d\S*: ")
+_DOC_LOCATION = re.compile(r"^\s*--> (?P<path>.+?):(?P<line>\d+)")
+
+
+def _doc_warnings(output: str) -> list[fdg.Finding]:
+    """Return each warning cargo doc printed, at the location it names if any."""
+    found: list[fdg.Finding] = []
+    lines = output.splitlines()
+    for index, text in enumerate(lines):
+        message = text.removeprefix("warning: ")
+        if message == text or _NOT_A_DOC_WARNING.search(message):
+            continue
+        path, line = "", None
+        for following in lines[index + 1 :]:
+            if not following.strip() or following.startswith("warning: "):
+                break
+            if at := _DOC_LOCATION.match(following):
+                path, line = at["path"], int(at["line"])
+                break
+        found.append(fdg.Finding("rustdoc", path, line, "warning", "rustdoc", message))
+    return found
+
+
 def _run_rustdoc(config: CIConfig, *, workspace: bool = False) -> bool:
     """Run cargo doc on every feature and report doc warnings by the gate's mode.
 
@@ -1006,19 +1031,17 @@ def _run_rustdoc(config: CIConfig, *, workspace: bool = False) -> bool:
         },
     )
     combined = strip_ansi((result.stdout or "") + (result.stderr or ""))
-    warning_count = combined.count("warning:")
-    # Each documented crate adds one "warning: `x` (lib doc) generated N
-    # warnings" summary line, which is not a finding of its own.
-    warning_count = max(0, warning_count - combined.count("lib doc) generated"))
+    warnings = _doc_warnings(combined)
 
     if result.returncode != 0:
         message = (
             f"  rustdoc: cargo doc failed (exit {result.returncode}): "
             f"{_first_error(combined)}"
         )
-    elif warning_count:
+    elif warnings:
+        fdg.report("rustdoc", warnings, mode, sarif_path=None)
         message = (
-            f"  rustdoc: {warning_count} doc warning(s) -- see "
+            f"  rustdoc: {len(warnings)} doc warning(s) -- see "
             "https://doc.rust-lang.org/rustdoc/ + "
             "https://rust-lang.github.io/api-guidelines/documentation.html"
         )
