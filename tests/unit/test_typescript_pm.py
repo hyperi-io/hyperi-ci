@@ -25,6 +25,7 @@ from hyperi_ci.languages.typescript._common import (
     pinned_package_manager,
     read_package_json,
 )
+from hyperi_ci.versions import tool_version
 
 
 def _project(tmp_path: Path, package_manager: str | None) -> Path:
@@ -167,3 +168,26 @@ class TestCorepackEnable:
         assert _common._corepack_enable() is True
         assert len(calls) == 2
         assert "retrying with user directory" in warned[0]
+
+    @pytest.mark.parametrize("npm_rc", [None, 1, 0], ids=["no-npm", "fails", "works"])
+    def test_a_node_without_corepack_gets_the_pinned_one(
+        self, monkeypatch, tmp_path, npm_rc
+    ):
+        shims = tmp_path / "home" / ".corepack" / "bin"
+        bin_dir = tmp_path / "bin"
+        bin_dir.mkdir()
+        log = tmp_path / "npm.log"
+        if npm_rc is not None:
+            npm = bin_dir / "npm"
+            npm.write_text(f'#!/bin/sh\necho "$PWD $*" > "{log}"\nexit {npm_rc}\n')
+            npm.chmod(0o755)
+        monkeypatch.setattr(_common.Path, "home", lambda: tmp_path / "home")
+        monkeypatch.setenv("PATH", str(bin_dir))
+
+        assert _common._corepack_enable() is (npm_rc == 0)
+        assert (str(shims) in _common.os.environ["PATH"]) is (npm_rc == 0)
+        if npm_rc is not None:
+            ran_in, *args = log.read_text().split()
+            assert ran_in == str(shims)
+            assert args[:4] == ["install", "--global", "--prefix", str(shims.parent)]
+            assert args[-1] == f"corepack@{tool_version('corepack')}"

@@ -70,6 +70,33 @@ class TestNodeIsTheVersionsDefault:
         assert re.findall(r'nvm install "([^"]+)"', script) == [major]
         assert f'nvm alias default "{major}"' in script
 
+    @pytest.mark.parametrize("nvm_rc", [0, 1], ids=["installs", "nvm-fails"])
+    def test_a_failed_node_install_stops_the_image_build(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, nvm_rc: int
+    ) -> None:
+        ran: list[list[str]] = []
+        monkeypatch.setattr(bootstrap.platform, "system", lambda: "Linux")
+        monkeypatch.setattr(bootstrap, "_have", lambda _b: False)
+        monkeypatch.setattr(bootstrap, "_run", lambda cmd: ran.append(cmd) or 0)
+        monkeypatch.setattr(bootstrap, "_NVM_PROFILE", tmp_path / "profile.sh")
+        monkeypatch.setenv("NVM_DIR", str(tmp_path))
+        log = tmp_path / "npm.log"
+        (tmp_path / "nvm.sh").write_text(
+            f'nvm() {{ return {nvm_rc}; }}\nnpm() {{ echo "$*" >> "{log}"; }}\n',
+            encoding="utf-8",
+        )
+        assert bootstrap.install_node() == 0
+
+        # The rest of the script writes links into /usr/local/bin.
+        [(_shell, _flag, script)] = ran
+        installs, _links = script.split("DEFAULT_BIN=", 1)
+        done = subprocess.run(["bash", "-c", installs], check=False)
+
+        assert done.returncode == nvm_rc
+        npm_calls = log.read_text(encoding="utf-8") if log.is_file() else ""
+        pinned = f"corepack@{versions.tool_version('corepack')}"
+        assert (pinned in npm_calls) is (nvm_rc == 0)
+
     def test_bootstrap_yaml_lists_no_node_majors(self) -> None:
         """A second list beside versions.yaml drifts from the CI default."""
         raw = yaml.safe_load(bootstrap._CONFIG_FILE.read_text(encoding="utf-8"))
