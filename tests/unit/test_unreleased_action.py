@@ -119,6 +119,19 @@ class TestTheGateContract:
         assert result.stdout.strip() == ""
         assert "nothing releasable waiting since v2.12.3" in result.stderr
 
+    def test_a_repo_with_releases_off_is_not_told_to_release(self, repo: Path) -> None:
+        (repo / ".hyperi-ci.yaml").write_text(
+            "release:\n  enabled: false\n", encoding="utf-8", newline="\n"
+        )
+        commit_at(repo, "chore: seed", days_ago=30)
+        git(repo, "tag", "v2.12.3")
+        commit_at(repo, "fix: an off-by-one", 20)
+
+        result = _run(repo)
+        assert result.returncode == 0, result.stderr
+        assert result.stdout.strip() == ""
+        assert "turns releases off" in result.stderr
+
     def test_no_baseline_is_reported_separately(self, repo: Path) -> None:
         commit_at(repo, "fix: the very first commit")
 
