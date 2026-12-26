@@ -143,6 +143,7 @@ def buildx_command(
     push: bool = True,
     metadata_file: Path | None = None,
     output: str | None = None,
+    build_contexts: dict[str, str] | None = None,
 ) -> list[str]:
     """Return the ``docker buildx build`` argv :func:`build_and_push` runs.
 
@@ -164,6 +165,8 @@ def buildx_command(
         output: An ``--output`` exporter spec, such as
             :func:`push_by_digest_output`. It does its own pushing, so pass
             ``push`` False beside it.
+        build_contexts: Named contexts, as
+            :func:`hyperi_ci.mirror.build_contexts` returns them.
 
     Returns:
         The argv list.
@@ -191,6 +194,9 @@ def buildx_command(
     if build_args:
         for key, value in sorted(build_args.items()):
             cmd.extend(["--build-arg", f"{key}={value}"])
+
+    for name, source in sorted((build_contexts or {}).items()):
+        cmd.extend(["--build-context", f"{name}={source}"])
 
     if metadata_file is not None:
         cmd.extend(["--metadata-file", str(metadata_file)])
@@ -221,6 +227,7 @@ def build_and_push(
     retry_delay: float = 0.0,
     sleep: Callable[[float], None] = time.sleep,
     output: str | None = None,
+    build_contexts: dict[str, str] | None = None,
 ) -> int:
     """Build a container image with docker buildx and optionally push.
 
@@ -247,6 +254,7 @@ def build_and_push(
         sleep: The wait, injectable so a test does not block.
         output: An ``--output`` exporter spec, passed to
             :func:`buildx_command`.
+        build_contexts: Named contexts, passed to :func:`buildx_command`.
 
     Returns:
         Exit code (0 = success).
@@ -262,6 +270,7 @@ def build_and_push(
         push=push,
         metadata_file=metadata_file,
         output=output,
+        build_contexts=build_contexts,
     )
 
     if output is not None:
@@ -270,6 +279,8 @@ def build_and_push(
         action = "Pushing" if push else "Validating (no push)"
         info(f"{action}: {', '.join(tags) if tags else '<no tags>'}")
     info(f"Platforms: {', '.join(platforms)}")
+    for name, source in sorted((build_contexts or {}).items()):
+        info(f"Base image {name} comes from {source.removeprefix('docker-image://')}")
 
     returncode = 0
     for attempt in range(1, max(attempts, 1) + 1):

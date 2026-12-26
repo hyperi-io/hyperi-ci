@@ -76,6 +76,7 @@ from hyperi_ci.container.labels import (
     oci_created,
 )
 from hyperi_ci.description_source import repo_slug
+from hyperi_ci.mirror import build_contexts
 from hyperi_ci.owner import other_owner
 from hyperi_ci.release_branches import effective_release_channel
 from hyperi_ci.release_mode import (
@@ -830,6 +831,11 @@ def _dispatch_build(
             attempts=attempts,
             retry_delay=retry_delay,
             output=push_by_digest_output(spec.repo) if by_digest else None,
+            build_contexts=(
+                build_contexts(effective_dockerfile, org.mirror_prefix)
+                if is_ci()
+                else None
+            ),
         )
         if rc == 0 and by_digest and metadata_file is not None and digest_dir:
             rc = _write_leg_digest(
