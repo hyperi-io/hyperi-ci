@@ -490,7 +490,7 @@ jobs:
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           # hyperi-ci:pin runtimes.node
-          node-version: "24"
+          node-version: "26"
 
       - name: Deepen history for secret scan
         # gitleaks scans the branch git log, which a depth-1 checkout cuts to HEAD,
