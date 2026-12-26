@@ -254,6 +254,7 @@ class TestParseSarif:
     def test_malformed_returns_empty(self) -> None:
         assert findings.parse_sarif("not json", "t") is None
         assert findings.parse_sarif("[]", "t") is None
+        assert findings.parse_sarif("{}", "t") is None
         assert findings.parse_sarif("", "t") == []
 
 

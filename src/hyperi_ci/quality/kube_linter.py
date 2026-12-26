@@ -127,11 +127,12 @@ def run_problems(stdout: str, stderr: str, returncode: int) -> list[fdg.Finding]
 
 
 def _parse(result: subprocess.CompletedProcess[str]) -> list[fdg.Finding] | None:
-    """Return a run's findings and skipped targets, None if its SARIF is malformed."""
+    """Return a run's findings and skipped targets, None if it gave neither."""
+    problems = run_problems(result.stdout, result.stderr, result.returncode)
     found = fdg.parse_sarif(result.stdout, "kube-linter")
     if found is None:
-        return None
-    return found + run_problems(result.stdout, result.stderr, result.returncode)
+        return problems or None
+    return found + problems
 
 
 def relocate(

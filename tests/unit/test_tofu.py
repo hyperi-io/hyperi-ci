@@ -160,6 +160,7 @@ class TestDiagnostics:
 
     def test_garbage_is_not_read_as_no_findings(self, tmp_path: Path) -> None:
         assert tofu._diagnostics("not json", tmp_path) is None
+        assert tofu._diagnostics("{}", tmp_path) is None
 
 
 class TestMissingTool:

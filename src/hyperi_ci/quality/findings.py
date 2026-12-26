@@ -274,6 +274,16 @@ def load_json[T](text: str, kind: type[T]) -> T | None:
     return doc if isinstance(doc, kind) else None
 
 
+def load_report(text: str, key: str, kind: type) -> dict[str, Any] | None:
+    """Return a tool's JSON report, None unless it is an object whose ``key`` is a ``kind``.
+
+    ``key`` is one the tool writes on a clean run too, so another JSON object
+    does not read as no findings.
+    """
+    doc = load_json(text, dict)
+    return doc if doc is not None and isinstance(doc.get(key), kind) else None
+
+
 def parse_sarif(text: str, tool: str) -> list[Finding] | None:
     """Parse a tool's SARIF 2.1.0 output into :class:`Finding` objects.
 
@@ -282,7 +292,7 @@ def parse_sarif(text: str, tool: str) -> list[Finding] | None:
     """
     if not text.strip():
         return []
-    doc = load_json(text, dict)
+    doc = load_report(text, "runs", list)
     if doc is None:
         return None
     out: list[Finding] = []

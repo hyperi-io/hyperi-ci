@@ -48,7 +48,7 @@ _DONE = ".hyperi-ci-installed"
 _NPM_TIMEOUT = 600
 
 # A tree is about 200 MB, and every lock change starts another.
-_KEEP_UNUSED_SECONDS = 7 * 24 * 3600
+_KEEP_SECONDS = 30 * 24 * 3600
 
 
 def manifest() -> dict[str, object]:
@@ -68,16 +68,21 @@ def _install_dir() -> Path:
     return CACHE_DIR / "node-tools" / key.hexdigest()[:16]
 
 
-def _prune_unused(current: Path) -> None:
-    """Delete the finished trees, other than ``current``, that no run used for a week."""
-    cutoff = time.time() - _KEEP_UNUSED_SECONDS
-    for marker in current.parent.glob(f"*/{_DONE}"):
+def _prune_old(current: Path) -> None:
+    """Delete every other tree installed over 30 days ago.
+
+    A version still in use reinstalls. Each tree is renamed first, so a delete
+    cut short never leaves one that looks finished.
+    """
+    cutoff = time.time() - _KEEP_SECONDS
+    for tree in list(current.parent.iterdir()):
         try:
-            unused = marker.stat().st_mtime < cutoff
+            if tree == current or tree.stat().st_mtime >= cutoff:
+                continue
+            old = tree.rename(tree.with_name(f"{tree.name}.old"))
         except OSError:
             continue
-        if unused and marker.parent != current:
-            shutil.rmtree(marker.parent, ignore_errors=True)
+        shutil.rmtree(old, ignore_errors=True)
 
 
 @functools.cache
@@ -98,8 +103,6 @@ def install() -> Path | None:
 
     final = _install_dir()
     if (final / _DONE).is_file():
-        # _prune_unused reads the marker's mtime as the last use.
-        (final / _DONE).touch()
         return final / "node_modules"
 
     final.parent.mkdir(parents=True, exist_ok=True)
@@ -137,7 +140,7 @@ def install() -> Path | None:
             pass
     finally:
         shutil.rmtree(staging, ignore_errors=True)
-    _prune_unused(final)
+    _prune_old(final)
 
     return final / "node_modules" if (final / _DONE).is_file() else None
 

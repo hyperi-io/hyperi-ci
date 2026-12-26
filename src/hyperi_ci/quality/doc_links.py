@@ -58,7 +58,7 @@ def parse(stdout: str) -> list[fdg.Finding] | None:
     Reads ``error_map`` only; ``excluded_map`` is the external links
     ``--offline`` skipped.
     """
-    doc = fdg.load_json(stdout, dict)
+    doc = fdg.load_report(stdout, "error_map", dict)
     if doc is None:
         return None
     out: list[fdg.Finding] = []
@@ -115,6 +115,9 @@ def run(
         str(root.resolve()),
         "--format",
         "json",
+        # The repo's lychee.toml may send the report to a file.
+        "--output",
+        "/dev/stdout",
         # lychee runs in root, so `docs/README.md` from `lint-docs docs` is README.md.
         *[fdg.relpath(f, root) for f in files],
     ]

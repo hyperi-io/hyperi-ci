@@ -59,7 +59,7 @@ def _parse(stdout: str) -> list[fdg.Finding] | None:
     Status spelling varies by version ("INVALID", "statusInvalid"), so it is
     matched case-insensitively by substring.
     """
-    doc = fdg.load_json(stdout, dict)
+    doc = fdg.load_report(stdout, "resources", list)
     if doc is None:
         return None
     out: list[fdg.Finding] = []

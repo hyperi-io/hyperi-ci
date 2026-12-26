@@ -190,7 +190,8 @@ def _ansible_lint(
         or result.returncode not in (0, 2)
         or (result.returncode == 2 and not found)
     ):
-        message = f"ansible-lint failed: {_last_line(result)}"
+        why = "its report is not SARIF" if parsed is None else _last_line(result)
+        message = f"ansible-lint failed: {why}"
         found.append(_failer("ansible-lint", ".")("tool-error", message))
     return found
 
@@ -243,7 +244,8 @@ def _yamllint(
     if isinstance(result, fdg.Finding):
         return [result]
     found = parse_yamllint(result.stdout)
-    if result.returncode not in (0, 1):
+    # 1 is "errors found", so with none parsed it is a crash.
+    if result.returncode not in (0, 1) or (result.returncode == 1 and not found):
         found.append(fail("tool-error", _last_line(result)))
     return found
 

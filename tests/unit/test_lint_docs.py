@@ -144,6 +144,7 @@ class TestLycheeParsing:
     def test_unparseable_output_yields_nothing_rather_than_raising(self) -> None:
         assert doc_links.parse("not json at all") is None
         assert doc_links.parse("") is None
+        assert doc_links.parse("{}") is None
 
 
 class TestLycheeInvocation:
@@ -711,17 +712,19 @@ class TestAFindingsExitWithNothingParsedIsNotAPass:
         ("mode", "ci", "rc"),
         [("blocking", True, 1), ("blocking", False, 0), ("warn", True, 0)],
     )
-    def test_lychee_exit_2(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode, ci, rc
+    @pytest.mark.parametrize("exit_code", [0, 2])
+    def test_lychee_with_no_report(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, exit_code, mode, ci, rc
     ) -> None:
-        exe = self._tool(tmp_path, "lychee", 2)
+        exe = self._tool(tmp_path, "lychee", exit_code)
         monkeypatch.setattr(doc_links, "ci_binary", lambda _n: exe)
         monkeypatch.setattr(fdg, "is_ci", lambda: ci)
         lines = self._logged(monkeypatch)
         doc = tmp_path / "README.md"
         doc.write_text("# x\n", encoding="utf-8")
         assert doc_links.run([doc], _config(doc_links=mode), root=tmp_path) == rc
-        assert any("exited 2 with no parseable output" in line for line in lines)
+        said = f"exited {exit_code} with no parseable output"
+        assert any(said in line for line in lines)
         assert not any("resolves" in line for line in lines)
 
     @pytest.mark.parametrize(
@@ -821,6 +824,12 @@ class TestDiagramCheck:
 
     def test_an_empty_report_has_no_findings(self, tmp_path: Path) -> None:
         assert diagram_check.parse('{"page": [], "diagrams": []}', tmp_path) == []
+
+    @pytest.mark.parametrize("output", ["", "not json", "{}"])
+    def test_an_unreadable_report_is_not_a_clean_one(
+        self, tmp_path: Path, output: str
+    ) -> None:
+        assert diagram_check.parse(output, tmp_path) is None
 
     @pytest.mark.parametrize(
         ("ci", "mode", "rc"),

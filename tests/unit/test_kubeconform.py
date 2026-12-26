@@ -90,6 +90,7 @@ class TestParse:
     def test_blank(self) -> None:
         assert kubeconform._parse("") is None
         assert kubeconform._parse("not json") is None
+        assert kubeconform._parse("{}") is None
 
 
 class TestSchemaLocations:

@@ -211,6 +211,17 @@ class TestRun:
         blocking = CIConfig(_raw={"quality": {"ansible_lint": "blocking"}})
         assert ansible_lint.run([p], blocking, root=tmp_path, scratch=tmp_path) == 1
 
+    def test_a_crashed_yamllint_is_not_a_clean_pass(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        crash = ["sh", "-c", "echo 'ImportError: yaml' >&2; exit 1"]
+        monkeypatch.setattr(ansible_lint, "_pinned", lambda *_a: crash)
+        (found,) = ansible_lint._yamllint(
+            tmp_path, tmp_path / ".yamllint", timeout=9, memory_limit_bytes=None
+        )
+        assert (found.rule, found.level) == ("yamllint/tool-error", "error")
+        assert "ImportError" in found.message
+
     def test_yamllint_runs_only_with_a_repo_config(
         self, recorded: dict, tmp_path: Path
     ) -> None:
