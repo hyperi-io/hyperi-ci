@@ -25,6 +25,7 @@ from hyperi_ci.languages.typescript._common import (
     pinned_package_manager,
     read_package_json,
 )
+from hyperi_ci.versions import tool_version
 
 
 def _project(tmp_path: Path, package_manager: str | None) -> Path:
@@ -167,3 +168,72 @@ class TestCorepackEnable:
         assert _common._corepack_enable() is True
         assert len(calls) == 2
         assert "retrying with user directory" in warned[0]
+
+
+class TestNodeWithoutCorepack:
+    """Node 25 and later ship no Corepack, so the pinned one comes from npm."""
+
+    LINK_ALL = (
+        "/bin/mkdir -p bin; for s in corepack pnpm yarn; do"
+        ' echo "#!/bin/sh" > bin/$s; /bin/chmod 755 bin/$s; done'
+    )
+
+    @staticmethod
+    def _node(monkeypatch, tmp_path: Path, npm_body: str | None) -> tuple[Path, Path]:
+        """Put a global yarn, and an npm running ``npm_body``, alone on PATH."""
+        bin_dir = tmp_path / "bin"
+        bin_dir.mkdir()
+        log = tmp_path / "npm.log"
+        bodies = {"yarn": "exit 1"}
+        if npm_body is not None:
+            bodies["npm"] = f'echo "$*" >> "{log}"\n{npm_body}'
+        for name, body in bodies.items():
+            (bin_dir / name).write_text(f"#!/bin/sh\n{body}\n")
+            (bin_dir / name).chmod(0o755)
+        monkeypatch.setattr(_common.Path, "home", lambda: tmp_path / "home")
+        monkeypatch.setenv("PATH", str(bin_dir))
+        version = tool_version("corepack")
+        return tmp_path / "home" / ".corepack" / version / "bin", log
+
+    def test_the_pinned_one_beats_a_global_yarn_and_installs_once(
+        self, monkeypatch, tmp_path
+    ):
+        shims, log = self._node(monkeypatch, tmp_path, self.LINK_ALL)
+        project = _project(tmp_path, "yarn@4.13.0")
+        # Links an older Node's `corepack enable` left behind.
+        stale = tmp_path / "home" / ".corepack" / "bin"
+        stale.mkdir(parents=True)
+        (stale / "yarn").symlink_to(tmp_path / "gone")
+
+        for path in (_common.os.environ["PATH"],) * 2:
+            monkeypatch.setenv("PATH", path)
+            assert ensure_pm_available("yarn", project) is True
+            assert _common.shutil.which("yarn") == str(shims / "yarn")
+
+        [install] = log.read_text().splitlines()
+        assert f"--global --prefix {shims.parent} " in install
+        assert install.endswith(f" corepack@{tool_version('corepack')}")
+
+    @pytest.mark.parametrize(
+        ("npm_body", "said"),
+        [
+            (None, "npm is not on PATH"),
+            ("echo registry says no; exit 1", "registry says no"),
+            ("exit 0", "no shims in"),
+            ("/bin/sleep 5", "timed out"),
+        ],
+        ids=["no-npm", "npm-fails", "nothing-linked", "npm-hangs"],
+    )
+    def test_a_failed_install_says_why(self, monkeypatch, tmp_path, npm_body, said):
+        shims, _log = self._node(monkeypatch, tmp_path, npm_body)
+        monkeypatch.setattr(_common, "_NPM_TIMEOUT", 1)
+        warned: list[str] = []
+        monkeypatch.setattr(_common, "warn", warned.append)
+        assert _common._corepack_enable() is False
+        assert said in warned[-1]
+        assert str(shims) not in _common.os.environ["PATH"]
+
+    def test_a_pinned_npm_needs_no_corepack(self, monkeypatch, tmp_path):
+        _shims, log = self._node(monkeypatch, tmp_path, self.LINK_ALL)
+        assert ensure_pm_available("npm", _project(tmp_path, "npm@11.0.0")) is True
+        assert not log.exists()

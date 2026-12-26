@@ -40,6 +40,7 @@ from hyperi_ci.native_tools import _linux_arch, install_into, sha256_file
 from hyperi_ci.versions import (
     runtime_sha256,
     runtime_version,
+    tool_npm,
     tool_sha256,
     tool_version,
 )
@@ -349,17 +350,20 @@ def install_node() -> int:
         if rc != 0:
             return rc
 
+    # Node ships no Corepack from version 25.
+    corepack = f"{tool_npm('corepack')}@{tool_version('corepack')}"
     # nvm is a shell function, so every call has to source it.
     script = (
         f'export NVM_DIR="{nvm_dir}"\n'
         f'. "$NVM_DIR/nvm.sh"\n'
         f'nvm install "{major}" --latest-npm && '
         f'nvm alias default "{major}" && '
-        f"nvm cache clear\n"
+        f"npm install --global --ignore-scripts {corepack} && "
+        f"nvm cache clear || exit 1\n"
         # Symlinks let a job that never sources nvm find node/npm/npx/corepack.
         f'DEFAULT_BIN="$NVM_DIR/versions/node/$(nvm version default)/bin"\n'
-        f'for b in node npm npx corepack; do ln -sf "$DEFAULT_BIN/$b" '
-        f'"/usr/local/bin/$b"; done\n'
+        f'for b in node npm npx corepack; do [ -x "$DEFAULT_BIN/$b" ] && '
+        f'ln -sf "$DEFAULT_BIN/$b" "/usr/local/bin/$b" || exit 1; done\n'
     )
     logger.info(f"Installing Node {major}")
     rc = _run(["bash", "-c", script])

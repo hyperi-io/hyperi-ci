@@ -13,10 +13,17 @@ import subprocess
 from pathlib import Path
 
 from hyperi_ci.common import info, run_cmd, warn
+from hyperi_ci.versions import tool_npm, tool_version
 
 # turbo holds each task's output until the task ends when it detects CI, so a
 # cancelled or hung task leaves nothing in the log (issue #265).
 _STREAM_OUTPUT_ENV = {"TURBO_LOG_ORDER": "stream"}
+
+# npm links these last, so all three present means the package is whole.
+_COREPACK_SHIMS = ("corepack", "pnpm", "yarn")
+
+# Bounds a hung npm registry.
+_NPM_TIMEOUT = 600
 
 
 def package_script_env() -> dict[str, str]:
@@ -37,12 +44,65 @@ def _run_corepack_enable(*args: str) -> subprocess.CompletedProcess[str]:
     return run_cmd(["corepack", "enable", *args], check=False, capture=True)
 
 
+def _npm_install_corepack(prefix: Path, package: str) -> str | None:
+    """Install ``package`` under the npm ``prefix``, returning what went wrong."""
+    npm = shutil.which("npm")
+    if npm is None:
+        return "npm is not on PATH"
+    install = [npm, "install", "--global", "--prefix", str(prefix)]
+    try:
+        prefix.mkdir(parents=True, exist_ok=True)
+        # Run from the prefix: a project's .npmrc must not choose the registry.
+        cp = run_cmd(
+            [*install, "--ignore-scripts", "--no-audit", "--no-fund", package],
+            check=False,
+            capture=True,
+            cwd=prefix,
+            timeout=_NPM_TIMEOUT,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return str(exc)
+    if cp.returncode != 0:
+        return (cp.stderr or cp.stdout or "").strip() or f"exit {cp.returncode}"
+    return None
+
+
+def _install_corepack() -> bool:
+    """Put the versions.yaml Corepack on PATH, installing it on first use.
+
+    Node ships no Corepack from version 25. The npm package carries the yarn and
+    pnpm shims itself, so it needs no ``corepack enable``. Each version has its
+    own directory, so a new pin never lands on an older one's files.
+
+    Returns:
+        True if its shims are on PATH.
+
+    """
+    version = tool_version("corepack")
+    prefix = Path.home() / ".corepack" / version
+    shims = prefix / "bin"
+
+    def installed() -> bool:
+        return all((shims / name).exists() for name in _COREPACK_SHIMS)
+
+    if not installed():
+        package = f"{tool_npm('corepack')}@{version}"
+        info(f"  this Node has no corepack -- installing {package}")
+        problem = _npm_install_corepack(prefix, package)
+        if problem or not installed():
+            warn(f"could not install {package}: {problem or f'no shims in {shims}'}")
+            return False
+    os.environ["PATH"] = str(shims) + os.pathsep + os.environ.get("PATH", "")
+    return True
+
+
 def _corepack_enable() -> bool:
     """Enable Corepack, into ``~/.corepack/bin`` when Node's bin is read-only.
 
     Corepack writes its shims beside its own binary, which a runner image often
     installs root-owned, so a read-only directory goes straight to the user
-    directory. That directory is added to PATH.
+    directory. That directory is added to PATH. A Node without Corepack gets the
+    pinned one.
 
     Returns:
         True if corepack was enabled successfully.
@@ -50,8 +110,7 @@ def _corepack_enable() -> bool:
     """
     corepack = shutil.which("corepack")
     if not corepack:
-        warn("corepack not found on PATH")
-        return False
+        return _install_corepack()
 
     node_bin = Path(corepack).parent
     if os.access(node_bin, os.W_OK):
@@ -127,7 +186,7 @@ def ensure_pm_available(pm: str, project_dir: Path | None = None) -> bool:
     A ``packageManager`` pin makes a bare global binary of the same name refuse
     to run the project ("the current global version of Yarn is 1.22.22"), so a
     pinned project resolves its PM through Corepack. Any PATH binary serves an
-    unpinned one.
+    unpinned one, and npm is always Node's own, as Corepack enables no npm shim.
 
     Args:
         pm: Package manager name (npm, yarn, pnpm).
@@ -138,7 +197,7 @@ def ensure_pm_available(pm: str, project_dir: Path | None = None) -> bool:
 
     """
     pinned = pinned_package_manager(project_dir) == pm
-    if pm == "npm" and not pinned:
+    if pm == "npm":
         return True
     if not pinned and shutil.which(pm):
         return True

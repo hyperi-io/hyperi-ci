@@ -70,6 +70,51 @@ class TestNodeIsTheVersionsDefault:
         assert re.findall(r'nvm install "([^"]+)"', script) == [major]
         assert f'nvm alias default "{major}"' in script
 
+    @pytest.mark.parametrize(
+        ("nvm", "npm", "linked"),
+        [
+            ("return 0", "return 0", True),
+            ("return 1", "return 0", False),
+            ("return 0", "return 1", False),
+            ("return 0", 'rm "$NVM_DIR/versions/node/v1/bin/corepack"', False),
+        ],
+        ids=["installs", "nvm-fails", "corepack-fails", "corepack-missing"],
+    )
+    def test_a_failed_node_install_stops_the_image_build(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path: Path,
+        nvm: str,
+        npm: str,
+        linked: bool,
+    ) -> None:
+        ran: list[list[str]] = []
+        monkeypatch.setattr(bootstrap.platform, "system", lambda: "Linux")
+        monkeypatch.setattr(bootstrap, "_have", lambda _b: False)
+        monkeypatch.setattr(bootstrap, "_run", lambda cmd: ran.append(cmd) or 0)
+        monkeypatch.setattr(bootstrap, "_NVM_PROFILE", tmp_path / "profile.sh")
+        monkeypatch.setenv("NVM_DIR", str(tmp_path))
+        node_bin = tmp_path / "versions" / "node" / "v1" / "bin"
+        node_bin.mkdir(parents=True)
+        for name in ("node", "npm", "npx", "corepack"):
+            (node_bin / name).touch(mode=0o755)
+        (tmp_path / "nvm.sh").write_text(
+            f'nvm() {{ [ "$1" != version ] || {{ echo v1; return; }}; {nvm}; }}\n'
+            f"npm() {{ {npm}; }}\n",
+            encoding="utf-8",
+        )
+        assert bootstrap.install_node() == 0
+
+        [(_shell, _flag, script)] = ran
+        assert f"corepack@{versions.tool_version('corepack')}" in script
+        links = tmp_path / "links"
+        links.mkdir()
+        script = script.replace("/usr/local/bin", str(links))
+        done = subprocess.run(["bash", "-c", script], check=False)
+
+        assert (done.returncode == 0) is linked
+        assert (links / "corepack").exists() is linked
+
     def test_bootstrap_yaml_lists_no_node_majors(self) -> None:
         """A second list beside versions.yaml drifts from the CI default."""
         raw = yaml.safe_load(bootstrap._CONFIG_FILE.read_text(encoding="utf-8"))

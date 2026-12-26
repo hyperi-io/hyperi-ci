@@ -38,7 +38,11 @@ from hyperi_ci.common import (
     warn,
 )
 from hyperi_ci.config import CIConfig, load_org_config
-from hyperi_ci.languages.typescript._common import package_script_env
+from hyperi_ci.languages.typescript._common import (
+    detect_package_manager,
+    ensure_pm_available,
+    package_script_env,
+)
 from hyperi_ci.owner import other_owner
 
 TARBALL_FACT = "tarball"
@@ -63,6 +67,8 @@ def prepare(config: CIConfig, out_dir: Path) -> tuple[int, dict[str, Any]]:
         info("No npm publish destinations configured")
         return 0, {}
 
+    # A pre-publish script may call the project's pinned yarn or pnpm.
+    ensure_pm_available(detect_package_manager())
     env = package_script_env()
     with group("Pack npm package"):
         result = run_cmd(
