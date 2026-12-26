@@ -174,6 +174,22 @@ def setting(root: Path, key: str) -> tuple[object, str]:
     return value, SHIPPED_DEFAULTS.name
 
 
+def releases_off(root: Path) -> str:
+    """Return the project file that turns ``release.enabled`` off, else empty.
+
+    An empty value is off, as the release stage reads it. The yq fallback hands
+    back ``no`` and ``off`` as strings.
+    """
+    project = read_project_config(root)
+    for block in ("release", "publish"):
+        section = lookup(project.data, block)
+        if isinstance(section, dict) and "enabled" in section:
+            value = section["enabled"]
+            off = not value or str(value).lower() in ("false", "no", "off")
+            return project.name if off else ""
+    return ""
+
+
 def read_project_config(root: Path) -> ProjectConfig:
     """Read whichever config file the project has.
 

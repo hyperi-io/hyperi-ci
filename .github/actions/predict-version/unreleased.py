@@ -71,8 +71,12 @@ def main() -> int:
     sys.modules["hyperi_ci"] = package
 
     from hyperi_ci.commit_range import unreleased_annotation
+    from hyperi_ci.project_config import releases_off
 
     root = Path(os.environ.get("GITHUB_WORKSPACE") or ".")
+    if source := releases_off(root):
+        print(f"{source} turns releases off", file=sys.stderr)
+        return 0
     level, message = unreleased_annotation(warn_days=_warn_days(root))
     if level:
         print(f"unreleased work: {level}", file=sys.stderr)
