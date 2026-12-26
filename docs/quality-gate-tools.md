@@ -45,7 +45,7 @@ What each quality tool covers and where it runs, then the tools that take their 
 
 semgrep and gitleaks run once at the dispatch level because their rulesets are language-agnostic. One run means one set of shared excludes, with no handler left out.
 
-semgrep gives each rule 30 seconds a file, against its own 5-second default, and stops running rules on a file after 3 timeouts. The gate names every file where a rule timed out, with the count. `warn` reports them, and `blocking` fails on them, because those rules never scanned the file.
+semgrep gives each rule 30 seconds a file (`limits.semgrep_rule_seconds`), against its own 5-second default, and stops running rules on a file after 3 timeouts. The gate names every file where a rule timed out, with the count. `warn` reports them, and `blocking` fails on them, because those rules never scanned the file.
 
 ## Source discovery and exclusions
 

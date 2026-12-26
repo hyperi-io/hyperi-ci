@@ -1092,6 +1092,7 @@ def _runtime_drift(versions: dict, today: date) -> list[tuple[str, str]]:
     lookups = {
         "llvm": ("latest llvm-project release", _latest_llvm_major),
         "node": ("latest LTS", lambda: _latest_node_lts(today)),
+        "node-tagger": ("latest LTS", lambda: _latest_node_lts(today)),
         "go": ("go.dev stable", _latest_go),
     }
     out: list[tuple[str, str]] = []
@@ -1105,7 +1106,7 @@ def _runtime_drift(versions: dict, today: date) -> list[tuple[str, str]]:
         upstream = lookup()
         if upstream is None:
             out.append(("unchecked", f"{name}: {pinned} (COULD NOT CHECK {label})"))
-        elif str(upstream) == pinned:
+        elif f"{pinned}.".startswith(f"{upstream}."):
             out.append(("ok", f"{name}: {pinned} (matches {label})"))
         else:
             out.append(("drift", f"{name}: {pinned} but {label} is {upstream}"))

@@ -2014,7 +2014,7 @@ class TestFirstReleaseAndOrphanGuards:
         )
         # tag-head renders nothing, so the first release's notes come from the
         # script setup-semantic-release puts beside the locked plugins.
-        idx_notes = run.index('node "$HYPERCI_FIRST_RELEASE_NOTES" "$RELEASE_VERSION"')
+        idx_notes = run.index('first-release-notes "$RELEASE_VERSION"')
         assert idx_tag_head < idx_notes < idx_else
         setup = (ACTIONS_DIR / "setup-semantic-release" / "action.yml").read_text(
             encoding="utf-8"
@@ -2023,7 +2023,6 @@ class TestFirstReleaseAndOrphanGuards:
             'cp "$GITHUB_ACTION_PATH/first-release-notes.mjs" semantic-release/'
             in setup
         )
-        assert "HYPERCI_FIRST_RELEASE_NOTES=$PWD/first-release-notes.mjs" in setup
         # tag-head goes through `gh api` and needs GH_TOKEN, but semantic-release
         # must see one token variable or it vets auth URLs with a push dry-run.
         assert 'GH_TOKEN="$GITHUB_TOKEN"' in run[idx_if:idx_tag_head], (
@@ -2696,6 +2695,9 @@ def test_every_workflow_pins_the_cli_interpreter() -> None:
             f"{name}: HYPERCI_INSTALL must pin the CLI's own interpreter with "
             f"`{expected}`.\n  actual: {install}"
         )
+    action = WORKFLOW_DIR.parent / "actions/setup-runtime/action.yml"
+    fallback = yaml.safe_load(action.read_text(encoding="utf-8"))["inputs"]
+    assert expected in fallback["hyperci-install"]["default"]
 
 
 # Steps in _release-tail.yml that PUSH to the default branch or create a tag.

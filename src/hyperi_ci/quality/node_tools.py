@@ -32,8 +32,8 @@ from hyperi_ci.versions import tool_version
 NODE_TOOLS = ("linkedom", "markdownlint-cli2", "mermaid")
 
 # Transitive packages forced to their versions.yaml pin through npm `overrides`,
-# for a parent that pins an exact version carrying an advisory.
-NODE_OVERRIDES = ("lodash-es", "smol-toml", "katex", "markdown-it")
+# for a parent whose range holds only versions carrying an advisory.
+NODE_OVERRIDES = ("lodash-es", "smol-toml", "katex", "markdown-it", "domutils")
 
 LOCKFILE = Path(__file__).parent.parent / "config" / "node-tools" / "package-lock.json"
 

@@ -778,10 +778,25 @@ class TestPrePushHook:
 
         hook = tmp_path / ".githooks" / "pre-push"
         assert hook.exists()
-        content = hook.read_text()
-        assert "HYPERCI_PUSH" in content
-        assert "hyperi-ci push" in content
         assert hook.stat().st_mode & 0o755
+
+        def push(**env: str) -> subprocess.CompletedProcess[str]:
+            return subprocess.run(
+                ["bash", str(hook)],
+                env={"PATH": os.environ["PATH"], **env},
+                capture_output=True,
+                encoding="utf-8",
+                errors="replace",
+            )
+
+        assert push(HYPERCI_PUSH="1").returncode == 0
+        blocked = push()
+        assert blocked.returncode == 1
+        assert blocked.stdout == ""
+        assert "hyperi-ci push" in blocked.stderr
+        # The message sends people to the checks, never round them.
+        assert "--no-ci" not in blocked.stderr
+        assert "HYPERCI_PUSH" not in blocked.stderr
 
     def test_init_preserves_existing_pre_push_hook(self, tmp_path) -> None:
         """Verify init does not overwrite an existing pre-push hook."""
