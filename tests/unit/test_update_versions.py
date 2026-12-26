@@ -949,6 +949,43 @@ class TestTagReleaseSource:
         ) == (None, "lookup-failed")
 
 
+class TestCommitReleaseSource:
+    """`release_source: commits` for a data repo that tags nothing we read."""
+
+    NOW = datetime(2026, 5, 28, tzinfo=UTC)
+
+    @pytest.mark.parametrize(
+        ("aged", "compared", "answer"),
+        [
+            ([{"sha": "new"}], {"status": "ahead"}, ("new", "ok")),
+            ([{"sha": "new"}], {"status": "identical"}, (None, "current")),
+            ([{"sha": "new"}], {"status": "behind"}, (None, "current")),
+            ([{"sha": "new"}], {"status": "diverged"}, (None, "no-candidate")),
+            ([{"sha": "new"}], None, (None, "lookup-failed")),
+            ([], None, (None, "no-candidate")),
+            (None, None, (None, "lookup-failed")),
+        ],
+    )
+    def test_the_newest_aged_commit_that_leads_on_from_the_pin(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        aged: list[dict[str, str]] | None,
+        compared: dict[str, str] | None,
+        answer: tuple[str | None, str],
+    ) -> None:
+        asked: list[str] = []
+
+        def _fake(path: str) -> object:
+            asked.append(path)
+            return compared if "/compare/pin...new?" in path else aged
+
+        monkeypatch.setattr(update_versions, "_gh_json", _fake)
+        monkeypatch.setattr(update_versions, "_cooldown", lambda: 7)
+        spec = {"repo": "a/schemas", "version": "pin", "release_source": "commits"}
+        assert update_versions._latest_tool_release(spec, self.NOW) == answer
+        assert "until=2026-05-21T00:00:00Z" in asked[0]
+
+
 class TestPypiReleaseSource:
     """`pypi:` for a quality tool uvx resolves, which has no GitHub release."""
 

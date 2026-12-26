@@ -717,6 +717,7 @@ limits:
   download_retries: 7                 # Waits of 1, 2, 4 ... 64s ride out a GitHub 504 burst
   download_connect_seconds: 10
   download_retry_window_seconds: 600  # No retry starts later than this after the first try
+  schema_fetch_seconds: 300           # One git call fetching kubeconform's schemas, 63 MB at most
   apt_update_attempts: 4
   pgo_setup_seconds: 3600             # One run of `pgo.workload_setup_cmd`
   semgrep_rule_seconds: 30            # Per rule per file. 5 dropped rules on a 15K-line file

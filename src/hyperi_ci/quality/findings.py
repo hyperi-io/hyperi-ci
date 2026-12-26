@@ -423,7 +423,7 @@ def run_tool(
         return fail("unrunnable", f"could not run ({exc})")
 
 
-def _checked_nothing(tool: str, mode: str, why: str) -> int:
+def checked_nothing(tool: str, mode: str, why: str) -> int:
     """Warn that ``tool`` checked nothing; return 1 if that fails a blocking check in CI."""
     note_not_run(tool)
     warn(f"  {tool}: {why}")
@@ -462,7 +462,7 @@ def run_check(
     )
     if isinstance(result, Finding):
         if result.rule != "timeout":
-            return _checked_nothing(tool, mode, result.message)
+            return checked_nothing(tool, mode, result.message)
         message = f"  {tool}: {result.message}"
         if mode == "blocking":
             error(f"{message} - failing the gate")
@@ -473,5 +473,5 @@ def run_check(
     found = parse(result)
     if found is None or (result.returncode not in clean_exits and not found):
         why = f"exited {result.returncode} with no parseable output - tool error, not a clean pass"
-        return _checked_nothing(tool, mode, why)
+        return checked_nothing(tool, mode, why)
     return found

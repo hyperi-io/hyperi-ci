@@ -15,7 +15,7 @@ import pytest
 from hyperi_ci import tools
 from hyperi_ci.config import CIConfig
 from hyperi_ci.quality import findings as fdg
-from hyperi_ci.quality import kubeconform
+from hyperi_ci.quality import k8s_schemas, kubeconform
 
 
 def _cfg(raw: dict | None = None) -> CIConfig:
@@ -93,6 +93,7 @@ class TestParse:
         assert kubeconform._parse("{}") is None
 
 
+@pytest.mark.usefixtures("no_schema_fetch")
 class TestAFailedSchemaDownload:
     """A refused download is asked for again and is never called a bad manifest."""
 
@@ -160,17 +161,118 @@ class TestAFailedSchemaDownload:
         assert [f.rule for f in found] == ["schema-download"]
 
 
+@pytest.mark.usefixtures("no_schema_fetch")
 class TestSchemaLocations:
-    def test_default_includes_catalog(self) -> None:
-        locs = kubeconform._schema_locations(_cfg())
-        assert locs[0] == "default"
-        assert any("datreeio" in loc for loc in locs)
+    """The first run finds the kinds Kubernetes lacks, and the second checks them."""
 
-    def test_extra_appended(self) -> None:
-        cfg = _cfg({"quality": {"kubeconform": {"schema_locations": ["/my/crds"]}}})
-        assert "/my/crds" in kubeconform._schema_locations(cfg)
+    _K8S = "/k8s-strict-True"
+
+    @staticmethod
+    def _report(status: str, version: str) -> str:
+        item = {"filename": "a", "kind": "X", "version": version, "status": status}
+        return json.dumps({"resources": [item]})
+
+    def _run(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        outputs: list[str],
+        quality: dict | None = None,
+    ) -> tuple[int, list[list[str]]]:
+        """Return the exit code and the schema locations of each run."""
+        seen: list[list[str]] = []
+
+        def _run_cmd(cmd: list[str], **_: object) -> SimpleNamespace:
+            flags = [i for i, a in enumerate(cmd) if a == "-schema-location"]
+            seen.append([cmd[i + 1] for i in flags])
+            stdout = outputs[len(seen) - 1]
+            return SimpleNamespace(stdout=stdout, returncode="Invalid" in stdout)
+
+        monkeypatch.setattr(kubeconform, "ci_binary", lambda _name: "kubeconform")
+        monkeypatch.setattr(fdg, "run_cmd", _run_cmd)
+        cfg = _cfg({"quality": {"kubeconform": quality or {}}})
+        return kubeconform.run([Path("a.yaml")], cfg), seen
+
+    @pytest.mark.parametrize("status", ["statusValid", "statusInvalid"])
+    def test_one_run_is_enough_when_kubernetes_has_every_kind(
+        self, monkeypatch: pytest.MonkeyPatch, status: str
+    ) -> None:
+        rc, seen = self._run(monkeypatch, [self._report(status, "v1")])
+        assert rc == (status == "statusInvalid")
+        assert seen == [[self._K8S]]
+
+    def test_an_extra_location_is_always_read(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # kubeconform prints no report when it cannot parse a location.
+        _set_ci(monkeypatch, lambda: True)
+        outputs = [self._report("statusValid", "v1"), ""]
+        rc, seen = self._run(monkeypatch, outputs, {"schema_locations": ["{{"]})
+        assert rc == 1
+        assert seen == [[self._K8S], [self._K8S, "{{"]]
+
+    @pytest.mark.parametrize(
+        ("mode", "ci", "rc"),
+        [("blocking", True, 1), ("blocking", False, 1), ("warn", True, 0)],
+    )
+    def test_a_failed_crd_fetch_keeps_what_the_first_run_found(
+        self, monkeypatch: pytest.MonkeyPatch, mode: str, ci: bool, rc: int
+    ) -> None:
+        def _fail(_versions: object) -> None:
+            raise k8s_schemas.SchemaFetchError("could not fetch X")
+
+        reported: list[int] = []
+        monkeypatch.setattr(k8s_schemas, "crds", _fail)
+        monkeypatch.setattr(
+            fdg, "surface", lambda _t, found, **_: reported.append(len(found))
+        )
+        _set_ci(monkeypatch, lambda: ci)
+        bad, unknown = (
+            json.loads(self._report(*r))["resources"]
+            for r in (("statusInvalid", "v1"), ("statusSkipped", "a.io/v1"))
+        )
+        first = json.dumps({"resources": [*bad, *unknown]})
+        assert self._run(monkeypatch, [first], {"mode": mode})[0] == rc
+        assert reported == [1]
+
+    @pytest.mark.parametrize(
+        ("status", "rc"),
+        [("statusValid", 0), ("statusSkipped", 0), ("statusInvalid", 1)],
+    )
+    def test_a_skipped_kind_is_checked_against_the_catalogue_then_the_extras(
+        self, monkeypatch: pytest.MonkeyPatch, status: str, rc: int
+    ) -> None:
+        outputs = [self._report(s, "a.io/v1") for s in ("statusSkipped", status)]
+        extra = {"schema_locations": ["/my/crds"]}
+        got, seen = self._run(monkeypatch, outputs, extra)
+        assert got == rc
+        assert seen == [[self._K8S], [self._K8S, "/crds/['a.io/v1']", "/my/crds"]]
+
+    @pytest.mark.parametrize("which", ["kubernetes", "crds"])
+    @pytest.mark.parametrize(
+        ("mode", "ci", "rc"),
+        [("blocking", True, 1), ("blocking", False, 0), ("warn", True, 0)],
+    )
+    def test_a_failed_fetch_is_one_line_and_no_verdict(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        which: str,
+        mode: str,
+        ci: bool,
+        rc: int,
+    ) -> None:
+        def _fail(*_a: object, **_k: object) -> str:
+            raise k8s_schemas.SchemaFetchError("could not fetch X")
+
+        warned: list[str] = []
+        monkeypatch.setattr(k8s_schemas, which, _fail)
+        monkeypatch.setattr(fdg, "warn", warned.append)
+        _set_ci(monkeypatch, lambda: ci)
+        skipped = [self._report("statusSkipped", "a.io/v1")]
+        assert self._run(monkeypatch, skipped, {"mode": mode})[0] == rc
+        assert warned == ["  kubeconform: could not fetch X"]
 
 
+@pytest.mark.usefixtures("no_schema_fetch")
 class TestRun:
     def test_no_manifests_skips(self) -> None:
         assert kubeconform.run([], _cfg()) == 0

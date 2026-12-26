@@ -86,6 +86,16 @@ tools:
     sha256:
       amd64: 9bc2bffbf71f261128533edaf912153948b7ff238f9a531ae6d34466ec287883
       arm64: 1f53fc8e81258197a35e8603054162a5af1de8c5af13746c71ab680d9534ed87
+  # The schemas kubeconform reads, fetched with git at these commits by
+  # quality/k8s_schemas.py. Neither repo tags what it publishes.
+  kubernetes-json-schema:
+    version: "d1c4696e4196b30341bd6831f1eaead0585ce936"
+    repo: yannh/kubernetes-json-schema
+    release_source: commits
+  crds-catalog:
+    version: "3b743852b824013b4c6f16fbe7668882adb3e9af"
+    repo: datreeio/CRDs-catalog
+    release_source: commits
   # Tagged `lychee-vX.Y.Z`, so the tag is not the version with a v on it.
   # Without tag_prefix the release scan finds only the pre-0.16 `vX.Y.Z` tags
   # and reads this pin as current forever.
