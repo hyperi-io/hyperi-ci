@@ -22,7 +22,6 @@ from hyperi_ci.quality import (
     checkov,
     compose_config,
     compose_pins,
-    droast,
     hadolint,
     kube_linter,
     kubeconform,
@@ -160,16 +159,4 @@ def test_kube_linter_is_advisory_in_every_mode(
     monkeypatch.setattr(kube_linter, "ci_binary", lambda _n: exe)
     config = _config("kube_linter", mode)
     assert kube_linter.run([tmp_path / "a.yaml"], config) == 0
-    assert surfaced == ["warning"]
-
-
-@pytest.mark.parametrize("mode", ["warn", "blocking"])
-def test_droast_is_advisory_in_every_mode(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, surfaced, mode
-) -> None:
-    exe = _printing(tmp_path, "droast", _SARIF_ERROR)
-    monkeypatch.setattr(droast, "find_tool", lambda *_a, **_k: exe)
-    monkeypatch.chdir(tmp_path)
-    (tmp_path / "Dockerfile").write_text("FROM x\n", encoding="utf-8")
-    assert droast.run(_config("droast", mode)) == 0
     assert surfaced == ["warning"]

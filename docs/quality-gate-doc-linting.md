@@ -40,7 +40,7 @@ maintained rule package - not a module of this dimension.
 hadolint gates on **error severity only**: a blocking hadolint fails on an
 error-level finding (a broken `RUN` shell caught by ShellCheck), while
 warning/info (DL3008 apt-pin, DL4006 pipefail, ...) surface but never fail.
-kubeconform fails on a schema-invalid manifest. droast, kube-linter and checkov
+kubeconform fails on a schema-invalid manifest. kube-linter and checkov
 are advisory by default and never fail the build (checkov can be escalated to
 `blocking` per repo once its findings are tuned).
 
@@ -83,7 +83,6 @@ Modes are the usual `blocking` / `warn` / `disabled` under `quality.<tool>`
 ```yaml
 quality:
   hadolint: blocking          # or warn / disabled
-  droast: warn
   kubeconform:
     mode: blocking
     schema_locations:         # extra CRD schema locations for kubeconform
@@ -113,7 +112,7 @@ quality:
 
 No, by design - the failure surface is deliberately narrow:
 
-- A repo with no Dockerfile, k8s or `.tf` runs nothing new. hadolint and droast skip a repo with no Dockerfile, and the k8s and IaC tools run only when you call `lint-iac`.
+- A repo with no Dockerfile, k8s or `.tf` runs nothing new. hadolint skips a repo with no Dockerfile, and the k8s and IaC tools run only when you call `lint-iac`.
 - kubeconform, kube-linter, checkov, tofu and ansible-lint never run in the quality stage. A gitops repo opts in by calling `lint-iac`.
 - hadolint, the one gate that runs by itself, fails on ERROR severity only. Routine Dockerfile warnings (DL3008 unpinned apt, DL4006 pipefail, base-image pinning) show but don't fail. A broken `RUN` shell caught by embedded ShellCheck fails the build.
 - A missing tool never breaks the local loop. On Linux hadolint and lychee install themselves. Elsewhere `hyperi-ci check` warn-skips a linter that is not installed. In CI a failed install fails a blocking gate rather than passing it.
@@ -129,9 +128,9 @@ back to `blocking`.
 ## Adopting it on a new or external project
 
 - **A language project (Python/Rust/Go/TS) that already uses hyperi-ci** - nothing
-  to do. hadolint + droast light up automatically the next time `run quality`
-  executes, *iff* the repo has a Dockerfile. Tune with `quality.hadolint` /
-  `quality.droast` if needed.
+  to do. hadolint lights up automatically the next time `run quality`
+  executes, *iff* the repo has a Dockerfile. Tune with `quality.hadolint`
+  if needed.
 - **A brand-new project** - onboard it with `hyperi-ci init` / `/onboard` as usual;
   the linting is part of the quality stage it scaffolds. No extra wiring.
 - **A gitops / infra repo (Helm charts, k8s manifests, `.tf`)** - even one that is

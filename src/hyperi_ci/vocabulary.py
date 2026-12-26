@@ -205,6 +205,7 @@ REMOVED_KEYS: tuple[str, ...] = (
     # The classification sets the licence (licensing.yaml `outbound`).
     "license",
     "license_allow",
+    "quality.droast",
     "quality.python.bandit",
     "quality.python.bandit_exclude_tests",
     "quality.python.pyright",

@@ -261,7 +261,7 @@ class TestStageWiring:
         monkeypatch.chdir(tmp_path)
         monkeypatch.setattr(dispatch.deprecated_files, "scan", lambda: None)
         monkeypatch.setattr(dispatch.repo_advisor, "run", lambda *a, **k: 0)
-        for module in ("gitleaks", "charset", "semgrep", "hadolint", "droast"):
+        for module in ("gitleaks", "charset", "semgrep", "hadolint"):
             monkeypatch.setattr(getattr(dispatch, module), "run", lambda *a, **k: 0)
         monkeypatch.setattr(dispatch.lint_docs, "run", lambda *a, **k: 0)
         monkeypatch.setattr(dispatch, "_dispatch_to_handler", lambda *a, **k: 0)

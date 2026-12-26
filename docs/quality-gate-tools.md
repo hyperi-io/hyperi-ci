@@ -20,7 +20,6 @@ What each quality tool covers and where it runs, then the tools that take their 
 | semgrep | cross-language SAST (`--config auto`) | dispatch (`quality/semgrep.py`) |
 | charset | typography a keyboard cannot type, ASCII-art | dispatch (`quality/charset.py`) |
 | hadolint | Dockerfile lint GATE (shellcheck-on-`RUN`) | dispatch (`quality/hadolint.py`) |
-| droast | Dockerfile ADVISORY (cache / dockerignore) | dispatch (`quality/droast.py`) |
 | kubeconform | k8s manifest schema GATE (`-strict`) | `lint-iac` verb (`quality/kubeconform.py`) |
 | helm, kustomize | chart / overlay render GATE (render twice) | `lint-iac` verb (`quality/render.py`) |
 | kube-linter | k8s best-practice ADVISORY | `lint-iac` verb (`quality/kube_linter.py`) |
@@ -228,7 +227,7 @@ It proves those two rules survive the config, not that every rule does: a `disab
 
 ## Container + IaC linting
 
-hadolint and droast auto-detect Dockerfiles inside `hyperi-ci run quality`, like gitleaks and semgrep. Everything else runs through `hyperi-ci lint-iac [dir]`, built for infra, gitops and compose repos with no language pipeline, and for GitHub Actions workflows. Each dimension switches on by marker, so a repo configures nothing to adopt it.
+hadolint auto-detects Dockerfiles inside `hyperi-ci run quality`, like gitleaks and semgrep. Everything else runs through `hyperi-ci lint-iac [dir]`, built for infra, gitops and compose repos with no language pipeline, and for GitHub Actions workflows. Each dimension switches on by marker, so a repo configures nothing to adopt it.
 
 | Dimension | Marker | Checks | Mode key (default) |
 |---|---|---|---|
