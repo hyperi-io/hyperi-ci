@@ -3,6 +3,15 @@
 Rendered by CI and committed back at the end of a release -- do not edit by
 hand. Release notes also appear on the GitHub Releases page, one per tag.
 
+## [2.17.80](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.79...v2.17.80) (2026-12-26)
+
+### Bug Fixes
+
+* **init:** let a push through when hyperi-ci isn't installed ([d4a541e](https://github.com/hyperi-io/hyperi-ci/commit/d4a541e9f8d4d471ef0d03130c762b9f621c846c))
+* **quality:** fail a check when its tool's output can't be read ([d0abd82](https://github.com/hyperi-io/hyperi-ci/commit/d0abd82c994c1e59ec7815d019f4d14f394aa71b))
+* **quality:** resolve a compose file from the repo root ([3c2a4dd](https://github.com/hyperi-io/hyperi-ci/commit/3c2a4dd682fcc3a887d3476e108f85c5360fd535))
+* **rust:** say which rustdoc warnings were found ([82fa90a](https://github.com/hyperi-io/hyperi-ci/commit/82fa90acbcbf11f3fc03e2d8330eb415574a5d39))
+
 ## [2.17.79](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.78...v2.17.79) (2026-12-26)
 
 ### Bug Fixes
