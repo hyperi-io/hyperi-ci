@@ -9,6 +9,8 @@
 Override detection:
   1. Environment variable: HYPERI_CI_LANGUAGE=rust
   2. Config file: .hyperi-ci.yaml with 'language: rust'
+
+'none' declares a project with no language, such as charts and OpenTofu.
 """
 
 import os
@@ -18,6 +20,9 @@ import yaml
 
 from hyperi_ci.common import warn
 from hyperi_ci.project_config import CONFIG_FILES
+
+#: The declared value for a project with no language.
+NO_LANGUAGE = "none"
 
 LANGUAGE_MARKERS: dict[str, list[str]] = {
     "python": ["pyproject.toml", "setup.py", "requirements.txt", "setup.cfg"],
@@ -44,12 +49,17 @@ def _get_override_language(project_dir: Path | None = None) -> str | None:
                 config = yaml.safe_load(f)
                 if config and isinstance(config, dict):
                     lang = config.get("language")
-                    if lang and str(lang).lower().strip() != "none":
+                    if lang:
                         return str(lang).lower().strip()
         except (OSError, yaml.YAMLError) as exc:
             warn(f"{config_file}: could not read a language override ({exc})")
 
     return None
+
+
+def declares_no_language(project_dir: Path | None = None) -> bool:
+    """Return True when the environment or config file says ``none``."""
+    return _get_override_language(project_dir) == NO_LANGUAGE
 
 
 def detect_language(project_dir: Path | None = None) -> str | None:
@@ -59,14 +69,15 @@ def detect_language(project_dir: Path | None = None) -> str | None:
         project_dir: Directory to scan. Defaults to cwd.
 
     Returns:
-        Language name (lowercase) or None if not detected.
+        Language name (lowercase), or None if not detected or declared
+        ``none``.
 
     """
     project_dir = project_dir or Path.cwd()
 
     override = _get_override_language(project_dir)
     if override:
-        return override
+        return None if override == NO_LANGUAGE else override
 
     for lang, markers in LANGUAGE_MARKERS.items():
         if any((project_dir / marker).exists() for marker in markers):
