@@ -101,6 +101,7 @@ def test_hadolint(
     assert surfaced == [level]
 
 
+@pytest.mark.usefixtures("no_schema_fetch")
 @pytest.mark.parametrize(("mode", "level", "rc"), _MODES)
 def test_kubeconform(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, surfaced, mode, level, rc

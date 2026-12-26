@@ -949,6 +949,49 @@ class TestTagReleaseSource:
         ) == (None, "lookup-failed")
 
 
+class TestCommitReleaseSource:
+    """`release_source: commits` for a data repo that tags nothing we read."""
+
+    NOW = datetime(2026, 5, 28, tzinfo=UTC)
+
+    @pytest.mark.parametrize(
+        ("aged", "pinned", "answer"),
+        [
+            ([("new", "2026-05-20")], "2026-05-01", ("new", "ok")),
+            ([("pin", "2026-05-01")], "2026-05-01", (None, "current")),
+            ([("old", "2026-05-20")], "2026-05-26", (None, "current")),
+            ([], "2026-05-01", (None, "no-candidate")),
+            (None, "2026-05-01", (None, "lookup-failed")),
+            ([("new", "2026-05-20")], None, (None, "lookup-failed")),
+        ],
+        ids=["newer", "same", "younger pin", "none", "no list", "no pin"],
+    )
+    def test_the_newest_commit_past_the_cooldown(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        aged: list[tuple[str, str]] | None,
+        pinned: str | None,
+        answer: tuple[str | None, str],
+    ) -> None:
+        asked: list[str] = []
+
+        def _commit(sha: str, day: str) -> dict[str, object]:
+            date = f"{day}T00:00:00Z"
+            return {"sha": sha, "commit": {"committer": {"date": date}}}
+
+        def _fake(path: str) -> object:
+            asked.append(path)
+            if path == "/repos/a/schemas/commits/pin":
+                return _commit("pin", pinned) if pinned else None
+            return None if aged is None else [_commit(*c) for c in aged]
+
+        monkeypatch.setattr(update_versions, "_gh_json", _fake)
+        monkeypatch.setattr(update_versions, "_cooldown", lambda: 7)
+        spec = {"repo": "a/schemas", "version": "pin", "release_source": "commits"}
+        assert update_versions._latest_tool_release(spec, self.NOW) == answer
+        assert "until=2026-05-21T00:00:00Z" in asked[0]
+
+
 class TestPypiReleaseSource:
     """`pypi:` for a quality tool uvx resolves, which has no GitHub release."""
 

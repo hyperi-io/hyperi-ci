@@ -7,12 +7,14 @@
 """kubeconform Kubernetes manifest schema validation, blocking by default.
 
 It takes manifests already rendered by :mod:`hyperi_ci.quality.render` plus
-plain ones (Argo CRs, loose YAML). After the built-in schemas it searches the
-datreeio CRD catalogue, and ``-ignore-missing-schemas`` reports a CRD with no
-schema as ``skipped``, not ``invalid``. ``-strict`` is on unless
-``quality.kubeconform.strict`` reads as off. Schemas are cached per
-kubeconform pin for at most 7 days. kubeconform can spend all its own tries on a
-refused schema download within a second, so the gate runs it again with waits.
+plain ones (Argo CRs, loose YAML). It reads the Kubernetes schemas and the
+datreeio CRD catalogue from local copies (:mod:`hyperi_ci.quality.k8s_schemas`),
+and ``-ignore-missing-schemas`` reports a CRD with no schema as ``skipped``, not
+``invalid``. ``-strict`` is on unless ``quality.kubeconform.strict`` reads as off.
+
+A ``quality.kubeconform.schema_locations`` URL is downloaded by kubeconform and
+cached per kubeconform pin for at most 7 days. It can spend all its own tries on
+a refused download within a second, so the gate runs it again with waits.
 
 A green run means no violation it could check: skipped kinds are unchecked,
 and multi-source ArgoCD apps render with in-repo defaults only.
@@ -27,15 +29,10 @@ from hyperi_ci.config import CIConfig, limit
 from hyperi_ci.languages.quality_common import resolve_tool_mode
 from hyperi_ci.native_tools import ci_binary
 from hyperi_ci.quality import findings as fdg
+from hyperi_ci.quality import k8s_schemas
 from hyperi_ci.tools import missing_tool
 from hyperi_ci.upgrade import CACHE_DIR
 from hyperi_ci.versions import tool_version
-
-# kubeconform expands the template per resource.
-_CRD_CATALOG = (
-    "https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/"
-    "{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json"
-)
 
 _CACHE_DAYS = 7
 
@@ -44,12 +41,16 @@ _DOWNLOAD_FAILED = "failed downloading schema"
 _DOWNLOAD_RULE = "schema-download"
 
 
-def _schema_locations(config: CIConfig) -> list[str]:
-    """Return the schema search path: built-in, CRD catalogue, then extras.
+def _schema_locations(config: CIConfig, manifests: list[Path]) -> list[str]:
+    """Return the schema search path: Kubernetes, CRD catalogue, then extras.
 
     Extras come from the ``quality.kubeconform.schema_locations`` list.
+
+    Raises:
+        SchemaFetchError: A catalogue could not be fetched.
+
     """
-    locs = ["default", _CRD_CATALOG]
+    locs = k8s_schemas.locations(manifests, strict=strict(config))
     extra = config.get("quality.kubeconform.schema_locations", [])
     if isinstance(extra, list):
         locs.extend(str(x) for x in extra)
@@ -103,8 +104,8 @@ def strict(config: CIConfig) -> bool:
 def _schema_cache() -> Path:
     """Return the schema cache for this kubeconform pin, with stale entries dropped.
 
-    The CRD catalogue tracks ``main``, so entries older than :data:`_CACHE_DAYS`
-    are deleted.
+    A URL can serve new content, so entries older than :data:`_CACHE_DAYS` are
+    deleted.
     """
     cache = CACHE_DIR / "kubeconform-schemas" / tool_version("kubeconform")
     cache.mkdir(parents=True, exist_ok=True)
@@ -172,11 +173,16 @@ def run(
     if not exe:
         return missing_tool("kubeconform", mode)
 
+    try:
+        locations = _schema_locations(config, manifests)
+    except k8s_schemas.SchemaFetchError as exc:
+        return fdg.checked_nothing("kubeconform", mode, str(exc))
+
     cmd = [exe, "-output", "json", "-summary", "-ignore-missing-schemas"]
     cmd += ["-cache", str(_schema_cache())]
     if strict(config):
         cmd.append("-strict")
-    for loc in _schema_locations(config):
+    for loc in locations:
         cmd += ["-schema-location", loc]
     cmd += [str(p) for p in manifests]
 

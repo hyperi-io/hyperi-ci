@@ -304,6 +304,7 @@ class TestIacToolInstall:
         assert Path(exe).is_file()
 
 
+@pytest.mark.usefixtures("no_schema_fetch")
 class TestKubeconformStrict:
     def _capture(self, monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
         calls: list[list[str]] = []

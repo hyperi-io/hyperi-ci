@@ -28,6 +28,7 @@ from hyperi_ci.container import stage as container_stage
 from hyperi_ci.languages import quality_common
 from hyperi_ci.languages.tiering import TIER_EXPORT_ENV
 from hyperi_ci.memory_scope import SCOPE_ENV
+from hyperi_ci.quality import k8s_schemas
 from hyperi_ci.stamp import STAMPED_ENV
 
 
@@ -357,6 +358,14 @@ def no_registry_lookups(monkeypatch: pytest.MonkeyPatch) -> None:
     """
     monkeypatch.setattr(container_stage, "published_image", lambda _ref: None)
     monkeypatch.setattr(container_stage, "built_natively", lambda _ref, _p: True)
+
+
+@pytest.fixture
+def no_schema_fetch(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Give kubeconform a schema location without fetching the catalogues."""
+    monkeypatch.setattr(
+        k8s_schemas, "locations", lambda _manifests, *, strict: ["/schemas"]
+    )
 
 
 @pytest.fixture(autouse=True)

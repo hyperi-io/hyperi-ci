@@ -930,6 +930,38 @@ def _tag_releases(repo: str, now: datetime) -> list[dict[str, Any]] | None:
     return out
 
 
+def _commit_date(entry: object) -> str:
+    """Return the committer date of one GitHub API commit, or an empty string."""
+    if not isinstance(entry, dict):
+        return ""
+    return str(entry.get("commit", {}).get("committer", {}).get("date") or "")
+
+
+def _latest_commit(repo: str, current: str, now: datetime) -> tuple[str | None, str]:
+    """Newest commit past the cooldown on the default branch of ``repo``.
+
+    For `release_source: commits`, a data repo whose tags don't follow what it
+    publishes. Returns what :func:`_latest_tool_release` does. A pin younger than
+    the cooldown is left alone, never rolled back.
+    """
+    until = (now - timedelta(days=_cooldown())).strftime("%Y-%m-%dT%H:%M:%SZ")
+    aged = _gh_json(f"/repos/{repo}/commits?until={until}&per_page=1")
+    if not isinstance(aged, list):
+        return None, "lookup-failed"
+    if not aged:
+        return None, "no-candidate"
+    latest = str(aged[0].get("sha") or "")
+    if latest == current:
+        return None, "current"
+    pinned = _commit_date(_gh_json(f"/repos/{repo}/commits/{current}"))
+    if not latest or not pinned:
+        return None, "lookup-failed"
+    # ISO 8601 UTC stamps sort as text.
+    if _commit_date(aged[0]) <= pinned:
+        return None, "current"
+    return latest, "ok"
+
+
 def _pypi_releases(package: str) -> list[dict[str, Any]] | None:
     """PyPI versions as pseudo-releases, dated by each version's upload time.
 
@@ -1146,6 +1178,8 @@ def _latest_tool_release(spec: dict, now: datetime) -> tuple[str | None, str]:
     repo, pypi, npm = spec.get("repo"), spec.get("pypi"), spec.get("npm")
     if not cur_version or not (repo or pypi or npm):
         return None, "lookup-failed"
+    if spec.get("release_source") == "commits":
+        return _latest_commit(str(repo), str(cur_version), now)
     if pypi:
         releases = _pypi_releases(str(pypi))
     elif npm:

@@ -15,7 +15,7 @@ import pytest
 from hyperi_ci import tools
 from hyperi_ci.config import CIConfig
 from hyperi_ci.quality import findings as fdg
-from hyperi_ci.quality import kubeconform
+from hyperi_ci.quality import k8s_schemas, kubeconform
 
 
 def _cfg(raw: dict | None = None) -> CIConfig:
@@ -93,6 +93,7 @@ class TestParse:
         assert kubeconform._parse("{}") is None
 
 
+@pytest.mark.usefixtures("no_schema_fetch")
 class TestAFailedSchemaDownload:
     """A refused download is asked for again and is never called a bad manifest."""
 
@@ -161,16 +162,33 @@ class TestAFailedSchemaDownload:
 
 
 class TestSchemaLocations:
-    def test_default_includes_catalog(self) -> None:
-        locs = kubeconform._schema_locations(_cfg())
-        assert locs[0] == "default"
-        assert any("datreeio" in loc for loc in locs)
-
+    @pytest.mark.usefixtures("no_schema_fetch")
     def test_extra_appended(self) -> None:
         cfg = _cfg({"quality": {"kubeconform": {"schema_locations": ["/my/crds"]}}})
-        assert "/my/crds" in kubeconform._schema_locations(cfg)
+        assert kubeconform._schema_locations(cfg, []) == ["/schemas", "/my/crds"]
+
+    @pytest.mark.parametrize(
+        ("mode", "ci", "rc"),
+        [("blocking", True, 1), ("blocking", False, 0), ("warn", True, 0)],
+    )
+    def test_a_failed_fetch_is_one_line_and_runs_nothing(
+        self, monkeypatch: pytest.MonkeyPatch, mode: str, ci: bool, rc: int
+    ) -> None:
+        def _fail(*_a: object, **_k: object) -> list[str]:
+            raise k8s_schemas.SchemaFetchError("could not fetch X")
+
+        warned: list[str] = []
+        monkeypatch.setattr(k8s_schemas, "locations", _fail)
+        monkeypatch.setattr(kubeconform, "ci_binary", lambda _name: "kubeconform")
+        monkeypatch.setattr(fdg, "warn", warned.append)
+        monkeypatch.setattr(fdg, "run_cmd", _fail)
+        _set_ci(monkeypatch, lambda: ci)
+        cfg = _cfg({"quality": {"kubeconform": mode}})
+        assert kubeconform.run([Path("a.yaml")], cfg) == rc
+        assert warned == ["  kubeconform: could not fetch X"]
 
 
+@pytest.mark.usefixtures("no_schema_fetch")
 class TestRun:
     def test_no_manifests_skips(self) -> None:
         assert kubeconform.run([], _cfg()) == 0
