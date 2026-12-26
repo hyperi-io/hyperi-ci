@@ -581,6 +581,7 @@ class TestInstallAllWiring:
         assert f"rustup:      {versions.tool_version('rustup')}" in combined
         assert f"go: {versions.runtime_version('go')}\n" in combined
         assert f"nvm: {versions.tool_version('nvm')}\n" in combined
+        assert f"corepack: {versions.tool_version('corepack')}\n" in combined
         assert f"node: {versions.runtime_version('node')}\n" in combined
         assert f"python: {versions.runtime_version('python')}\n" in combined
 

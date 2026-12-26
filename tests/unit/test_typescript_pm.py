@@ -17,7 +17,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from hyperi_ci.languages.typescript import _common
+from hyperi_ci.config import CIConfig
+from hyperi_ci.languages.typescript import _common, release
 from hyperi_ci.languages.typescript._common import (
     detect_package_manager,
     ensure_pm_available,
@@ -205,35 +206,57 @@ class TestNodeWithoutCorepack:
         stale.mkdir(parents=True)
         (stale / "yarn").symlink_to(tmp_path / "gone")
 
-        for path in (_common.os.environ["PATH"],) * 2:
-            monkeypatch.setenv("PATH", path)
+        fresh = _common.os.environ["PATH"]
+        # The second stage of one run, then a later CI step.
+        for path in (fresh, None, fresh):
+            if path is not None:
+                monkeypatch.setenv("PATH", path)
             assert ensure_pm_available("yarn", project) is True
             assert _common.shutil.which("yarn") == str(shims / "yarn")
 
         [install] = log.read_text().splitlines()
-        assert f"--global --prefix {shims.parent} " in install
+        assert install.startswith("install --global --prefix ")
+        assert "--ignore-scripts" in install
         assert install.endswith(f" corepack@{tool_version('corepack')}")
+        assert not list(shims.parent.parent.glob(f"{shims.parent.name}.*"))
 
     @pytest.mark.parametrize(
-        ("npm_body", "said"),
+        ("npm_body", "timeout", "said"),
         [
-            (None, "npm is not on PATH"),
-            ("echo registry says no; exit 1", "registry says no"),
-            ("exit 0", "no shims in"),
-            ("/bin/sleep 5", "timed out"),
+            (None, 60, "npm is not on PATH"),
+            ("echo registry says no; exit 1", 60, "registry says no"),
+            ("exit 0", 60, "linked no corepack"),
+            ("/bin/sleep 30", 1, "timed out"),
         ],
         ids=["no-npm", "npm-fails", "nothing-linked", "npm-hangs"],
     )
-    def test_a_failed_install_says_why(self, monkeypatch, tmp_path, npm_body, said):
+    def test_a_failed_install_says_why_and_leaves_nothing(
+        self, monkeypatch, tmp_path, npm_body, timeout, said
+    ):
         shims, _log = self._node(monkeypatch, tmp_path, npm_body)
-        monkeypatch.setattr(_common, "_NPM_TIMEOUT", 1)
+        monkeypatch.setattr(_common, "_NPM_TIMEOUT", timeout)
         warned: list[str] = []
         monkeypatch.setattr(_common, "warn", warned.append)
         assert _common._corepack_enable() is False
         assert said in warned[-1]
         assert str(shims) not in _common.os.environ["PATH"]
+        assert not list((tmp_path / "home" / ".corepack").glob("*"))
 
-    def test_a_pinned_npm_needs_no_corepack(self, monkeypatch, tmp_path):
-        _shims, log = self._node(monkeypatch, tmp_path, self.LINK_ALL)
-        assert ensure_pm_available("npm", _project(tmp_path, "npm@11.0.0")) is True
-        assert not log.exists()
+    def test_losing_the_race_to_install_uses_the_winner(self, monkeypatch, tmp_path):
+        prefix = tmp_path / "home" / ".corepack" / tool_version("corepack")
+        winner = f'/bin/mkdir -p "{prefix}/bin"; echo > "{prefix}/bin/won"'
+        shims, _log = self._node(monkeypatch, tmp_path, f"{self.LINK_ALL}; {winner}")
+        assert _common._corepack_enable() is True
+        assert (shims / "won").is_file()
+
+    def test_a_pre_publish_script_finds_the_pinned_yarn(self, monkeypatch, tmp_path):
+        npm = f"""case "$1" in
+        install) {self.LINK_ALL} ;;
+        run) command -v yarn >> "{tmp_path}/yarn.log" ;;
+        pack) echo > "$3/t-1.0.0.tgz" ;;
+        esac"""
+        shims, _log = self._node(monkeypatch, tmp_path, npm)
+        monkeypatch.chdir(_project(tmp_path, "yarn@4.13.0"))
+        config = CIConfig(_raw={"release": {"destinations": {"npm": True}}})
+        assert release.prepare(config, tmp_path / "out")[0] == 0
+        assert (tmp_path / "yarn.log").read_text().strip() == str(shims / "yarn")

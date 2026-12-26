@@ -466,4 +466,5 @@ def print_bootstrap_plan() -> None:
     print(f"  go: {runtime_version('go') if go_enabled else 'disabled'}", file=out)
     print(f"  node: {runtime_version('node')}", file=out)
     print(f"  nvm: {tool_version('nvm')}", file=out)
+    print(f"  corepack: {tool_version('corepack')}", file=out)
     print(f"  python: {runtime_version('python')}", file=out)

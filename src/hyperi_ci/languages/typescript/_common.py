@@ -10,6 +10,8 @@ import json
 import os
 import shutil
 import subprocess
+import sys
+import tempfile
 from pathlib import Path
 
 from hyperi_ci.common import info, run_cmd, warn
@@ -19,7 +21,6 @@ from hyperi_ci.versions import tool_npm, tool_version
 # cancelled or hung task leaves nothing in the log (issue #265).
 _STREAM_OUTPUT_ENV = {"TURBO_LOG_ORDER": "stream"}
 
-# npm links these last, so all three present means the package is whole.
 _COREPACK_SHIMS = ("corepack", "pnpm", "yarn")
 
 # Bounds a hung npm registry.
@@ -44,26 +45,48 @@ def _run_corepack_enable(*args: str) -> subprocess.CompletedProcess[str]:
     return run_cmd(["corepack", "enable", *args], check=False, capture=True)
 
 
+def _corepack_prefix() -> Path:
+    """Return the npm prefix for the versions.yaml Corepack, one per version."""
+    return Path.home() / ".corepack" / tool_version("corepack")
+
+
+def _shim_dir(prefix: Path) -> Path:
+    """Return where npm links a global package's commands under ``prefix``."""
+    return prefix if sys.platform == "win32" else prefix / "bin"
+
+
 def _npm_install_corepack(prefix: Path, package: str) -> str | None:
-    """Install ``package`` under the npm ``prefix``, returning what went wrong."""
+    """Install ``package`` as the npm ``prefix``, returning what went wrong."""
     npm = shutil.which("npm")
     if npm is None:
         return "npm is not on PATH"
-    install = [npm, "install", "--global", "--prefix", str(prefix)]
+    staging: Path | None = None
     try:
-        prefix.mkdir(parents=True, exist_ok=True)
+        prefix.parent.mkdir(parents=True, exist_ok=True)
+        # Stage then rename, so a concurrent run never sees a half-built tree.
+        staging = Path(tempfile.mkdtemp(prefix=f"{prefix.name}.", dir=prefix.parent))
+        install = [npm, "install", "--global", "--prefix", str(staging)]
         # Run from the prefix: a project's .npmrc must not choose the registry.
         cp = run_cmd(
             [*install, "--ignore-scripts", "--no-audit", "--no-fund", package],
             check=False,
             capture=True,
-            cwd=prefix,
+            cwd=staging,
             timeout=_NPM_TIMEOUT,
+            own_group=True,
         )
+        if cp.returncode != 0:
+            return (cp.stderr or cp.stdout or "").strip() or f"exit {cp.returncode}"
+        shims = str(_shim_dir(staging))
+        if not all(shutil.which(name, path=shims) for name in _COREPACK_SHIMS):
+            return "npm linked no corepack, pnpm and yarn"
+        staging.rename(prefix)
     except (OSError, subprocess.TimeoutExpired) as exc:
-        return str(exc)
-    if cp.returncode != 0:
-        return (cp.stderr or cp.stdout or "").strip() or f"exit {cp.returncode}"
+        # Another run may have renamed the same version into place first.
+        return None if prefix.is_dir() else str(exc)
+    finally:
+        if staging is not None:
+            shutil.rmtree(staging, ignore_errors=True)
     return None
 
 
@@ -71,28 +94,22 @@ def _install_corepack() -> bool:
     """Put the versions.yaml Corepack on PATH, installing it on first use.
 
     Node ships no Corepack from version 25. The npm package carries the yarn and
-    pnpm shims itself, so it needs no ``corepack enable``. Each version has its
-    own directory, so a new pin never lands on an older one's files.
+    pnpm shims itself, so it needs no ``corepack enable``.
 
     Returns:
         True if its shims are on PATH.
 
     """
-    version = tool_version("corepack")
-    prefix = Path.home() / ".corepack" / version
-    shims = prefix / "bin"
-
-    def installed() -> bool:
-        return all((shims / name).exists() for name in _COREPACK_SHIMS)
-
-    if not installed():
-        package = f"{tool_npm('corepack')}@{version}"
+    prefix = _corepack_prefix()
+    if not prefix.is_dir():
+        package = f"{tool_npm('corepack')}@{tool_version('corepack')}"
         info(f"  this Node has no corepack -- installing {package}")
         problem = _npm_install_corepack(prefix, package)
-        if problem or not installed():
-            warn(f"could not install {package}: {problem or f'no shims in {shims}'}")
+        if problem:
+            warn(f"could not install {package}: {problem}")
             return False
-    os.environ["PATH"] = str(shims) + os.pathsep + os.environ.get("PATH", "")
+    shims = str(_shim_dir(prefix))
+    os.environ["PATH"] = shims + os.pathsep + os.environ.get("PATH", "")
     return True
 
 
@@ -109,7 +126,8 @@ def _corepack_enable() -> bool:
 
     """
     corepack = shutil.which("corepack")
-    if not corepack:
+    # `corepack enable` writes beside Node, so it is never run for the pinned one.
+    if not corepack or Path(corepack).is_relative_to(_corepack_prefix()):
         return _install_corepack()
 
     node_bin = Path(corepack).parent
@@ -186,7 +204,7 @@ def ensure_pm_available(pm: str, project_dir: Path | None = None) -> bool:
     A ``packageManager`` pin makes a bare global binary of the same name refuse
     to run the project ("the current global version of Yarn is 1.22.22"), so a
     pinned project resolves its PM through Corepack. Any PATH binary serves an
-    unpinned one, and npm is always Node's own, as Corepack enables no npm shim.
+    unpinned one.
 
     Args:
         pm: Package manager name (npm, yarn, pnpm).
@@ -197,7 +215,7 @@ def ensure_pm_available(pm: str, project_dir: Path | None = None) -> bool:
 
     """
     pinned = pinned_package_manager(project_dir) == pm
-    if pm == "npm":
+    if pm == "npm" and not pinned:
         return True
     if not pinned and shutil.which(pm):
         return True
