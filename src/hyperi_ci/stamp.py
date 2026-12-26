@@ -175,14 +175,24 @@ def repo_paths(raw: object, root: Path, key: str) -> list[str]:
 def stamp_paths(config: CIConfig, root: Path) -> list[str]:
     """Resolve ``release.stamp_paths`` to repo-relative POSIX paths.
 
-    They land in a commit on the default branch, so :func:`repo_paths` rules
-    apply.
+    They land in a commit on the default branch that no one reviews, so
+    :func:`repo_paths` rules apply and a file that decides what CI runs is
+    refused.
 
     Raises:
-        ValueError: See :func:`repo_paths`.
+        ValueError: See :func:`repo_paths`, or an entry steers CI.
 
     """
-    return repo_paths(config.get("release.stamp_paths"), root, "release.stamp_paths")
+    key = "release.stamp_paths"
+    paths = repo_paths(config.get(key), root, key)
+    for name in paths:
+        if name in RESERVED_PATHS:
+            continue
+        parts = name.split("/")
+        if parts[0] == ".github" or parts[-1].startswith(".hyperi-c"):
+            msg = f"{key}: {name} decides what CI runs, so a release cannot write it"
+            raise ValueError(msg)
+    return paths
 
 
 def carried_stamp_paths(config: CIConfig, root: Path, *, who: str) -> list[str]:

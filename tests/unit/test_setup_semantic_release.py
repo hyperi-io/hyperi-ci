@@ -43,9 +43,10 @@ def _config_step() -> str:
     return step["run"]
 
 
-def _run(workspace: Path) -> subprocess.CompletedProcess[str]:
+def _run(workspace: Path, project_dir: str = "") -> subprocess.CompletedProcess[str]:
     env = {
         **os.environ,
+        "PROJECT_DIR": project_dir,
         "GITHUB_WORKSPACE": str(workspace),
         "GITHUB_ACTION_PATH": str(_ACTION_DIR),
     }
@@ -334,6 +335,53 @@ class TestTheTaggerKeepsItsNodeToItself:
         }
         assert engines == {f">={runtime_version('node-tagger')}"}
         assert _step("Set up Node")["with"]["node-version"].startswith("^")
+
+
+class TestAProjectDirectory:
+    """semantic-release runs there, and its loader searches up to the root."""
+
+    @pytest.mark.parametrize("where", ["a/b", "a", "."])
+    def test_a_config_anywhere_on_the_way_up_is_removed(
+        self, tmp_path: Path, where: str
+    ) -> None:
+        (tmp_path / "a" / "b").mkdir(parents=True)
+        planted = tmp_path / where / "release.config.cjs"
+        planted.write_text("process.exit(9)", encoding="utf-8")
+        assert _run(tmp_path, "a/b").returncode == 0
+        assert not planted.exists()
+        for folder in ("a/b", "a", "."):
+            assert _installed(tmp_path / folder) == _CENTRAL
+
+    def test_a_meta_config_there_fails_the_run(self, tmp_path: Path) -> None:
+        (tmp_path / "a" / ".config").mkdir(parents=True)
+        (tmp_path / "a" / ".config" / "config.cjs").write_text("x", encoding="utf-8")
+        assert _run(tmp_path, "a").returncode == 1
+
+    def test_a_link_is_followed_to_the_directory_it_names(self, tmp_path: Path) -> None:
+        (tmp_path / "real" / "deep").mkdir(parents=True)
+        (tmp_path / "real" / "release.config.cjs").write_text("x", encoding="utf-8")
+        (tmp_path / "app").symlink_to("real/deep")
+        assert _run(tmp_path, "app").returncode == 0
+        assert not (tmp_path / "real" / "release.config.cjs").exists()
+
+    def test_a_directory_outside_the_repo_is_refused(self, tmp_path: Path) -> None:
+        repo = tmp_path / "repo"
+        repo.mkdir()
+        (repo / "app").symlink_to(tmp_path)
+        assert _run(repo, "app").returncode == 1
+
+    @pytest.mark.parametrize(
+        "path",
+        [
+            _ACTION_DIR.parent / "predict-version" / "action.yml",
+            _ACTION_DIR.parents[1] / "workflows" / "_release-tail.yml",
+        ],
+        ids=lambda p: p.name,
+    )
+    def test_each_caller_names_it(self, path: Path) -> None:
+        text = path.read_text(encoding="utf-8")
+        call = text.split("setup-semantic-release@main", 1)[1]
+        assert "project-dir: ${{ inputs.project-dir }}" in call[:120]
 
 
 class TestNothingRunsFromTheCheckout:

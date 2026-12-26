@@ -1395,6 +1395,14 @@ class TestTheRustTargetsStep:
         assert "every target builds" in stdout
         assert len(stdout.splitlines()) == 1
 
+    def test_a_target_cannot_write_another_output(self, released_head: Path) -> None:
+        _rust_repo(
+            released_head, 'build:\n  rust:\n    targets: ["x\\nhas-os-legs=true"]\n'
+        )
+        written, stdout = _run_step("targets", {}, released_head)
+        assert written["has-os-legs"] == "false"
+        assert "::warning title=rust targets::" in stdout
+
     def test_a_list_that_is_not_a_list_warns(self, released_head: Path) -> None:
         _rust_repo(released_head, f"build:\n  rust:\n    targets: {_AMD64}\n")
         targets, stdout = _targets(released_head)

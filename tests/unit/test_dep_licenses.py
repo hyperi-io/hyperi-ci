@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 import hyperi_ci
-from hyperi_ci.config import load_config
+from hyperi_ci.config import CIConfig, load_config
 from hyperi_ci.languages.python import licenses
 from hyperi_ci.languages.python.licenses import (
     declared_licence,
@@ -283,6 +283,75 @@ def test_the_digest_covers_the_whole_table(tmp_path, policy):
 def test_overrides_need_name_licence_and_reason(raw):
     with pytest.raises(PolicyError):
         parse_overrides(raw)
+
+
+@pytest.mark.parametrize("path", ["/etc/hostname", "../outside", "a/../../b"])
+def test_an_answer_cannot_publish_a_file_outside_the_repo(path):
+    entry = {"name": "x", "license": "MIT", "license_file": path, "reason": "r"}
+    with pytest.raises(PolicyError, match="resolves outside"):
+        parse_overrides([entry])
+
+
+def test_a_copied_in_directory_outside_the_repo_is_refused(policy):
+    vendored = [{"path": "/etc", "mode": "vendored"}]
+    config = CIConfig(_raw={"quality": {"dep_licenses": {"vendored": vendored}}})
+    with pytest.raises(PolicyError, match="resolves outside"):
+        vendored_licenses.scan(config, policy)
+
+
+@pytest.mark.parametrize(
+    ("path", "refused"),
+    [
+        ("../LICENSES/x.txt", ""),
+        ("../../x.txt", "resolves outside"),
+        ("../.git/config", "under .git/"),
+    ],
+    ids=["above-the-project", "above-the-checkout", "git-config"],
+)
+def test_an_answer_stays_in_the_checkout(tmp_path, monkeypatch, path, refused):
+    project = tmp_path / "checkout" / "rust"
+    project.mkdir(parents=True)
+    (tmp_path / "checkout" / ".git").mkdir()
+    monkeypatch.chdir(project)
+    entry = {"name": "x", "license": "MIT", "reason": "r", "license_file": path}
+    if refused:
+        with pytest.raises(PolicyError, match=refused):
+            parse_overrides([entry])
+    else:
+        assert parse_overrides([entry])[0].licence_file == path
+
+
+@pytest.mark.parametrize(
+    ("source", "declared", "target", "quoted"),
+    [
+        ("registry+x", "COPYRIGHT", None, True),
+        ("registry+x", "../COPYRIGHT", None, False),
+        ("git+x", "../COPYRIGHT", None, True),
+        ("git+x", "../../LICENSE", None, False),
+        ("git+x", "LICENSE", "../../LICENSE", False),
+        ("git+x", "../.git/config", None, False),
+    ],
+    ids=["own-file", "beside-it", "workspace", "above-it", "a-link-out", "git-config"],
+)
+def test_a_crate_quotes_only_its_own_source(
+    tmp_path, monkeypatch, source, declared, target, quoted
+):
+    crate = tmp_path / "checkout" / "x"
+    crate.mkdir(parents=True)
+    (tmp_path / "checkout" / ".git").mkdir()
+    (tmp_path / "repo" / ".git").mkdir(parents=True)
+    monkeypatch.chdir(tmp_path / "repo")
+    for name in ("COPYRIGHT", "../COPYRIGHT", "../../LICENSE", "../.git/config"):
+        (crate / name).write_text("text", encoding="utf-8")
+    if target:
+        (crate / declared).symlink_to(target)
+    package = {
+        "name": "x",
+        "source": source,
+        "license_file": declared,
+        "manifest_path": str(crate / "Cargo.toml"),
+    }
+    assert bool(rust_licenses.licence_files(package)) is quoted
 
 
 @pytest.mark.parametrize("word", ["license", "licence"])

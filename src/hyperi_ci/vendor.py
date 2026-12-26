@@ -238,8 +238,6 @@ def _target(root: Path, dst: str) -> Path:
     parts = target.relative_to(root.resolve()).parts
     if not parts or target.is_dir():
         raise VendorError(f"vendor: {dst} is a directory, not a file")
-    if parts[0].casefold() == ".git":
-        raise VendorError(f"vendor: {dst} is under .git/")
     if parts == (LOCK_FILE,):
         raise VendorError(f"vendor: {dst} is {LOCK_FILE}, which sync rewrites")
     return target

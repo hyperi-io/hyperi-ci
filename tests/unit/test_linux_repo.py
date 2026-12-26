@@ -6,6 +6,7 @@
 # Copyright: (c) 2026 HYPERI PTY LIMITED
 
 import base64
+import dataclasses
 import gzip
 import hashlib
 import io
@@ -477,6 +478,38 @@ def test_upload_leaves_r2_holding_what_was_built(
         with pytest.raises((RepoError, binaries.R2ListError), match=fault):
             repo.upload("apt", tmp_path)
         assert before <= r2.held
+
+
+@pytest.mark.parametrize(
+    ("fields", "good"),
+    [
+        (("app", "1:1.2.3~rc1-1", "amd64"), True),
+        (("app", "1.2.3_rc1-r0", "x86_64"), True),
+        (("lib+x", "2.0^git1-1.el9", "noarch"), True),
+        (("app", "1') os.execute('id') --", "x86_64"), False),
+        (("../../other/app", "1.0-1", "x86_64"), False),
+        (("app", "1.0-1", ".."), False),
+        (("app", "1.0-1"), False),
+        (("app", "", "x86_64"), False),
+    ],
+    ids=["deb", "apk", "rpm", "lua", "path-name", "path-arch", "short", "empty"],
+)
+def test_package_fields_are_plain_tokens(
+    tmp_path: Path, fields: tuple[str, ...], good: bool
+) -> None:
+    path = tmp_path / "x.rpm"
+    if good:
+        assert linux_repo.checked_package(path, *fields).name == fields[0]
+        return
+    with pytest.raises(linux_repo.RepoError):
+        linux_repo.checked_package(path, *fields)
+
+
+@pytest.mark.parametrize("project", ["../other", "a/b", "", "a b"])
+def test_publish_refuses_a_project_that_is_a_path(tmp_path: Path, project: str) -> None:
+    (tmp_path / "x.deb").write_bytes(b"")
+    target = dataclasses.replace(TARGET, project=project)
+    assert linux_repo.publish(tmp_path, target) == 1
 
 
 def test_publish_with_no_packages_fails(tmp_path: Path) -> None:

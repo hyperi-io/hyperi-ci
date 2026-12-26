@@ -26,6 +26,7 @@ retired it.
 from __future__ import annotations
 
 import os
+import re
 import sys
 import types
 from pathlib import Path
@@ -75,6 +76,9 @@ def run() -> int:
         )
 
         targets, problem = read_rust_targets(workspace)
+        # A line break would write further outputs of this step.
+        if odd := [t for t in targets if not re.fullmatch(r"[A-Za-z0-9_.-]+", t)]:
+            raise ValueError(f"not target names: {odd!r}")
         outside_linux = os_targets(targets)
         unbuilt = unbuilt_targets(targets)
         retired = retired_targets(targets)

@@ -86,7 +86,7 @@ ALLOWED_RUN_LINES = {
         rf"{_INSTALL} release-verify",
         r'echo "has=\$\{\{ secrets\.GH_APP_PRIVATE_KEY != \'\' \}\}" >> "\$GITHUB_OUTPUT"',
         r'if \[ "\$\{\{ steps\.bot\.outcome \}\}" = "success" \]; then',
-        r'echo "Tagging and pushing as hypersec-ci-bot\."',
+        r'echo "Tagging and pushing as the release App\."',
         r'elif \[ "\$GITHUB_REPOSITORY_OWNER" != "hyperi-io" \]; then',
         r'echo "Tagging and pushing as github-actions\."',
         r"else",
