@@ -5,6 +5,7 @@
 # License:   BUSL-1.1 - HYPERI PTY LIMITED
 # Copyright: (c) 2026 HYPERI PTY LIMITED
 
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -564,6 +565,48 @@ class TestInitProject:
             ln for ln in content.splitlines() if "uvx" in ln and "hyperi-ci" in ln
         ]
         assert f"--python {runtime_version('python')}" in uvx_line
+        # The wait on new releases is the one CI installs hyperi-ci under.
+        workflow = Path(__file__).parents[2] / ".github/workflows/python-ci.yml"
+        [install] = [
+            ln
+            for ln in workflow.read_text(encoding="utf-8").splitlines()
+            if ln.strip().startswith("HYPERCI_INSTALL:")
+        ]
+        waits = re.findall(r"--exclude-newer\S* \S+", install)
+        assert waits
+        assert re.findall(r"--exclude-newer\S* \S+", uvx_line) == waits
+
+    @pytest.mark.parametrize(
+        ("fetch", "check", "code", "said"),
+        [
+            pytest.param(0, 0, 0, "", id="valid-message"),
+            pytest.param(0, 1, 1, "", id="rejected-message"),
+            pytest.param(2, 0, 0, "was not checked", id="fetch-fails"),
+        ],
+    )
+    def test_commit_hook_blocks_only_a_message_it_checked(
+        self, tmp_path: Path, fetch: int, check: int, code: int, said: str
+    ) -> None:
+        (tmp_path / "pyproject.toml").write_text("[project]\n")
+        init_project(tmp_path, only=[".githooks/commit-msg"])
+        bin_dir = tmp_path / "bin"
+        bin_dir.mkdir()
+        uvx = bin_dir / "uvx"
+        uvx.write_text(
+            f'#!/bin/sh\ncase "$*" in *--version) exit {fetch};; esac\nexit {check}\n'
+        )
+        uvx.chmod(0o755)
+        result = subprocess.run(
+            [shutil.which("bash") or "bash", ".githooks/commit-msg", "msg"],
+            cwd=tmp_path,
+            env={"PATH": str(bin_dir)},
+            capture_output=True,
+            encoding="utf-8",
+            errors="replace",
+        )
+        assert result.returncode == code, result.stderr
+        assert said in result.stderr
+        assert bool(result.stderr) is bool(said)
 
     def test_new_project_starts_on_alpha_channel(self, tmp_path: Path) -> None:
         (tmp_path / "pyproject.toml").write_text("[project]\n")

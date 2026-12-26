@@ -23,7 +23,7 @@ from pathlib import Path
 from hyperi_ci.channel import CONFIG_DIR
 from hyperi_ci.ci_env import is_ci
 from hyperi_ci.commit_range import commits_in_range, event_payload
-from hyperi_ci.common import error, info, run_cmd, success, warn
+from hyperi_ci.common import announce, error, info, run_cmd, success, warn
 from hyperi_ci.config import CIConfig
 from hyperi_ci.fork_version import check_fork
 from hyperi_ci.languages.quality_common import resolve_tool_mode
@@ -123,6 +123,28 @@ def may_show_places(payload: dict) -> bool:
     return (payload.get("repository") or {}).get("private") is True
 
 
+def _report_no_list(payload: dict) -> None:
+    """Say no scan ran, to whoever can act on it.
+
+    GitHub gives a pull request from a fork no secrets, so its reviewer runs the
+    scan. The owner of a fork has no list to set.
+    """
+    head = (payload.get("pull_request") or {}).get("head") or {}
+    if (head.get("repo") or {}).get("fork") is True:
+        announce(
+            "A pull request from a fork gets no list. Before merging it, run "
+            "`hyperi-ci check --quick` on the branch.",
+            "blocked words not scanned",
+            level="notice",
+        )
+        return
+    own_fork = (payload.get("repository") or {}).get("fork") is True
+    (warn if is_ci() and not own_fork else info)(
+        f"  blocked-words: no list ({ENV_VAR} is unset), so no scan ran. "
+        f"Locally, put one entry per line in {LOCAL_FILE_SHOWN}."
+    )
+
+
 def run(config: CIConfig, *, root: Path | None = None) -> int:
     """Scan files, commit messages and PR text, and return the exit code.
 
@@ -137,12 +159,9 @@ def run(config: CIConfig, *, root: Path | None = None) -> int:
         return 0
 
     words = load_words()
+    payload = event_payload()
     if not words:
-        # A fork PR gets no secrets, and a caller may not pass this one yet.
-        (warn if is_ci() else info)(
-            f"  blocked-words: no list ({ENV_VAR} is unset), so no scan ran. "
-            f"Locally, put one entry per line in {LOCAL_FILE_SHOWN}."
-        )
+        _report_no_list(payload)
         return 0
 
     root = root or Path.cwd()
@@ -151,7 +170,6 @@ def run(config: CIConfig, *, root: Path | None = None) -> int:
         info(f"  blocked-words: {entry.id} not scanned ({entry.reason})")
     # A fork's upstream-sync merge brings history it does not own.
     commits, _resolved = commits_in_range(first_parent=check_fork(root).fork)
-    payload = event_payload()
     hits = [
         *scan_files(words, root, [e.id for e in ignored]),
         *(f"commit {sha}" for sha in scan_messages(commits, words)),

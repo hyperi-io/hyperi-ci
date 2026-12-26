@@ -122,6 +122,8 @@ flowchart LR
 
 A key `defaults.yaml` ships as a mapping takes only a mapping in the project file. Left empty (`release:`) it warns and the shipped mapping applies. Any other value (`release: false`) fails the load and names the fix, here `release: {enabled: false}`, because read past, every key below it would keep its shipped default.
 
+The `limits:` section holds how long hyperi-ci waits and how often it retries: its own downloads, `apt-get update`, the PGO workload setup and each semgrep rule. A repo can raise one, up to 10 times the shipped value, with for example `limits: {pgo_setup_seconds: 7200}`. The setup actions that run before hyperi-ci is installed keep their own fixed values.
+
 `.hyperi-ci.yaml` is the per-project source of truth: language, build targets, release. Org-wide settings (GitHub org, GHCR, R2) are a separate file, `src/hyperi_ci/config/org.yaml`, read by `load_org_config()` and not part of the cascade.
 
 Three config homes, each with one job:

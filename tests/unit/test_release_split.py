@@ -87,6 +87,8 @@ ALLOWED_RUN_LINES = {
         r'echo "has=\$\{\{ secrets\.GH_APP_PRIVATE_KEY != \'\' \}\}" >> "\$GITHUB_OUTPUT"',
         r'if \[ "\$\{\{ steps\.bot\.outcome \}\}" = "success" \]; then',
         r'echo "Tagging and pushing as the release App\."',
+        r'elif \[ "\$GITHUB_REPOSITORY_OWNER" != "hyperi-io" \]; then',
+        r'echo "Tagging and pushing as github-actions\."',
         r"else",
         r"fi",
         r'echo "::warning::GH_APP_PRIVATE_KEY is not visible to this repo [^"$`;|&]*"',
@@ -110,7 +112,7 @@ ALLOWED_RUN_LINES = {
         # The global binary with the central config only: no npx, no repo config.
         r'semantic-release --repository-url "https://github\.com/\$\{GITHUB_REPOSITORY\}"',
         # The central config's locked plugins only, as above.
-        rf'node "\$HYPERCI_FIRST_RELEASE_NOTES" "{_VERSION}" '
+        rf'first-release-notes "{_VERSION}" '
         r'"https://github\.com/\$\{GITHUB_REPOSITORY\}"',
         # The tag guard reads GitHub's view of the tag and only echoes.
         r'tag="v\$\{RELEASE_VERSION\}"',

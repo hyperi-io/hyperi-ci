@@ -227,81 +227,50 @@ class TestFeatTrailerSurvivesTheSquash:
         assert result.error_type == "breaking_change_without_opt_in"
 
 
-class TestBreakingChangeGate:
-    """`BREAKING CHANGE:` in body is gated behind HYPERCI_ALLOW_BREAKING.
+@pytest.mark.parametrize(
+    ("message", "error_type"),
+    [
+        ("fix:correct the parser", "no_space"),
+        ("fix(core):correct the parser", "no_space"),
+        ("fix:  correct the parser", ""),
+        ("fix:", "description_too_short"),
+    ],
+)
+def test_the_colon_needs_a_space(message: str, error_type: str) -> None:
+    assert validate_message(message).error_type == error_type
 
-    Rationale: semantic-release scans the entire commit body for the
-    literal string `BREAKING CHANGE:` and treats it as a footer marker
-    triggering a MAJOR bump -- even when written as documentation
-    reference. The gate forces a deliberate opt-in.
+
+class TestBreakingChangeGate:
+    """A body line semantic-release reads as breaking needs HYPERCI_ALLOW_BREAKING.
+
+    Which lines those are is release_rules' call, tested in test_release_rules.py.
     """
 
-    def test_breaking_change_without_opt_in_rejected(self) -> None:
-        msg = (
-            "fix: rename helper function\n\n"
-            "Note: BREAKING CHANGE: this rename affects downstream code.\n"
-        )
-        result = validate_message(msg)
-        assert result.valid is False
+    @pytest.mark.parametrize(
+        "line",
+        ["BREAKING CHANGE: renamed", "breaking-change: renamed"],
+    )
+    def test_it_is_rejected_with_the_line_named(self, monkeypatch, line: str) -> None:
+        monkeypatch.delenv("HYPERCI_ALLOW_BREAKING", raising=False)
+        result = validate_message(f"fix: rename helper function\n\n{line}\n")
         assert result.error_type == "breaking_change_without_opt_in"
+        assert repr(line) in result.reason
         assert "MAJOR bump" in result.reason
 
-    def test_breaking_change_with_opt_in_accepted(self, monkeypatch) -> None:
+    def test_the_opt_in_accepts_it(self, monkeypatch) -> None:
         monkeypatch.setenv("HYPERCI_ALLOW_BREAKING", "1")
-        msg = (
-            "fix: rename helper function\n\n"
-            "BREAKING CHANGE: rename affects downstream callers.\n"
-        )
-        result = validate_message(msg)
-        assert result.valid is True
+        msg = "fix: rename helper function\n\nBREAKING CHANGE: callers move.\n"
+        assert validate_message(msg).valid is True
 
-    def test_breaking_change_mid_body_paragraph_gated(self) -> None:
-        # Even when the marker appears mid-paragraph (not as a typical
-        # footer at the end), conventional-commits-parser scans the
-        # whole body and treats it as a major-bump trigger. The gate
-        # must catch this case -- it's exactly how AI agents have
-        # accidentally bumped majors in the past (writing
-        # "BREAKING CHANGE:" as a documentation reference).
-        msg = (
-            "fix: tighten commit guidance\n\n"
-            "Note that BREAKING CHANGE: footers must be authored by\n"
-            "humans, never auto-generated.\n"
-        )
-        result = validate_message(msg)
-        assert result.valid is False
-        assert result.error_type == "breaking_change_without_opt_in"
-
-    def test_uppercase_hyphenated_form_also_gated(self) -> None:
-        # `BREAKING-CHANGE:` (with hyphen) is ALSO a conventional-commits
-        # major-bump trigger. We block it for the same reason -- agents
-        # would otherwise write `BREAKING-CHANGE:` as a "documentation
-        # reference" and accidentally bump major. The documented escape
-        # for documentation references is lowercase or differently-
-        # formatted (see test_lowercase_form_not_gated below).
-        msg = "fix: rename helper\n\nBREAKING-CHANGE: rename affects callers.\n"
-        result = validate_message(msg)
-        assert result.valid is False
-        assert result.error_type == "breaking_change_without_opt_in"
-
-    def test_lowercase_form_not_gated(self) -> None:
-        # semantic-release matches the literal uppercase string only.
-        # Free-form body text mentioning 'breaking change' is fine.
-        msg = "fix: rephrase docs\n\nThis rephrases the breaking change explanation.\n"
-        result = validate_message(msg)
-        assert result.valid is True
-
-    def test_descriptive_phrasing_not_gated(self) -> None:
-        # Operator-friendly phrases like 'breaking-change footer' or
-        # 'breaking change marker' (no colon, no uppercase BREAKING)
-        # don't fire. This is the documented escape hatch for
-        # commit-body documentation references.
-        msg = (
-            "fix: tidy commit conventions\n\n"
-            "Document the breaking-change footer convention.\n"
-            "The breaking change marker is required for major bumps.\n"
-        )
-        result = validate_message(msg)
-        assert result.valid is True
+    @pytest.mark.parametrize(
+        "line",
+        [
+            "Breaking change detection is on.",
+            "`BREAKING CHANGE:` footers are written by a person.",
+        ],
+    )
+    def test_other_mentions_pass(self, line: str) -> None:
+        assert validate_message(f"fix: tidy the guidance\n\n{line}\n").valid is True
 
 
 # ---------------------------------------------------------------------------
@@ -913,6 +882,113 @@ class TestRunSquashSubject:
 
         assert cv.run() == 1
         assert any("Could not read the PR's one commit" in w for w in log.warns)
+
+
+class TestAPullRequestFromAnotherRepo:
+    """Its commit messages reach main in the squash, where a trailer releases."""
+
+    @staticmethod
+    def _run(
+        repo: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        messages: list[str],
+        source: str | None,
+    ) -> tuple[int, _Log]:
+        base = commit(init_repo(repo), "fix: base")
+        for message in messages:
+            commit(repo, message)
+        head_repo = {"full_name": source, "fork": True} if source else None
+        pr = {
+            "number": _PR_NUMBER,
+            "title": "fix: a change",
+            "commits": len(messages) + 1,
+            "base": {"sha": base},
+            "head": {"sha": git(repo, "rev-parse", "HEAD"), "repo": head_repo},
+        }
+        event = repo / "event.json"
+        event.write_text(json.dumps({"pull_request": pr}), encoding="utf-8")
+        monkeypatch.chdir(repo)
+        monkeypatch.setenv("GITHUB_EVENT_NAME", "pull_request")
+        monkeypatch.setenv("GITHUB_EVENT_PATH", str(event))
+        monkeypatch.setenv("GITHUB_REPOSITORY", _REPO)
+        for name in ("GH_TOKEN", "GITHUB_TOKEN", "HYPERCI_ALLOW_FEAT"):
+            monkeypatch.delenv(name, raising=False)
+        monkeypatch.setattr(cv, "is_ci", lambda: True)
+        log = _Log(monkeypatch)
+        return cv.run(), log
+
+    @pytest.mark.parametrize(
+        ("message", "source", "expected"),
+        [
+            ("fix: a\n\nRelease: true", "alice/repo", 1),
+            ("fix: a\n\nrelease: TRUE\n\nmore text", "alice/repo", 1),
+            ("fix: a\n\nPublish: true", "alice/repo", 1),
+            ("fix: a\n\nHotfix: CVE-2026-1", "alice/repo", 1),
+            ("feat: a\n\nAllow-Feat: true", "alice/repo", 1),
+            ("fix: a\n\nBREAKING CHANGE: b", "alice/repo", 1),
+            ("fix: a\n\nbreaking-change: b", "alice/repo", 1),
+            ("Breaking change: b", "alice/repo", 1),
+            ("Merge branch 'x'\n\nRelease: true", "alice/repo", 1),
+            ("fix: a\n\nsee [CI Skip]", "alice/repo", 1),
+            ("fix: a\n\nskip-checks: true", "alice/repo", 1),
+            ("fix: a\n\nRelease: true", None, 1),
+            ("fix: a\n\nRelease: true", _REPO, 0),
+            ("fix: a\n\nIt reads the release: notes.", "alice/repo", 0),
+        ],
+        ids=[
+            "release",
+            "release-mid-body",
+            "legacy-publish",
+            "hotfix",
+            "allow-feat",
+            "breaking",
+            "breaking-lowercase",
+            "breaking-subject",
+            "merge-commit",
+            "skip-ci",
+            "skip-checks",
+            "deleted-fork",
+            "our-own-branch",
+            "prose",
+        ],
+    )
+    def test_a_release_line_is_refused(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        message: str,
+        source: str | None,
+        expected: int,
+    ) -> None:
+        rc, log = self._run(tmp_path, monkeypatch, [message, "fix: b"], source)
+        assert rc == expected
+        assert any("only a maintainer" in e for e in log.errors) == bool(expected)
+
+    def test_calling_itself_a_fork_hides_nothing(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # `classification: fork` reads the first-parent chain, and a PR's
+        # checkout is a merge commit whose first parent is the base branch.
+        (tmp_path / ".hyperi-ci.yaml").write_text(
+            "classification: fork\n", encoding="utf-8"
+        )
+        base = commit(init_repo(tmp_path), "fix: base")
+        git(tmp_path, "checkout", "-q", "-b", "theirs")
+        commit(tmp_path, "fix: a\n\nRelease: true")
+        git(tmp_path, "checkout", "-q", "-")
+        git(tmp_path, "merge", "-q", "--no-ff", "-m", "Merge theirs", "theirs")
+        event = tmp_path / "event.json"
+        head = {"repo": {"full_name": "alice/repo"}}
+        event.write_text(
+            json.dumps({"pull_request": {"base": {"sha": base}, "head": head}}),
+            encoding="utf-8",
+        )
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setenv("GITHUB_EVENT_NAME", "pull_request")
+        monkeypatch.setenv("GITHUB_EVENT_PATH", str(event))
+        monkeypatch.setenv("GITHUB_REPOSITORY", _REPO)
+        monkeypatch.setattr(cv, "is_ci", lambda: True)
+        assert cv.run() == 1
 
 
 class TestRunLocal:

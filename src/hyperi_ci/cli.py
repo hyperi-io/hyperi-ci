@@ -244,7 +244,13 @@ def check(
     ] = False,
     quick: Annotated[
         bool,
-        typer.Option("--quick", help="Quality checks only (skip tests)"),
+        typer.Option(
+            "--quick",
+            help=(
+                "Quality checks only (skip tests). Runs the commands the repo "
+                "names in `quality.local_gates` and `iac.generated`."
+            ),
+        ),
     ] = False,
     strict: Annotated[
         bool,
@@ -2844,6 +2850,9 @@ def _install_each(
     from hyperi_ci.native_deps import install_native_deps as _install
     from hyperi_ci.native_deps import print_needed
 
+    if not dry_run:
+        # The installs' retry counts come from the loaded config.
+        load_config(reload=True, project_dir=project_dir, report_removed=False)
     for name in names:
         if dry_run:
             print_needed(

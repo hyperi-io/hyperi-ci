@@ -68,7 +68,9 @@ permissions:
 jobs:
   sweep:
     name: Fleet sweep
-    runs-on: ${{ fromJSON(vars.HYPERCI_RUNNERS || '{}')[(github.event.pull_request.head.repo.fork || github.event.repository.visibility == 'public') && 'public' || 'private']['linux-x64'].light }}
+    # The fixtures are private to us, so a contributor's fork skips it.
+    if: github.repository_owner == 'hyperi-io'
+    runs-on: ${{ fromJSON(vars.HYPERCI_RUNNERS || '{"public":{"linux-x64":{"light":"ubuntu-24.04"} } }')[(github.event.pull_request.head.repo.fork || github.event.repository.visibility == 'public' || (github.repository_owner != 'hyperi-io' && !vars.HYPERCI_RUNNERS)) && 'public' || 'private']['linux-x64'].light }}
     # Above the two canary waits (50 each), the sweep (50) and the collect (50) plus setup,
     # so a hung fixture is reported by the sweep, with its run id, rather than
     # killed by the job.
@@ -217,8 +219,8 @@ jobs:
   negative-cases:
     name: Negative cases
     needs: sweep
-    if: ${{ !cancelled() }}
-    runs-on: ${{ fromJSON(vars.HYPERCI_RUNNERS || '{}')[(github.event.pull_request.head.repo.fork || github.event.repository.visibility == 'public') && 'public' || 'private']['linux-x64'].light }}
+    if: ${{ !cancelled() && github.repository_owner == 'hyperi-io' }}
+    runs-on: ${{ fromJSON(vars.HYPERCI_RUNNERS || '{"public":{"linux-x64":{"light":"ubuntu-24.04"} } }')[(github.event.pull_request.head.repo.fork || github.event.repository.visibility == 'public' || (github.repository_owner != 'hyperi-io' && !vars.HYPERCI_RUNNERS)) && 'public' || 'private']['linux-x64'].light }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

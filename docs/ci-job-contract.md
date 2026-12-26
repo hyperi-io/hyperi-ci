@@ -18,7 +18,7 @@ Each `<lang>-ci.yml` is a `workflow_call` reusable workflow with the same jobs, 
 | Job | needs | if | Purpose |
 |---|---|---|---|
 | `plan` | - | always | Decide whether this run is a release; emit gate outputs |
-| `commit-check` | - | push to main, `pull_request` or `merge_group` | Conventional-commit **landing gate**: fatal for what lands, advisory for branch commits on a PR. NOT `run-checks`-gated (next section) |
+| `commit-check` | - | push to main, `pull_request` or `merge_group` | Conventional-commit **landing gate**: fatal for what lands, advisory for branch commits on a PR. A PR from another repo also fails on a commit carrying `Release:`, `Publish:`, `Hotfix:`, `Allow-Feat:` or a breaking-change marker, because a squash merge copies it to main. The release waits for this job. NOT `run-checks`-gated (next section) |
 | `quality` | `[plan]` | `run-checks` | Lint / typecheck / security scan |
 | `test` | `[plan]` | `run-checks` | Tests at the plan's `test-tier`, named `Test (<tier>, <runner>)`; a full run passes `--tier full` |
 | `build` | `[plan, quality, test]` | `run-build` | Compile binaries / wheels / packages, stamp version, upload `dist/` |

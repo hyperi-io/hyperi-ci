@@ -32,8 +32,8 @@ inputs:
   node-version:
     description: Node.js version for the semantic-release runtime
     required: false
-    # hyperi-ci:pin runtimes.node
-    default: "24"
+    # hyperi-ci:pin runtimes.node-tagger
+    default: "26.13"
   project-dir:
     description: Directory semantic-release runs in, relative to the repo root
     required: false
@@ -42,10 +42,20 @@ inputs:
 runs:
   using: composite
   steps:
+    - name: Note the Node an earlier step set up
+      id: job-node
+      shell: bash
+      run: |
+        node=$(command -v node || true)
+        case "$node" in
+          "$RUNNER_TOOL_CACHE"/node/*) echo "dir=$(dirname "$node")" >> "$GITHUB_OUTPUT" ;;
+        esac
+
     - name: Set up Node.js
       uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
       with:
-        node-version: ${{ inputs.node-version }}
+        # The caret keeps a runner's cached Node older than the pin out.
+        node-version: ^${{ inputs.node-version }}
 
     - name: Install semantic-release + plugins (locked)
       shell: bash
@@ -53,6 +63,8 @@ runs:
       # npm ci installs the whole tree from the lock beside this file, which
       # scripts/relock-node-tools.py writes from versions.yaml.
       working-directory: ${{ runner.temp }}
+      env:
+        JOB_NODE: ${{ steps.job-node.outputs.dir }}
       run: |
         mkdir -p semantic-release
         cp "$GITHUB_ACTION_PATH/package.json" "$GITHUB_ACTION_PATH/package-lock.json" semantic-release/
@@ -60,9 +72,18 @@ runs:
         cp "$GITHUB_ACTION_PATH/first-release-notes.mjs" semantic-release/
         cd semantic-release
         npm ci --ignore-scripts --no-audit --no-fund
-        echo "$PWD/node_modules/.bin" >> "$GITHUB_PATH"
+        # Wrappers name the tagger's Node, and node_modules/.bin stays off PATH, so
+        # a later `npm publish` runs the project's node and npm.
+        mkdir -p bin
+        for script in node_modules/semantic-release/bin/semantic-release.js first-release-notes.mjs
+        do
+          tool="bin/$(basename "${script%.*}")"
+          printf '#!/bin/sh\nexec "%s" "%s" "$@"\n' "$(command -v node)" "$PWD/$script" > "$tool"
+          chmod +x "$tool"
+        done
+        if [ -n "$JOB_NODE" ]; then echo "$JOB_NODE" >> "$GITHUB_PATH"; fi
+        echo "$PWD/bin" >> "$GITHUB_PATH"
         echo "NODE_PATH=$PWD/node_modules" >> "$GITHUB_ENV"
-        echo "HYPERCI_FIRST_RELEASE_NOTES=$PWD/first-release-notes.mjs" >> "$GITHUB_ENV"
 
     - name: Provide the release config (central only, never the repo's)
       shell: bash

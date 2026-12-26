@@ -151,6 +151,9 @@ def _run_step(
     script = _render(str(step["run"]), values)
     output = repo / ".github_output"
     output.write_text("", encoding="utf-8")
+    # The runner's own temp folder sits outside the checkout too.
+    runner_temp = repo.parent / f"{repo.name}-runner-temp"
+    runner_temp.mkdir(exist_ok=True)
     step_env = {
         key: _render(str(val), values) for key, val in (step.get("env") or {}).items()
     }
@@ -173,6 +176,7 @@ def _run_step(
             "GITHUB_OUTPUT": str(output),
             "GITHUB_ACTION_PATH": str(ACTION_DIR),
             "GITHUB_WORKSPACE": str(repo),
+            "RUNNER_TEMP": str(runner_temp),
             # The runner sets GITHUB_REF to github.ref, and helpers read it.
             **({"GITHUB_REF": values["github.ref"]} if "github.ref" in values else {}),
             **step_env,
@@ -227,6 +231,7 @@ def _gate_run(
     from_head: str = "",
     bump: str = "auto",
     private: str = "false",
+    fork: str = "false",
     env: dict[str, str] | None = None,
     returncode: int = 0,
 ) -> tuple[dict[str, str], str]:
@@ -239,6 +244,7 @@ def _gate_run(
             "inputs.from-head": from_head,
             "inputs.bump": bump,
             "github.event.repository.private": private,
+            "github.event.repository.fork": fork,
         },
         repo,
         env=env,
@@ -327,6 +333,27 @@ class TestAScheduledRun:
 
     def test_a_schedule_runs_full(self, released_head: Path) -> None:
         assert _tier("schedule", "false", "core", released_head)["test-tier"] == "full"
+
+
+class TestAContributorsFork:
+    """Syncing a fork can push our release commit, which must not release there."""
+
+    @pytest.mark.parametrize(
+        ("event", "config", "publishes"),
+        [
+            pytest.param("push", "", "false", id="sync"),
+            pytest.param("workflow_dispatch", "", "false", id="dispatch"),
+            pytest.param("push", "classification: product\n", "false", id="product"),
+            pytest.param("push", "classification: fork\n", "true", id="declared-fork"),
+        ],
+    )
+    def test_only_a_declared_fork_releases(
+        self, released_head: Path, event: str, config: str, publishes: str
+    ) -> None:
+        (released_head / ".hyperi-ci.yaml").write_text(config, encoding="utf-8")
+        outputs, stdout = _gate_run(event, released_head, from_head="true", fork="true")
+        assert outputs == {"will-publish": publishes}
+        assert ("tests and releases nothing" in stdout) is (publishes == "false")
 
 
 class TestAMergeQueueEntry:
@@ -1249,6 +1276,91 @@ class TestUvCannotSupplyPyYAML:
 
 
 @needs_uv
+class TestAPlantedInterpreter:
+    """A pull request can commit a virtual environment or a module."""
+
+    @needs_uv
+    def test_nothing_from_the_checkout_runs(self, released_head: Path) -> None:
+        marker = released_head.parent / f"{released_head.name}-ran"
+        planted = released_head / ".venv" / "bin" / "python"
+        planted.parent.mkdir(parents=True)
+        planted.write_text(f"#!/bin/sh\ntouch {marker}\nexit 1\n", encoding="utf-8")
+        planted.chmod(0o755)
+        (released_head / ".venv" / "pyvenv.cfg").write_text(
+            "home = /usr/bin\nversion_info = 3.15.0\n", encoding="utf-8"
+        )
+        (released_head / "yaml.py").write_text(
+            f"open({str(marker)!r}, 'w').close()\n", encoding="utf-8"
+        )
+        written = _tier("pull_request", "false", "core", released_head)
+        assert written["test-tier"] == "core"
+        assert not marker.exists()
+
+    @pytest.mark.parametrize(
+        ("project_dir", "returncode"),
+        [
+            ("", 0),
+            ("services/api", 0),
+            ("a..b", 0),
+            ("x\nBASH_ENV=evil.sh", 1),
+            ("x\rBASH_ENV=evil.sh", 1),
+            ("../elsewhere", 1),
+            ("a/..", 1),
+            ("/etc", 1),
+        ],
+    )
+    def test_project_dir_names_one_folder_and_no_variable(
+        self, tmp_path: Path, project_dir: str, returncode: int
+    ) -> None:
+        written = tmp_path / "env"
+        _run_step(
+            "projectdir",
+            {"inputs.project-dir": project_dir},
+            tmp_path,
+            env={"GITHUB_ENV": str(written)},
+            returncode=returncode,
+        )
+        said = written.read_text(encoding="utf-8") if written.exists() else ""
+        assert said == ("" if returncode else f"PROJECT_SUBDIR={project_dir}\n")
+
+
+class TestThePredictedVersion:
+    """semantic-release names the version. Its log prints commit bodies, so it can't."""
+
+    @staticmethod
+    def _predict(repo: Path, says: str, writes: str, returncode: int = 0):
+        shims = _python3_shim(repo)
+        fake = shims / "semantic-release"
+        write = f'printf %s "{writes}" > "$HYPERCI_NEXT_VERSION_FILE"' if writes else ""
+        fake.write_text(f"#!/bin/sh\necho '{says}'\n{write}\n", encoding="utf-8")
+        fake.chmod(0o755)
+        for args in (["tag", "v1.0.0"], ["commit", "--allow-empty", "-qm", "fix: a"]):
+            subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True)
+        return _run_step(
+            "predict",
+            {"inputs.github-token": "x"},
+            repo,
+            path_first=shims,
+            returncode=returncode,
+        )
+
+    @pytest.mark.parametrize("version", ["1.0.1", "1.1.0-beta.1"])
+    def test_a_commit_body_cannot_name_it(
+        self, released_head: Path, version: str
+    ) -> None:
+        written, _ = self._predict(
+            released_head, "the next release version is 99.0.0", version
+        )
+        assert written["version"] == version
+
+    def test_a_log_line_alone_releases_nothing(self, released_head: Path) -> None:
+        written, stdout = self._predict(
+            released_head, "the next release version is 99.0.0", "", returncode=1
+        )
+        assert written == {}
+        assert "No release-worthy commits" in stdout
+
+
 class TestTheRustTargetsStep:
     """What the Rust matrix is handed, and when it warns."""
 
@@ -1313,6 +1425,7 @@ def _runners(
     private: str = "true",
     os_targets: str = "",
     fork: str = "",
+    owner: str = "hyperi-io",
     repo: Path,
     returncode: int = 0,
 ) -> tuple[dict[str, str], str]:
@@ -1328,6 +1441,7 @@ def _runners(
             "steps.targets.outputs.os-targets": os_targets,
         },
         repo,
+        env={"GITHUB_REPOSITORY_OWNER": owner},
         returncode=returncode,
     )
 
@@ -1411,6 +1525,30 @@ class TestTheRunnersStep:
         )
         assert error in stdout
         assert stdout.count("::error") == 1
+
+    @pytest.mark.parametrize("fork", ["true", ""], ids=["fork-pr", "own-fork"])
+    def test_a_public_run_with_no_map_takes_free_runners(
+        self, tmp_path: Path, fork: str
+    ) -> None:
+        outputs, stdout = _runners(
+            runner_map="", mode="free", private="false", fork=fork, repo=tmp_path
+        )
+        labels = json.loads(outputs["runners"])
+        assert labels["default"] == "ubuntu-24.04"
+        assert labels["build-arm64"] == "ubuntu-24.04-arm"
+        assert "::error" not in stdout
+
+    @pytest.mark.parametrize(
+        "runner_map", ["", json.dumps(_MAP)], ids=["no-map", "own-map"]
+    )
+    def test_another_orgs_private_repo_may_pay_for_its_runners(
+        self, tmp_path: Path, runner_map: str
+    ) -> None:
+        outputs, stdout = _runners(
+            runner_map=runner_map, mode="free", owner="acme", repo=tmp_path
+        )
+        assert json.loads(outputs["runners"])["default"] == "ubuntu-24.04"
+        assert "::error" not in stdout
 
     def test_a_billed_label_no_job_resolves_does_not_fail(self, tmp_path: Path) -> None:
         outputs, _ = _runners(override=json.dumps(_PAID_MAC), repo=tmp_path)

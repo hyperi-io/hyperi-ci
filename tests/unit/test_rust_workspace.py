@@ -13,6 +13,7 @@ import pytest
 
 from hyperi_ci.config import CIConfig
 from hyperi_ci.languages.rust import quality as rust_quality
+from hyperi_ci.languages.rust import release as rust_release
 from hyperi_ci.languages.rust import test as rust_test
 from hyperi_ci.languages.rust._manifest import (
     feature_resolver,
@@ -788,6 +789,34 @@ class TestWorkspacePublish:
         }
         names = [p["name"] for p in crates_io_packages(meta)]
         assert names == ["grippo", "grippo-macros"]
+
+    @pytest.mark.parametrize(
+        ("binary", "expected", "selection"),
+        [
+            pytest.param(
+                False, ["unset", "named", "tool"], ["--workspace"], id="libraries"
+            ),
+            pytest.param(
+                True, ["named", "tool"], ["-p", "named", "-p", "tool"], id="with-binary"
+            ),
+        ],
+    )
+    def test_beside_a_binary_only_a_named_registry_counts(
+        self, binary: bool, expected: list[str], selection: list[str]
+    ) -> None:
+        tool = _pkg("tool", ["crates-io"])
+        if binary:
+            tool["targets"] = [{"name": "tool", "kind": ["bin"]}]
+        meta = {"packages": [_pkg("unset"), _pkg("named", ["crates-io"]), tool]}
+        assert [p["name"] for p in rust_release.registry_crates(meta)] == expected
+        assert rust_release._selection(meta) == selection
+
+    def test_a_partial_rerun_beside_a_binary_names_what_is_left(self) -> None:
+        packages = [_pkg("harness", ["crates-io"]), _pkg("tool", ["crates-io"])]
+        args = workspace_publish_args(
+            packages, lambda name, _v: name == "harness", by_name=True
+        )
+        assert args == ["publish", "--allow-dirty", "--no-verify", "-p", "tool"]
 
     @pytest.mark.parametrize(
         ("on_registry", "expected"),

@@ -491,6 +491,7 @@ class TestMapProfiles:
         [
             pytest.param({}, None, False, id="no-map"),
             pytest.param({"HYPERCI_RUNNERS": "  "}, None, False, id="blank-map"),
+            pytest.param({"HYPERCI_RUNNER_MODE": "free"}, 0, False, id="fork-pr"),
             pytest.param({"HYPERCI_RUNNERS": "{nope"}, None, True, id="bad-json"),
             pytest.param(
                 {

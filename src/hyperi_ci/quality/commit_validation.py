@@ -19,8 +19,9 @@ from hyperi_ci.common import env_true, error, info, is_ci, success, warn
 from hyperi_ci.config import CIConfig
 from hyperi_ci.fork_version import check_fork
 from hyperi_ci.gh import gh_run
-from hyperi_ci.release_rules import default_type_bump
-from hyperi_ci.vocabulary import trailer_values
+from hyperi_ci.release_candidate import HOTFIX_TRAILER
+from hyperi_ci.release_rules import breaking_line, default_type_bump
+from hyperi_ci.vocabulary import LEGACY_TRAILER_KEY, TRAILER_KEY, trailer_values
 
 # Accepted message types only: which ones release is hyperi_ci.release_rules' call,
 # so `hotfix` / `sec` / `security` are valid but do not bump on their own.
@@ -66,6 +67,20 @@ _MAX_DESCRIPTION_LENGTH = 100
 # branch fails once the squash button rewrites it away (issue #131).
 _ALLOW_FEAT_TRAILER = "Allow-Feat"
 _TRUTHY_TRAILER = frozenset({"true", "1", "yes"})
+
+# Each starts a release or raises its version once a squash lands it on main.
+_RELEASE_TRAILERS = (
+    TRAILER_KEY,
+    LEGACY_TRAILER_KEY,
+    HOTFIX_TRAILER,
+    _ALLOW_FEAT_TRAILER,
+)
+# GitHub starts no run for a push whose message holds one of these.
+_SKIP_CI_RE = re.compile(
+    r"\[(?:skip ci|ci skip|no ci|skip actions|actions skip)\]"
+    r"|^skip-checks:\s*true",
+    re.IGNORECASE | re.MULTILINE,
+)
 
 _PR_API_TIMEOUT_SECONDS = 30
 
@@ -156,6 +171,13 @@ def validate_message(msg: str, *, suffix: str = "") -> ValidationResult:
             error_type="unknown_type",
         )
 
+    if description and subject[match.start(2) - 1] != " ":
+        return ValidationResult(
+            valid=False,
+            reason=f"'{commit_type}:' needs a space after the colon, or semantic-release ignores the commit",
+            error_type="no_space",
+        )
+
     if len(description) < _MIN_DESCRIPTION_LENGTH:
         return ValidationResult(
             valid=False,
@@ -190,8 +212,8 @@ def validate_message(msg: str, *, suffix: str = "") -> ValidationResult:
             error_type="uppercase_description",
         )
 
-    # Bump-discipline gates, kept because AI agents default to `feat:` and write
-    # `BREAKING CHANGE:` as prose, which semantic-release reads as a real major.
+    # Bump-discipline gates, kept because AI agents default to `feat:` and start
+    # a line with "breaking change:", which semantic-release reads as a real major.
     # An opt-in costs seconds; rolling back a wrong release costs tags and yanks.
     if commit_type == "feat" and not _feat_confirmed(msg):
         return ValidationResult(
@@ -209,14 +231,15 @@ def validate_message(msg: str, *, suffix: str = "") -> ValidationResult:
             error_type="feat_without_opt_in",
         )
 
-    if _has_breaking_change_marker(msg) and not env_true("HYPERCI_ALLOW_BREAKING"):
+    marker = breaking_line(msg)
+    if marker and not env_true("HYPERCI_ALLOW_BREAKING"):
         return ValidationResult(
             valid=False,
             reason=(
-                "Commit body contains `BREAKING CHANGE:` -- this triggers a "
-                "MAJOR bump even when written as documentation reference. "
-                "Rephrase as `breaking-change footer` or `breaking change "
-                "marker`. If a major bump IS intentional, set "
+                f"The body line {marker!r} triggers a MAJOR bump: any line "
+                "starting with `breaking change:` or `breaking-change:` does, "
+                "in any case. Start the line with another word, or "
+                "put the phrase in backticks. If a major bump IS intentional, set "
                 "HYPERCI_ALLOW_BREAKING=1 to confirm: "
                 "`HYPERCI_ALLOW_BREAKING=1 git commit ...`"
             ),
@@ -224,18 +247,6 @@ def validate_message(msg: str, *, suffix: str = "") -> ValidationResult:
         )
 
     return ValidationResult(valid=True, reason="", error_type="")
-
-
-_BREAKING_CHANGE_RE = re.compile(r"BREAKING[ \-]CHANGE:")
-
-
-def _has_breaking_change_marker(msg: str) -> bool:
-    """Return True when ``msg`` contains ``BREAKING CHANGE:`` or ``BREAKING-CHANGE:``.
-
-    Lowercase and colon-less forms pass. The match is unanchored because
-    semantic-release fires on the marker anywhere in the body, mid-line included.
-    """
-    return bool(_BREAKING_CHANGE_RE.search(msg))
 
 
 def format_type_list() -> str:
@@ -308,6 +319,7 @@ def run(
     - ``pull_request``: branch commits are advisory, since a squash may discard
       them. The line a squash lands is fatal: the PR title, or on a one-commit
       PR under GitHub's default ``COMMIT_OR_PR_TITLE``, that commit's message.
+      From another repo, a commit that would start a release is fatal too.
     - ``merge_group``: fatal; the queue's squash commit is what main becomes.
 
     ``local=True`` runs outside CI over ``<local_base>..HEAD``, fatal, as the
@@ -320,6 +332,47 @@ def run(
     rc, messages = _validate_range()
     if os.environ.get("GITHUB_EVENT_NAME", "") == "pull_request":
         rc = max(rc, _validate_squash_subject(messages))
+        if _from_another_repo():
+            rc = max(rc, _refuse_release_lines())
+    return rc
+
+
+def _from_another_repo() -> bool:
+    """Return True when the pull request's branch lives in a different repo."""
+    head = (event_payload().get("pull_request") or {}).get("head") or {}
+    if "repo" not in head:
+        return False
+    # GitHub sends null for a fork deleted since.
+    source = (head["repo"] or {}).get("full_name")
+    return source != os.environ.get("GITHUB_REPOSITORY", "")
+
+
+def _refuse_release_lines() -> int:
+    """Fail on a message that would release, or skip CI, once a squash lands it.
+
+    The range takes every commit, because ``classification: fork`` narrows it and
+    the pull request itself can declare that.
+    """
+    commits, resolved = commits_in_range()
+    if not resolved:
+        error("Could not read this pull request's commits, so it is not cleared.")
+        return 1
+    rc = 0
+    for commit_hash, message in commits:
+        found = [f"{key}:" for key in _RELEASE_TRAILERS if trailer_values(message, key)]
+        # A squash turns every subject but the first into a body line.
+        if breaking_line(f"squash\n{message}"):
+            found.append("BREAKING CHANGE:")
+        found += _SKIP_CI_RE.findall(message)
+        if not found:
+            continue
+        rc = 1
+        error(
+            f"[{commit_hash[:8]}] Remove {', '.join(f'`{item}`' for item in found)} "
+            "from this commit message. A squash merge copies it to main, where "
+            "it decides whether CI runs or a release starts, and only a "
+            "maintainer does that."
+        )
     return rc
 
 

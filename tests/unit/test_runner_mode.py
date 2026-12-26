@@ -52,10 +52,20 @@ def test_a_fork_pr_never_runs_self_hosted(payload: str) -> None:
 
 
 @pytest.mark.parametrize(
-    ("visibility", "fork", "line"),
+    ("visibility", "fork", "owner", "runners", "line"),
     [
-        pytest.param("private", "", "runner-mode=self-hosted\n", id="private"),
-        pytest.param("private", "true", "runner-mode=free\n", id="fork-pr"),
+        ("private", "", "hyperi-io", "", "runner-mode=self-hosted\n"),
+        ("private", "true", "hyperi-io", "", "runner-mode=free\n"),
+        ("private", "", "", "", "runner-mode=self-hosted\n"),
+        ("private", "", "acme", "", "runner-mode=free\n"),
+        ("private", "", "acme", "{}", "runner-mode=self-hosted\n"),
+    ],
+    ids=[
+        "private",
+        "fork-pr",
+        "owner-unknown",
+        "another-org-no-map",
+        "another-org-own-map",
     ],
 )
 def test_an_explicit_mode_no_longer_moves_the_pool(
@@ -63,6 +73,8 @@ def test_an_explicit_mode_no_longer_moves_the_pool(
     tmp_path: Path,
     visibility: str,
     fork: str,
+    owner: str,
+    runners: str,
     line: str,
 ) -> None:
     out = tmp_path / "out"
@@ -70,5 +82,7 @@ def test_an_explicit_mode_no_longer_moves_the_pool(
     monkeypatch.setenv("RUNNER_MODE", "free")
     monkeypatch.setenv("REPO_VISIBILITY", visibility)
     monkeypatch.setenv("FORK_PR", fork)
+    monkeypatch.setenv("GITHUB_REPOSITORY_OWNER", owner)
+    monkeypatch.setenv("RUNNERS", runners)
     runner_mode.run()
     assert out.read_text(encoding="utf-8") == line

@@ -143,6 +143,20 @@ jemalloc adds approximately 400-500 KB to a stripped release binary
 
 ---
 
+## Which crates go to crates.io
+
+A workspace with no default binary publishes every crate that leaves `publish` unset or names `crates-io`. One with a default `[[bin]]` counts as an application and publishes no crate, unless a manifest says otherwise:
+
+```toml
+[package]
+name = "cargo-thing"
+publish = ["crates-io"]
+```
+
+Those crates go to crates.io by name and the rest stay out. The binaries still go wherever `release.destinations.binaries` says. A `[[bin]]` with `required-features` doesn't count as a default binary.
+
+---
+
 ## The Build job's time limit
 
 The Build job stops at 135 minutes, per matrix leg. That is at least twice the longest successful build across the fleet (issue #262). A Tier 2 release can still outrun it. dfe-transform-elastic's PGO-only Build took 93 minutes on 2026-09-16. BOLT adds an instrument build, a second workload run and an optimise build on top.

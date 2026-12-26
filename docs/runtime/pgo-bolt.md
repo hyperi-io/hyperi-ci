@@ -31,7 +31,7 @@ RECEIVER_BIN="$1"
 [[ -x "$RECEIVER_BIN" ]] || { echo "usage: $0 <binary>" >&2; exit 1; }
 ```
 
-The workload runs twice, once per instrumented binary. It must stop by `PGO_WORKLOAD_DURATION_SECS`, and the wrapper kills it at that plus 600 seconds.
+The workload runs twice, once per instrumented binary. It must stop by `PGO_WORKLOAD_DURATION_SECS`, and the wrapper kills it at that plus 600 seconds. `workload_setup_cmd` has its own limit, `limits.pgo_setup_seconds` (3600).
 
 ```mermaid
 flowchart TB

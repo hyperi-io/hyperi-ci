@@ -26,6 +26,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from hyperi_ci.common import error, info, run_cmd, warn
+from hyperi_ci.config import limit
 from hyperi_ci.languages._build_common import elf_section_names
 from hyperi_ci.languages.rust import build_phase
 from hyperi_ci.languages.rust._jobs import log_peak_memory
@@ -771,23 +772,25 @@ def _run_cargo_pgo(
 # and run through a shell; a repo that can edit its config can already run code.
 _SHELL = ("/bin/sh", "-c")
 
-# Its own clock: building a load driver can outlast the profiling run.
-_WORKLOAD_SETUP_TIMEOUT_SECS = 3600
-
 
 def _run_workload_setup(setup_cmd: str, cwd: Path) -> int:
     """Run `pgo.workload_setup_cmd` once per target, before the workload clock."""
-    info(f"  $ {setup_cmd}  (workload setup, timeout={_WORKLOAD_SETUP_TIMEOUT_SECS}s)")
+    # Its own clock: building a load driver can outlast the profiling run.
+    seconds = limit("limits.pgo_setup_seconds")
+    info(f"  $ {setup_cmd}  (workload setup, timeout={seconds}s)")
     try:
         result = run_cmd(
             [*_SHELL, setup_cmd],
             check=False,
             cwd=cwd,
-            timeout=_WORKLOAD_SETUP_TIMEOUT_SECS,
+            timeout=seconds,
         )
         return result.returncode
     except subprocess.TimeoutExpired:
-        error(f"PGO workload setup exceeded {_WORKLOAD_SETUP_TIMEOUT_SECS}s")
+        error(
+            f"PGO workload setup exceeded {seconds}s. `limits.pgo_setup_seconds` "
+            "in .hyperi-ci.yaml raises it."
+        )
         return 1
 
 
