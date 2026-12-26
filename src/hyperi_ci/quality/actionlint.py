@@ -11,8 +11,8 @@ ShellCheck over each ``run:`` script when ShellCheck is on PATH. Only
 error-severity findings fail ``blocking`` mode: ShellCheck's info and style
 findings are surfaced as notices.
 
-Every label in the org runner map is passed as a known runner label, because
-actionlint's built-in list lags GitHub's images (it has no ``ubuntu-26.04``).
+actionlint's built-in list of runner labels lags GitHub's images, so the newer
+ones and every label in the org runner map are passed as known.
 """
 
 import re
@@ -30,6 +30,15 @@ from hyperi_ci.runner_sync import flatten, source_map
 from hyperi_ci.tools import missing_tool
 
 _CHECKS_URL = "https://github.com/rhysd/actionlint/blob/main/docs/checks.md"
+#: GitHub-hosted labels the pinned actionlint does not list. Source:
+#: https://github.com/actions/runner-images#available-images
+_HOSTED_LABELS = (
+    "ubuntu-26.04",
+    "ubuntu-26.04-arm",
+    "windows-11-vs2026-arm",
+    "xcode-27",
+    "xcode-27-xlarge",
+)
 _SHELLCHECK = re.compile(r"\b(SC\d+):(error|warning|info|style):")
 
 
@@ -73,11 +82,18 @@ def parse(stdout: str) -> list[fdg.Finding] | None:
 
 
 def known_labels(root: Path) -> list[str]:
-    """Return the runner map's labels plus any the repo's own actionlint config lists."""
+    """Return the labels actionlint must accept beyond its built-in list.
+
+    They are GitHub's newer ones, the runner map's, and any the repo's own
+    actionlint config lists.
+    """
     labels = {
-        value
-        for path, value in flatten(source_map()).items()
-        if isinstance(value, str) and not path.startswith("jobs.")
+        *_HOSTED_LABELS,
+        *(
+            value
+            for path, value in flatten(source_map()).items()
+            if isinstance(value, str) and not path.startswith("jobs.")
+        ),
     }
     for name in ("actionlint.yaml", "actionlint.yml"):
         own = root / ".github" / name

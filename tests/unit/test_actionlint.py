@@ -68,12 +68,20 @@ def test_parse_tells_no_findings_from_malformed_output(
     ("own", "label", "known"),
     [
         (None, "ubuntu-24.04-arm", True),
+        (None, "ubuntu-26.04", True),
         (None, "arc-native-8x16", True),
         (None, "my-box", False),
         ("self-hosted-runner:\n  labels: [my-box]\n", "my-box", True),
         ("{}\n", "ubuntu-24.04-arm", True),
     ],
-    ids=["map-github-label", "map-arc-label", "unknown", "repo-config", "empty-config"],
+    ids=[
+        "map-github-label",
+        "newer-github-label",
+        "map-arc-label",
+        "unknown",
+        "repo-config",
+        "empty-config",
+    ],
 )
 def test_known_labels(tmp_path: Path, own: str | None, label: str, known: bool) -> None:
     if own is not None:
