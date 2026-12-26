@@ -46,6 +46,7 @@ class _Npm:
     def __init__(self) -> None:
         self.calls: list[dict] = []
         self.rc = 0
+        self.fails_on = ""
 
     def run(self, cmd: list[str], *, check: bool, cwd: Path) -> object:
         manifest = json.loads((Path(cwd) / "package.json").read_text("utf-8"))
@@ -53,7 +54,8 @@ class _Npm:
         (Path(cwd) / "package-lock.json").write_text(
             json.dumps({"from": manifest}), "utf-8"
         )
-        return subprocess.CompletedProcess(cmd, self.rc, "", "")
+        rc = 1 if manifest["name"] == self.fails_on else self.rc
+        return subprocess.CompletedProcess(cmd, rc, "", "")
 
 
 @pytest.fixture
@@ -91,6 +93,13 @@ def test_a_plain_relock_writes_both_locks_and_the_tagger_manifest(
     )
     assert committed["name"] == "hyperi-ci-semantic-release"
     assert not relock.LOCKFILE.with_name("package.json").exists()
+
+
+def test_a_failed_lock_leaves_the_others_unwritten(npm: _Npm) -> None:
+    npm.fails_on = "hyperi-ci-semantic-release"
+    assert relock._relock_all(TODAY.date()) == 1
+    assert len(npm.calls) == 2
+    assert not relock.LOCKFILE.exists()
 
 
 def _registry(

@@ -1106,7 +1106,7 @@ def _runtime_drift(versions: dict, today: date) -> list[tuple[str, str]]:
         upstream = lookup()
         if upstream is None:
             out.append(("unchecked", f"{name}: {pinned} (COULD NOT CHECK {label})"))
-        elif str(upstream) == pinned:
+        elif f"{pinned}.".startswith(f"{upstream}."):
             out.append(("ok", f"{name}: {pinned} (matches {label})"))
         else:
             out.append(("drift", f"{name}: {pinned} but {label} is {upstream}"))

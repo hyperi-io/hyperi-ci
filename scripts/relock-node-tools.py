@@ -77,28 +77,39 @@ def _locks() -> dict[str, tuple[Path, Manifest, bool]]:
 
 
 def _relock_all(before: date, keys: set[str] | None = None) -> int:
-    """Relock every lock, or only those in ``keys``. Returns the first non-zero rc."""
-    for key, (lockfile, render, commit_manifest) in _locks().items():
-        if keys is not None and key not in keys:
-            continue
-        rc = _relock(before, lockfile, render, commit_manifest=commit_manifest)
-        if rc != 0:
-            return rc
-    return 0
+    """Relock every lock, or only those in ``keys``. Returns an exit code.
 
-
-def _relock(
-    before: date, lockfile: Path, render: Manifest, *, commit_manifest: bool
-) -> int:
-    """Resolve one pinned set with npm and write its lockfile. Returns exit code."""
+    Every lock resolves before the first is written, so a failure changes no file.
+    """
     npm = shutil.which("npm")
     if npm is None:
         error("npm is not on PATH")
         return 1
-    text = json.dumps(render(), indent=2) + "\n"
+    files: dict[Path, str] = {}
+    for key, (lockfile, render, commit_manifest) in _locks().items():
+        if keys is not None and key not in keys:
+            continue
+        manifest_text = json.dumps(render(), indent=2) + "\n"
+        lock = _resolve(npm, before, manifest_text)
+        if lock is None:
+            return 1
+        files[lockfile] = lock
+        if commit_manifest:
+            files[lockfile.with_name("package.json")] = manifest_text
+    for path, text in files.items():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8", newline="\n")
+        success(f"wrote {path}")
+    return 0
+
+
+def _resolve(npm: str, before: date, manifest_text: str) -> str | None:
+    """Return the lockfile npm resolves for one manifest, None when it fails."""
     with tempfile.TemporaryDirectory(prefix="hyperi-relock-") as tmp:
         work = Path(tmp)
-        (work / "package.json").write_text(text, encoding="utf-8", newline="\n")
+        (work / "package.json").write_text(
+            manifest_text, encoding="utf-8", newline="\n"
+        )
         # --before holds the TRANSITIVE tree to the same soak as the direct pins;
         # without it a dependency published this morning lands in the lock.
         # --engine-strict fails on a Node too old for a package. Without it npm
@@ -119,15 +130,8 @@ def _relock(
         )
         if result.returncode != 0:
             error(f"npm install --package-lock-only exited {result.returncode}")
-            return result.returncode
-        lockfile.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(work / "package-lock.json", lockfile)
-    if commit_manifest:
-        lockfile.with_name("package.json").write_text(
-            text, encoding="utf-8", newline="\n"
-        )
-    success(f"wrote {lockfile}")
-    return 0
+            return None
+        return (work / "package-lock.json").read_text(encoding="utf-8")
 
 
 def _auto_update(today: datetime) -> int:
