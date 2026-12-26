@@ -115,8 +115,10 @@ tools:
     version: 0.25.0
     npm: markdownlint-cli2
     lockfile: src/hyperi_ci/config/node-tools/package-lock.json
+  # Held on the major GitHub renders with (`watch:` says when to lift it).
   mermaid:
-    version: "12.1.0"
+    version: "12.4.1"
+    major: 12
     npm: mermaid
     lockfile: src/hyperi_ci/config/node-tools/package-lock.json
   # Not a tool: a floor under mermaid's tree, rendered as an npm `overrides`
@@ -603,6 +605,12 @@ watch:
       14.0.0 are built for preset 10. The composite runs @main, so no PR run
       catches a preset ahead of them.
     gate: "release-notes-generator and commit-analyzer both take preset 11 - then raise `major:`"
+  mermaid-13:
+    what: "lift mermaid past its `major: 12` hold"
+    blocked_by: >-
+      GitHub draws a page's diagrams with mermaid 12.4.1. A newer parser passes
+      a diagram GitHub cannot draw, and every PR run stays green.
+    gate: "the mermaidMarkdown script in viewscreen.githubusercontent.com/markdown/mermaid names a 13 release - then raise `major:`"
 
 # Language runtimes (default versions in workflow inputs)
 #
