@@ -62,7 +62,7 @@ jobs:
       group: linux-repo-${{ github.repository }}-${{ inputs.channel }}
       cancel-in-progress: false
     steps:
-      - uses: hyperi-io/hyperi-ci/.github/actions/setup-uv@main
+      - uses: hyperi-io/hyperi-ci/.github/actions/setup-uv@try/ci-bumps
         # Publish never checks out the repo, so its workdir is always empty.
         with:
           enable-cache: false

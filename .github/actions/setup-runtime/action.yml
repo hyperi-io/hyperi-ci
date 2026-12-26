@@ -61,7 +61,7 @@ runs:
         if command -v uv >/dev/null; then echo "found=true" >> "$GITHUB_OUTPUT"; else echo "found=false" >> "$GITHUB_OUTPUT"; fi
     - name: Install uv
       if: ${{ runner.environment != 'self-hosted' || steps.uv_probe.outputs.found != 'true' }}
-      uses: hyperi-io/hyperi-ci/.github/actions/setup-uv@main
+      uses: hyperi-io/hyperi-ci/.github/actions/setup-uv@try/ci-bumps
       with:
         enable-cache: ${{ inputs.enable-uv-cache }}
         save-cache: ${{ inputs.save-uv-cache }}

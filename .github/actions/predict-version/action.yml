@@ -171,7 +171,7 @@ runs:
       # A failed download must not fail Plan. The next step finds no uv and
       # falls back to python3, loudly.
       continue-on-error: true
-      uses: hyperi-io/hyperi-ci/.github/actions/setup-uv@main
+      uses: hyperi-io/hyperi-ci/.github/actions/setup-uv@try/ci-bumps
       with:
         enable-cache: false
 
@@ -349,7 +349,7 @@ runs:
       # version is resolved in plan (the build then stamps the correct value).
       # Forced bumps use the inline semver step below and skip semantic-release.
       if: ${{ steps.gate.outputs.will-publish == 'true' && steps.firstparent.outputs.first-parent != 'true' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.from-head == 'true' && inputs.bump == 'auto')) }}
-      uses: hyperi-io/hyperi-ci/.github/actions/setup-semantic-release@main
+      uses: hyperi-io/hyperi-ci/.github/actions/setup-semantic-release@try/ci-bumps
       with:
         project-dir: ${{ inputs.project-dir }}
 

@@ -181,7 +181,7 @@ jobs:
       - name: Install uv
         # Before the checkout, so setup-uv reads no repo `required-version`. The
         # workdir is empty by design, hence ignore-empty-workdir.
-        uses: hyperi-io/hyperi-ci/.github/actions/setup-uv@main
+        uses: hyperi-io/hyperi-ci/.github/actions/setup-uv@try/ci-bumps
         with:
           enable-cache: false
           ignore-empty-workdir: true
@@ -196,7 +196,7 @@ jobs:
 
       - name: Let a rehearsal install the hyperi-ci branch CLI
         if: contains(env.HYPERCI_INSTALL, 'git+https://github.com/hyperi-io/hyperi-ci')
-        uses: hyperi-io/hyperi-ci/.github/actions/cli-credentials@main
+        uses: hyperi-io/hyperi-ci/.github/actions/cli-credentials@try/ci-bumps
         with:
           client-id: ${{ vars.CI_TOOLS_APP_CLIENT_ID }}
           private-key: ${{ secrets.CI_TOOLS_APP_PRIVATE_KEY }}
@@ -295,7 +295,7 @@ jobs:
       - name: Install uv
         # Before the checkout, so setup-uv reads no repo `required-version`. The
         # workdir is empty by design, hence ignore-empty-workdir.
-        uses: hyperi-io/hyperi-ci/.github/actions/setup-uv@main
+        uses: hyperi-io/hyperi-ci/.github/actions/setup-uv@try/ci-bumps
         with:
           enable-cache: false
           ignore-empty-workdir: true
@@ -336,7 +336,7 @@ jobs:
 
       - name: Let a rehearsal install the hyperi-ci branch CLI
         if: contains(env.HYPERCI_INSTALL, 'git+https://github.com/hyperi-io/hyperi-ci')
-        uses: hyperi-io/hyperi-ci/.github/actions/cli-credentials@main
+        uses: hyperi-io/hyperi-ci/.github/actions/cli-credentials@try/ci-bumps
         with:
           client-id: ${{ vars.CI_TOOLS_APP_CLIENT_ID }}
           private-key: ${{ secrets.CI_TOOLS_APP_PRIVATE_KEY }}
@@ -460,7 +460,7 @@ jobs:
       - name: Install uv
         # Before the checkout, so setup-uv reads no repo `required-version`. The
         # workdir is empty by design, hence ignore-empty-workdir.
-        uses: hyperi-io/hyperi-ci/.github/actions/setup-uv@main
+        uses: hyperi-io/hyperi-ci/.github/actions/setup-uv@try/ci-bumps
         with:
           enable-cache: false
           ignore-empty-workdir: true
@@ -484,7 +484,7 @@ jobs:
 
       - name: Let a rehearsal install the hyperi-ci branch CLI
         if: contains(env.HYPERCI_INSTALL, 'git+https://github.com/hyperi-io/hyperi-ci')
-        uses: hyperi-io/hyperi-ci/.github/actions/cli-credentials@main
+        uses: hyperi-io/hyperi-ci/.github/actions/cli-credentials@try/ci-bumps
         with:
           client-id: ${{ vars.CI_TOOLS_APP_CLIENT_ID }}
           private-key: ${{ secrets.CI_TOOLS_APP_PRIVATE_KEY }}
@@ -514,7 +514,7 @@ jobs:
           ${{ inputs.will-publish == 'true'
               && inputs.tag == '' && inputs.fork != 'true' && inputs.candidate != 'true'
               && (github.event_name == 'push' || (inputs.from-head == 'true' && inputs.bump == 'auto')) }}
-        uses: hyperi-io/hyperi-ci/.github/actions/release-branch-guard@main
+        uses: hyperi-io/hyperi-ci/.github/actions/release-branch-guard@try/ci-bumps
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
           before: pushing the container image, so nothing was published
@@ -553,7 +553,7 @@ jobs:
       - name: Install uv
         # Before the checkout, so setup-uv reads no repo `required-version`. The
         # workdir is empty by design, hence ignore-empty-workdir.
-        uses: hyperi-io/hyperi-ci/.github/actions/setup-uv@main
+        uses: hyperi-io/hyperi-ci/.github/actions/setup-uv@try/ci-bumps
         with:
           enable-cache: false
           ignore-empty-workdir: true
@@ -607,7 +607,7 @@ jobs:
         # version, so the comparison would be a release against itself
         # (issues #186, #199).
         if: inputs.language == 'rust'
-        uses: hyperi-io/hyperi-ci/.github/actions/setup-rust-tools@main
+        uses: hyperi-io/hyperi-ci/.github/actions/setup-rust-tools@try/ci-bumps
 
       - name: Set up Node.js
         # No self-hosted skip: the org's publish runners carry no Node.
@@ -669,7 +669,7 @@ jobs:
       - name: Install uv
         # This job never checks out the repo, so the workdir is empty throughout,
         # hence ignore-empty-workdir.
-        uses: hyperi-io/hyperi-ci/.github/actions/setup-uv@main
+        uses: hyperi-io/hyperi-ci/.github/actions/setup-uv@try/ci-bumps
         with:
           enable-cache: false
           ignore-empty-workdir: true
@@ -729,7 +729,7 @@ jobs:
         # First, before anything that can fail: every later step, including the
         # failure notice, runs the HYPERCI_INSTALL uvx command, and hosted runners
         # ship no uv. The workdir is empty by design, hence ignore-empty-workdir.
-        uses: hyperi-io/hyperi-ci/.github/actions/setup-uv@main
+        uses: hyperi-io/hyperi-ci/.github/actions/setup-uv@try/ci-bumps
         with:
           enable-cache: false
           ignore-empty-workdir: true
@@ -857,7 +857,7 @@ jobs:
         # dispatch (release/retry HEAD letting semantic-release pick the
         # version from commits). Forced bumps, a fork and a candidate use tag-head instead.
         if: ${{ (github.event_name == 'push' || (inputs.from-head == 'true' && inputs.bump == 'auto')) && inputs.fork != 'true' && inputs.candidate != 'true' }}
-        uses: hyperi-io/hyperi-ci/.github/actions/setup-semantic-release@main
+        uses: hyperi-io/hyperi-ci/.github/actions/setup-semantic-release@try/ci-bumps
         with:
           project-dir: ${{ inputs.project-dir }}
 
@@ -888,7 +888,7 @@ jobs:
         if: >-
           ${{ inputs.tag == '' && inputs.fork != 'true' && inputs.candidate != 'true'
               && (github.event_name == 'push' || (inputs.from-head == 'true' && inputs.bump == 'auto')) }}
-        uses: hyperi-io/hyperi-ci/.github/actions/release-branch-guard@main
+        uses: hyperi-io/hyperi-ci/.github/actions/release-branch-guard@try/ci-bumps
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
           before: publishing charts, tagging or uploading anything

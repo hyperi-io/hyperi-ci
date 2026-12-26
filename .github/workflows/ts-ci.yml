@@ -192,7 +192,7 @@ jobs:
 
       - name: Predict version + derive gates
         id: predict
-        uses: hyperi-io/hyperi-ci/.github/actions/predict-version@main
+        uses: hyperi-io/hyperi-ci/.github/actions/predict-version@try/ci-bumps
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
           tag: ${{ inputs.tag }}
@@ -207,13 +207,13 @@ jobs:
 
       - name: Install uv (preflight)
         if: steps.predict.outputs.will-release == 'true'
-        uses: hyperi-io/hyperi-ci/.github/actions/setup-uv@main
+        uses: hyperi-io/hyperi-ci/.github/actions/setup-uv@try/ci-bumps
         with:
           enable-cache: false
 
       - name: Let a rehearsal install the hyperi-ci branch CLI
         if: contains(env.HYPERCI_INSTALL, 'git+https://github.com/hyperi-io/hyperi-ci')
-        uses: hyperi-io/hyperi-ci/.github/actions/cli-credentials@main
+        uses: hyperi-io/hyperi-ci/.github/actions/cli-credentials@try/ci-bumps
         with:
           client-id: ${{ vars.CI_TOOLS_APP_CLIENT_ID }}
           private-key: ${{ secrets.CI_TOOLS_APP_PRIVATE_KEY }}
@@ -285,12 +285,12 @@ jobs:
           # Keeps the job token away from the code this job runs (issue #402).
           persist-credentials: false
       - name: Install uv
-        uses: hyperi-io/hyperi-ci/.github/actions/setup-uv@main
+        uses: hyperi-io/hyperi-ci/.github/actions/setup-uv@try/ci-bumps
         with:
           enable-cache: false
       - name: Let a rehearsal install the hyperi-ci branch CLI
         if: contains(env.HYPERCI_INSTALL, 'git+https://github.com/hyperi-io/hyperi-ci')
-        uses: hyperi-io/hyperi-ci/.github/actions/cli-credentials@main
+        uses: hyperi-io/hyperi-ci/.github/actions/cli-credentials@try/ci-bumps
         with:
           client-id: ${{ vars.CI_TOOLS_APP_CLIENT_ID }}
           private-key: ${{ secrets.CI_TOOLS_APP_PRIVATE_KEY }}
@@ -327,13 +327,13 @@ jobs:
 
       - name: Let a rehearsal install the hyperi-ci branch CLI
         if: contains(env.HYPERCI_INSTALL, 'git+https://github.com/hyperi-io/hyperi-ci')
-        uses: hyperi-io/hyperi-ci/.github/actions/cli-credentials@main
+        uses: hyperi-io/hyperi-ci/.github/actions/cli-credentials@try/ci-bumps
         with:
           client-id: ${{ vars.CI_TOOLS_APP_CLIENT_ID }}
           private-key: ${{ secrets.CI_TOOLS_APP_PRIVATE_KEY }}
 
       - name: Setup runtime (uv + Python + native deps)
-        uses: hyperi-io/hyperi-ci/.github/actions/setup-runtime@main
+        uses: hyperi-io/hyperi-ci/.github/actions/setup-runtime@try/ci-bumps
         with:
           language: typescript
           hyperci-install: ${{ env.HYPERCI_INSTALL }}
@@ -345,7 +345,7 @@ jobs:
       - name: Setup osv-scanner
         # Malicious-package (MAL-*) scanner. It covers the OSSF malicious-packages
         # feed, which the CVE-only npm/pnpm/yarn audit does not.
-        uses: hyperi-io/hyperi-ci/.github/actions/setup-osv-scanner@main
+        uses: hyperi-io/hyperi-ci/.github/actions/setup-osv-scanner@try/ci-bumps
 
       - name: Deepen history for secret scan
         # gitleaks scans the branch git log, which a depth-1 checkout cuts to HEAD,
@@ -401,13 +401,13 @@ jobs:
 
       - name: Let a rehearsal install the hyperi-ci branch CLI
         if: contains(env.HYPERCI_INSTALL, 'git+https://github.com/hyperi-io/hyperi-ci')
-        uses: hyperi-io/hyperi-ci/.github/actions/cli-credentials@main
+        uses: hyperi-io/hyperi-ci/.github/actions/cli-credentials@try/ci-bumps
         with:
           client-id: ${{ vars.CI_TOOLS_APP_CLIENT_ID }}
           private-key: ${{ secrets.CI_TOOLS_APP_PRIVATE_KEY }}
 
       - name: Setup runtime (uv + Python + native deps)
-        uses: hyperi-io/hyperi-ci/.github/actions/setup-runtime@main
+        uses: hyperi-io/hyperi-ci/.github/actions/setup-runtime@try/ci-bumps
         with:
           language: typescript
           hyperci-install: ${{ env.HYPERCI_INSTALL }}
@@ -520,13 +520,13 @@ jobs:
 
       - name: Let a rehearsal install the hyperi-ci branch CLI
         if: contains(env.HYPERCI_INSTALL, 'git+https://github.com/hyperi-io/hyperi-ci')
-        uses: hyperi-io/hyperi-ci/.github/actions/cli-credentials@main
+        uses: hyperi-io/hyperi-ci/.github/actions/cli-credentials@try/ci-bumps
         with:
           client-id: ${{ vars.CI_TOOLS_APP_CLIENT_ID }}
           private-key: ${{ secrets.CI_TOOLS_APP_PRIVATE_KEY }}
 
       - name: Setup runtime (uv + Python + native deps)
-        uses: hyperi-io/hyperi-ci/.github/actions/setup-runtime@main
+        uses: hyperi-io/hyperi-ci/.github/actions/setup-runtime@try/ci-bumps
         with:
           language: typescript
           hyperci-install: ${{ env.HYPERCI_INSTALL }}
@@ -570,7 +570,7 @@ jobs:
       packages: write
       issues: write
       pull-requests: write
-    uses: hyperi-io/hyperi-ci/.github/workflows/_release-tail.yml@main
+    uses: hyperi-io/hyperi-ci/.github/workflows/_release-tail.yml@try/ci-bumps
     with:
       language: typescript
       node-version: ${{ inputs.node-version }}
@@ -613,14 +613,14 @@ jobs:
       # The CLI ships via uvx, which a bare runner lacks, so the gate would exit 127
       # on an otherwise green run.
       - name: Install uv
-        uses: hyperi-io/hyperi-ci/.github/actions/setup-uv@main
+        uses: hyperi-io/hyperi-ci/.github/actions/setup-uv@try/ci-bumps
         # Gate never checks out the repo, so its workdir is always empty.
         with:
           enable-cache: false
           ignore-empty-workdir: true
       - name: Let a rehearsal install the hyperi-ci branch CLI
         if: contains(env.HYPERCI_INSTALL, 'git+https://github.com/hyperi-io/hyperi-ci')
-        uses: hyperi-io/hyperi-ci/.github/actions/cli-credentials@main
+        uses: hyperi-io/hyperi-ci/.github/actions/cli-credentials@try/ci-bumps
         with:
           client-id: ${{ vars.CI_TOOLS_APP_CLIENT_ID }}
           private-key: ${{ secrets.CI_TOOLS_APP_PRIVATE_KEY }}
