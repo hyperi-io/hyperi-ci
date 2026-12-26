@@ -302,13 +302,22 @@ def test_a_first_baseline_requires_the_static_inventory(
         }
 
 
-def test_a_first_baseline_refuses_a_revision_with_a_baseline(
-    repo: Path, tmp_path: Path
+@pytest.mark.parametrize(
+    ("required", "first_baseline", "rc"),
+    [
+        pytest.param(["W1/a"], True, 1, id="has-a-baseline"),
+        pytest.param([], True, 0, id="header-only"),
+        pytest.param([], False, 1, id="header-only-without-the-flag"),
+    ],
+)
+def test_a_first_baseline_needs_a_tsv_with_no_rows(
+    repo: Path, tmp_path: Path, required: list[str], first_baseline: bool, rc: int
 ) -> None:
-    rev = _commit(repo, {"W1/a": 100.0}, ["W1/a"], inventory=["W1/a"])
+    rev = _commit(repo, {"W1/a": 100.0}, required, inventory=["W1/a"])
     out = tmp_path / "bundle"
     assert _build(repo, rev, rev, out) == 0
-    assert br.reuse(out, repeats=1, first_baseline=True) == (1, "")
+    got_rc, text = br.reuse(out, repeats=1, first_baseline=first_baseline)
+    assert (got_rc, bool(text)) == (rc, rc == 0)
 
 
 @pytest.mark.parametrize(
