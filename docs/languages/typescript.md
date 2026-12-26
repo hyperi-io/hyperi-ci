@@ -2,7 +2,7 @@
 
 ## Summary of Implementation
 
-Projects may use npm, yarn, or pnpm. The `packageManager` field in `package.json` is authoritative; Corepack enforces it, and hyperi-ci installs a pinned Corepack when Node has none (Node 25 and later). Hardcoding a single package manager in CI causes failures for projects that use a different one (e.g. `"packageManager": "yarn@1.22.0"`).
+Projects may use npm, yarn, or pnpm. The `packageManager` field in `package.json` is authoritative; Corepack enforces it. Hardcoding a single package manager in CI causes failures for projects that use a different one (e.g. `"packageManager": "yarn@1.22.0"`).
 
 ### Steps Taken
 

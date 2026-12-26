@@ -13,7 +13,6 @@ import subprocess
 from pathlib import Path
 
 from hyperi_ci.common import info, run_cmd, warn
-from hyperi_ci.versions import tool_npm, tool_version
 
 # turbo holds each task's output until the task ends when it detects CI, so a
 # cancelled or hung task leaves nothing in the log (issue #265).
@@ -38,58 +37,21 @@ def _run_corepack_enable(*args: str) -> subprocess.CompletedProcess[str]:
     return run_cmd(["corepack", "enable", *args], check=False, capture=True)
 
 
-def _install_corepack(user_dir: Path) -> bool:
-    """Install the versions.yaml Corepack into ``user_dir`` and put it on PATH.
-
-    Node ships no Corepack from version 25. The npm package carries the yarn and
-    pnpm shims itself, so it needs no ``corepack enable``.
-
-    Args:
-        user_dir: The ``bin`` directory of the npm prefix to install under.
-
-    Returns:
-        True if the package installed.
-
-    """
-    npm = shutil.which("npm")
-    if npm is None:
-        warn("neither corepack nor npm is on PATH")
-        return False
-
-    package = f"{tool_npm('corepack')}@{tool_version('corepack')}"
-    info(f"  this Node has no corepack -- installing {package}")
-    user_dir.mkdir(parents=True, exist_ok=True)
-    install = [npm, "install", "--global", "--prefix", str(user_dir.parent)]
-    # Run from user_dir: a project's .npmrc must not choose the registry.
-    cp = run_cmd(
-        [*install, "--ignore-scripts", "--no-audit", "--no-fund", package],
-        check=False,
-        capture=True,
-        cwd=user_dir,
-    )
-    if cp.returncode != 0:
-        warn(f"npm could not install {package}: {(cp.stderr or '').strip()}")
-        return False
-    os.environ["PATH"] = str(user_dir) + os.pathsep + os.environ.get("PATH", "")
-    return True
-
-
 def _corepack_enable() -> bool:
     """Enable Corepack, into ``~/.corepack/bin`` when Node's bin is read-only.
 
     Corepack writes its shims beside its own binary, which a runner image often
     installs root-owned, so a read-only directory goes straight to the user
-    directory. That directory is added to PATH. A Node without Corepack gets the
-    pinned one there.
+    directory. That directory is added to PATH.
 
     Returns:
         True if corepack was enabled successfully.
 
     """
-    user_dir = Path.home() / ".corepack" / "bin"
     corepack = shutil.which("corepack")
     if not corepack:
-        return _install_corepack(user_dir)
+        warn("corepack not found on PATH")
+        return False
 
     node_bin = Path(corepack).parent
     if os.access(node_bin, os.W_OK):
@@ -102,6 +64,7 @@ def _corepack_enable() -> bool:
     else:
         info(f"  {node_bin} is read-only -- enabling corepack in the user directory")
 
+    user_dir = Path.home() / ".corepack" / "bin"
     user_dir.mkdir(parents=True, exist_ok=True)
     cp = _run_corepack_enable("--install-directory", str(user_dir))
     if cp.returncode == 0:
