@@ -61,6 +61,24 @@ def _released(workspace: Path) -> bool:
     return bool(listing.stdout.strip())
 
 
+def _releases_off(workspace: Path) -> int:
+    try:
+        from hyperi_ci.project_config import releases_off
+
+        source = releases_off(workspace)
+    except Exception as exc:
+        print(f"::warning title=release.enabled::could not be read ({exc})")
+        return 0
+    if not source:
+        return 0
+    print(
+        f"::error title=release.enabled::{source} sets release.enabled (or the older "
+        "publish.enabled) to false, and this run asks for a release. Nothing is "
+        "tagged or published. Remove the setting to release this repo."
+    )
+    return 1
+
+
 def run() -> int:
     """Check the declared classification and say whether this run may publish."""
     workspace = Path(os.environ.get("GITHUB_WORKSPACE") or ".") / os.environ.get(
@@ -71,10 +89,8 @@ def run() -> int:
     try:
         _load_package()
         from hyperi_ci.classification import publish_refusal, resolve_checkout
-        from hyperi_ci.project_config import setting
 
         resolution, unreadable = resolve_checkout(workspace)
-        enabled, source = setting(workspace, "release.enabled")
     except ValueError as exc:
         print(f"::error title={_TITLE}::{exc} Nothing is tagged or published.")
         return 1
@@ -104,14 +120,7 @@ def run() -> int:
             "if this repo should publish."
         )
         return 1
-    if enabled is False:
-        print(
-            f"::error title=release.enabled::{source} sets release.enabled: false, "
-            "and this run asks for a release. Nothing is tagged or published. "
-            "Remove the setting to release this repo."
-        )
-        return 1
-    return 0
+    return _releases_off(workspace)
 
 
 if __name__ == "__main__":
