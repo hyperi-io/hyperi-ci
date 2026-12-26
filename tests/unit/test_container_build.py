@@ -132,6 +132,24 @@ class TestPushByDigest:
         assert [cmd[i + 1] for i, a in enumerate(cmd) if a == "--annotation"] == want
 
 
+def test_build_contexts_are_named_flags_before_the_context() -> None:
+    cmd = buildx_command(
+        dockerfile_path=Path("Dockerfile"),
+        tags=[],
+        platforms=["linux/arm64"],
+        labels={},
+        push=False,
+        build_contexts={"b:1": "docker-image://m/b:1", "a:1": "docker-image://m/a:1"},
+    )
+    assert cmd[-5:] == [
+        "--build-context",
+        "a:1=docker-image://m/a:1",
+        "--build-context",
+        "b:1=docker-image://m/b:1",
+        ".",
+    ]
+
+
 class TestPushedDigest:
     DIGEST = "sha256:" + "a" * 64
 
