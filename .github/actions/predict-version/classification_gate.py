@@ -1,15 +1,18 @@
 #!/usr/bin/env python3
 # Project:   HyperI CI
 # File:      .github/actions/predict-version/classification_gate.py
-# Purpose:   Refuse a publish the repo's declared classification forbids
+# Purpose:   Refuse a publish the repo's classification or config forbids
 #
 # License:   BUSL-1.1 - HYPERI PTY LIMITED
 # Copyright: (c) 2026 HYPERI PTY LIMITED
-"""Exit 1 when the declared classification forbids publishing, 3 on a contributor's fork.
+"""Exit 1 when the repo's own settings forbid publishing, 3 on a contributor's fork.
 
 The gate step runs this before it writes ``will-publish=true``, so a refusal
 fails Plan and nothing is tagged, pushed or uploaded. The decision lives in
 ``src/hyperi_ci/classification.py``, loaded by path like ``fork_version.py``.
+
+``release.enabled: false`` refuses a run that asks for a release, because the
+tag and the container push read no such switch of their own.
 
 ``REPO_FORK`` carries ``github.event.repository.fork``. A fork that doesn't
 declare ``classification: fork`` is a contributor's copy. Syncing it can push a
@@ -68,8 +71,10 @@ def run() -> int:
     try:
         _load_package()
         from hyperi_ci.classification import publish_refusal, resolve_checkout
+        from hyperi_ci.project_config import setting
 
         resolution, unreadable = resolve_checkout(workspace)
+        enabled, source = setting(workspace, "release.enabled")
     except ValueError as exc:
         print(f"::error title={_TITLE}::{exc} Nothing is tagged or published.")
         return 1
@@ -97,6 +102,13 @@ def run() -> int:
             f"::error title={_TITLE}::{refusal}. Nothing is tagged or published. "
             "Change the declaration in .hyperi-ci.yaml or .hyperi-classification "
             "if this repo should publish."
+        )
+        return 1
+    if enabled is False:
+        print(
+            f"::error title=release.enabled::{source} sets release.enabled: false, "
+            "and this run asks for a release. Nothing is tagged or published. "
+            "Remove the setting to release this repo."
         )
         return 1
     return 0

@@ -94,3 +94,31 @@ class TestPrivateProduct:
 
     def test_public_product_publishes(self, product_repo: Path) -> None:
         assert _gate(product_repo, private=False).returncode == 0
+
+
+@pytest.mark.parametrize(
+    ("config", "rc"),
+    [
+        ("release:\n  enabled: false\n", 1),
+        ("publish:\n  enabled: false\n", 1),
+        ("release:\n  enabled: true\n", 0),
+        ("release:\n  channel: beta\n", 0),
+    ],
+    ids=["off", "off-older-spelling", "on", "unset"],
+)
+def test_release_enabled_false_refuses_a_release_run(
+    product_repo: Path, config: str, rc: int
+) -> None:
+    (product_repo / ".hyperi-ci.yaml").write_text(
+        f"classification: product\n{config}", encoding="utf-8"
+    )
+    result = _gate(product_repo)
+    assert result.returncode == rc
+    assert ("sets release.enabled: false" in result.stdout) is bool(rc)
+
+
+def test_a_fork_with_releases_off_still_validates(product_repo: Path) -> None:
+    (product_repo / ".hyperi-ci.yaml").write_text(
+        "classification: product\nrelease:\n  enabled: false\n", encoding="utf-8"
+    )
+    assert _gate(product_repo, fork=True).returncode == 3
