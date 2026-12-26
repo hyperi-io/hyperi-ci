@@ -9,6 +9,9 @@
 from datetime import UTC, datetime
 
 _OCI_KEY_PREFIX = "org.opencontainers.image."
+_VENDOR = "HYPERI PTY LIMITED"
+# A fork belongs to its upstream, and general OSS ships under neutral branding.
+_UNBRANDED = frozenset({"fork", "general-oss"})
 
 
 def oci_created() -> str:
@@ -22,8 +25,9 @@ def build_oci_labels(
     revision: str,
     version: str,
     title: str,
+    licenses: str,
+    classification: str,
     description: str = "",
-    licenses: str = "BUSL-1.1",
     optimized: bool = True,
     created: str | None = None,
 ) -> dict[str, str]:
@@ -34,8 +38,10 @@ def build_oci_labels(
         revision: Git commit SHA or ref.
         version: Semantic version string.
         title: Human-readable image title.
+        licenses: SPDX licence id for the image.
+        classification: The repo's effective category. ``fork`` and
+            ``general-oss`` images carry no vendor label.
         description: Optional image description.
-        licenses: SPDX licence id for the image (defaults to BUSL-1.1).
         optimized: Whether the build ran its optimisation stage. False stamps
                    ``io.hyperi.optimized=false``, so an image cut for a fast
                    deploy-and-test loop can be told apart from a full release
@@ -58,11 +64,13 @@ def build_oci_labels(
         "org.opencontainers.image.created": created,
         "org.opencontainers.image.title": title,
         "org.opencontainers.image.description": description,
-        "org.opencontainers.image.vendor": "HYPERI PTY LIMITED",
         "org.opencontainers.image.licenses": licenses,
         "io.hyperi.profile": "production",
         "io.hyperi.optimized": "true" if optimized else "false",
     }
+
+    if classification not in _UNBRANDED:
+        labels["org.opencontainers.image.vendor"] = _VENDOR
 
     return labels
 

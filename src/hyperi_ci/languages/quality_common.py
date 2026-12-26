@@ -40,7 +40,12 @@ from hyperi_ci.common import (
     warn,
 )
 from hyperi_ci.config import CIConfig, packaged_default
-from hyperi_ci.tools import installed_version, missing_tool, warn_on_pin_drift
+from hyperi_ci.tools import (
+    installed_version,
+    missing_tool,
+    note_not_run,
+    warn_on_pin_drift,
+)
 from hyperi_ci.versions import runtime_version
 
 # Directory names never scanned as Python source, beside the handler's own
@@ -386,11 +391,14 @@ def resolve_tool_mode(
 
     """
     if is_skipped(tool):
+        note_not_run(tool, turned_off=True)
         return "disabled"
     key = f"quality.{language}.{tool}" if language else f"quality.{tool}"
     mode, reason = checked_mode(key, config.get(key, default), default)
     note_gate_downgrade(key, mode, reason)
     resolved = apply_strict(mode)
+    if resolved == "disabled":
+        note_not_run(tool, turned_off=True)
     ceiling = _MODE_CEILING.get()
     # A security gate is only ever relaxed with a reason, which a ceiling cannot give.
     if (
@@ -429,9 +437,8 @@ def resolve_tool_cmd(
 
     A pinned ``spec`` (exact ``==`` version) wins over PATH whenever uv can
     install it, as a same-named PATH tool at another version would make
-    `hyperi-ci check` differ from CI. An unpinned ``spec`` (ruff, pytest, the
-    project's own dependencies) keeps PATH first, falling back to `uv run`
-    because project tools live in the project's .venv.
+    `hyperi-ci check` differ from CI. An unpinned ``spec`` keeps PATH first,
+    falling back to `uv run` with every extra, as `install-deps` syncs them.
 
     Args:
         cmd: Command and arguments.
@@ -466,7 +473,7 @@ def resolve_tool_cmd(
 
     if pinned and wants_uv_form and uv:
         if via == "uv-with":
-            return ["uv", "run", "--with", spec, "--", *cmd]
+            return ["uv", "run", "--all-extras", "--with", spec, "--", *cmd]
         return [*uvx, *cmd]
 
     if shutil.which(cmd[0]):
@@ -480,10 +487,10 @@ def resolve_tool_cmd(
         return cmd
     if uv:
         if via == "uv-with":
-            return ["uv", "run", "--with", spec, "--", *cmd]
+            return ["uv", "run", "--all-extras", "--with", spec, "--", *cmd]
         if via == "uvx":
             return [*uvx, *cmd]
-        return ["uv", "run", *cmd]
+        return ["uv", "run", "--all-extras", *cmd]
     return cmd
 
 
@@ -687,6 +694,7 @@ def run_gate_tool(
             error(f"  {tool_name}: could not start (required)")
             emit_tool_output(tool_name, result.stderr)
             return False
+        note_not_run(tool_name)
         warn(f"  {tool_name}: could not start, so it checked nothing")
         emit_tool_output(tool_name, result.stderr, cap=WARN_OUTPUT_CAP)
         return True

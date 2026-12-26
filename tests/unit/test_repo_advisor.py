@@ -376,6 +376,36 @@ def test_unknown_language_uses_plain_default(
     assert cmd[-1].endswith("hyperi.alint.yml")
 
 
+@pytest.mark.parametrize("language", ["python", "none"])
+@pytest.mark.parametrize("nested", [True, False])
+def test_whole_repo_rules_are_off_below_the_repo_root(
+    tmp_path: Path, nested: bool, language: str
+) -> None:
+    (tmp_path / ".git").mkdir()
+    project = tmp_path / "scenarios" / "app" if nested else tmp_path
+    project.mkdir(parents=True, exist_ok=True)
+    layer = repo_advisor._override_layer(language, project)
+    assert ("oss-readme-exists" in (layer or "")) is nested
+    assert (layer is None) is (language == "none" and not nested)
+
+
+@pytest.mark.skipif(shutil.which("alint") is None, reason="alint not installed")
+def test_subproject_is_not_asked_for_a_readme_with_real_alint(
+    tmp_path: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    (tmp_path / ".git").mkdir()
+    project = tmp_path / "app"
+    project.mkdir()
+    (project / "pyproject.toml").write_text(
+        '[project]\nname = "app"\n', encoding="utf-8"
+    )
+    assert repo_advisor.run(_cfg("auto"), project, language="python") == 0
+    out = capfd.readouterr().out
+    assert "python-has-lockfile" in out
+    for rule in repo_advisor._WHOLE_REPO_RULES:
+        assert rule not in out
+
+
 def test_repo_config_wins_even_with_language(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

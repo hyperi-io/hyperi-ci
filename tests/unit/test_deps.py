@@ -1209,6 +1209,13 @@ class TestEnrichmentWithoutLock:
     remove the lock so it does.
     """
 
+    @pytest.fixture(autouse=True)
+    def _own_cargo_home(
+        self, tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """`cargo metadata` waits on the package-cache lock any other cargo holds."""
+        monkeypatch.setenv("CARGO_HOME", str(tmp_path_factory.mktemp("cargo-home")))
+
     def test_failing_tool_degrades_silently_to_an_empty_map(
         self, tmp_path: Path
     ) -> None:

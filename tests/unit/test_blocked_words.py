@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pytest
 
+from hyperi_ci.ci_env import CI_ENV_VARS
 from hyperi_ci.config import load_config
 from hyperi_ci.quality import blocked_words as bw
 from tests.git_helpers import commit, git, init_repo
@@ -66,11 +67,27 @@ def test_scan_files_leaves_out_excluded_paths(
     assert bw.scan_files(bw.parse_words(WORDS), repo, excluded) == expected
 
 
-def _pr_event(tmp_path: Path, base: str, title: str, body: str) -> Path:
+PRIVATE = {"private": True}
+
+
+def _pr_event(
+    tmp_path: Path,
+    base: str,
+    title: str,
+    body: str,
+    repository: dict | None = PRIVATE,
+) -> Path:
     payload = tmp_path / "event.json"
     payload.write_text(
         json.dumps(
-            {"pull_request": {"base": {"sha": base}, "title": title, "body": body}}
+            {
+                "pull_request": {
+                    "base": {"sha": base},
+                    "title": title,
+                    "body": body,
+                },
+                "repository": repository,
+            }
         ),
         encoding="utf-8",
     )
@@ -201,3 +218,53 @@ def test_run_honours_ignore_entries(
 
     assert bw.run(load_config(reload=True, project_dir=repo), root=repo) == rc
     assert shown in "\n".join(lines)
+
+
+@pytest.mark.parametrize(
+    ("ci", "repository", "places_shown"),
+    [
+        pytest.param(True, {"private": False}, False, id="public"),
+        pytest.param(True, None, False, id="payload-without-a-repo"),
+        pytest.param(True, {}, False, id="visibility-missing"),
+        pytest.param(True, PRIVATE, True, id="private"),
+        pytest.param(False, {"private": False}, True, id="local"),
+    ],
+)
+@pytest.mark.parametrize("mode", ["blocking", "warn"])
+def test_run_leaves_places_out_of_a_public_log(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    mode: str,
+    ci: bool,
+    repository: dict | None,
+    places_shown: bool,
+) -> None:
+    repo = init_repo(tmp_path / "repo")
+    base = commit(repo, "chore: base")
+    (repo / "notes.txt").write_text("a\nacmecorp\n", encoding="utf-8")
+    (repo / ".hyperi-ci.yaml").write_text(
+        f"quality:\n  blocked_words:\n    mode: {mode}\n    reason: test\n",
+        encoding="utf-8",
+    )
+    git(repo, "add", ".")
+    git(repo, "commit", "-q", "-m", "fix: for globex")
+    sha = git(repo, "rev-parse", "HEAD")[:8]
+    event = _pr_event(tmp_path, base, "Initech fix", "see globex", repository)
+    monkeypatch.chdir(repo)
+    for name in CI_ENV_VARS:
+        monkeypatch.delenv(name, raising=False)
+    if ci:
+        monkeypatch.setenv("CI", "true")
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "pull_request")
+    monkeypatch.setenv("GITHUB_EVENT_PATH", str(event))
+    monkeypatch.setenv(bw.ENV_VAR, WORDS)
+    lines: list[str] = []
+    for name in ("info", "success", "warn", "error"):
+        monkeypatch.setattr(bw, name, lines.append)
+
+    rc = bw.run(load_config(reload=True, project_dir=repo), root=repo)
+    assert rc == (1 if mode == "blocking" else 0)
+    shown = "\n".join(lines)
+    for hit in ("notes.txt:2", f"commit {sha}", "PR title names", "PR body names"):
+        assert (hit in shown) is places_shown
+    assert "4 place(s)" in shown

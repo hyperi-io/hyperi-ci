@@ -44,7 +44,7 @@ inputs:
   hyperci-install:
     description: How to invoke the hyperi-ci CLI
     required: false
-    default: "uvx --no-cache --refresh --exclude-newer P7D --exclude-newer-package hyperi-ci=P0D --exclude-newer-package scalo=P0D hyperi-ci"
+    default: "uvx --no-cache --refresh --exclude-newer P7D --exclude-newer-package hyperi-ci=P0D --exclude-newer-package scalo=P0D --exclude-newer-package grippo=P0D hyperi-ci"
   project-dir:
     description: The project's directory inside the repo, whose config names the native deps. Empty (default) is the repo root.
     required: false

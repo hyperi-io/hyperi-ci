@@ -41,6 +41,7 @@ from hyperi_ci.config import CIConfig
 from hyperi_ci.crate_shape import maturin_pyproject
 from hyperi_ci.languages.python.parallel import parallel_args
 from hyperi_ci.languages.rust import cpu_floor
+from hyperi_ci.languages.rust._manifest import stamp_path_pins
 from hyperi_ci.memwatch import MemoryWatch, WatchSettings
 from hyperi_ci.stamp import (
     STAMPED_ENV,
@@ -569,7 +570,8 @@ def stamp(config: CIConfig, root: Path, version: str) -> None:
     """Stamp ``version`` into each binding's Cargo.toml and any static pyproject version.
 
     A binding's Cargo.toml sits outside the root workspace, so the root stamp
-    never reaches it, and maturin takes the wheel version from it.
+    never reaches it, and maturin takes the wheel version from it. Its pins on
+    the crates the root stamp versions follow, see ``stamp_path_pins``.
 
     Raises:
         StampError: The bindings list is unreadable, or a version survives the stamp.
@@ -586,6 +588,8 @@ def stamp(config: CIConfig, root: Path, version: str) -> None:
                     continue
                 text = manifest.read_text(encoding="utf-8")
                 stamped = replace_toml_table_version(text, table, version)
+                if name == "Cargo.toml":
+                    stamped = stamp_path_pins(stamped, binding.path, root, version)
                 if stamped != text:
                     manifest.write_text(stamped, encoding="utf-8", newline="\n")
                     info(f"Stamped {manifest.relative_to(root).as_posix()}: {version}")

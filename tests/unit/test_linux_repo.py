@@ -9,11 +9,16 @@ import base64
 import gzip
 import hashlib
 import io
+import json
+import shutil
+import subprocess
 import tarfile
+import tempfile
 from pathlib import Path
 
 import pytest
 
+from hyperi_ci import common, linux_repo
 from hyperi_ci.common import run_cmd
 from hyperi_ci.linux_repo import (
     ALPINE_KEY,
@@ -31,6 +36,7 @@ from hyperi_ci.linux_repo import (
     publish,
     signing_key,
 )
+from hyperi_ci.release import binaries
 
 TARGET = Target("app", "release", 10, "app-release", "kv/ci/app/package-signing")
 
@@ -271,6 +277,34 @@ def test_alpine_key_ships_as_a_public_key() -> None:
     )
 
 
+@pytest.mark.parametrize("index_there", [True, False])
+def test_a_dropped_pin_is_an_error_only_when_the_fallback_fails(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, index_there: bool
+) -> None:
+    errors: list[str] = []
+
+    def curl(url: str, dest: Path, **_kw: object) -> subprocess.CompletedProcess:
+        found = index_there and url.endswith("/APKINDEX.tar.gz")
+        if found:
+            dest.write_bytes(b"index")
+        return subprocess.CompletedProcess(["curl"], 0 if found else 22, "", "")
+
+    def unsigned(*_a: object) -> dict[str, str]:
+        raise RepoError("reached the index")
+
+    monkeypatch.setattr(linux_repo.platform, "machine", lambda: "x86_64")
+    monkeypatch.setattr(common, "curl_fetch", curl)
+    monkeypatch.setattr(common, "error", errors.append)
+    monkeypatch.setattr(linux_repo, "apk_index_entry", unsigned)
+
+    fault = "reached the index" if index_there else "could not download"
+    with pytest.raises(RepoError, match=fault):
+        linux_repo.fetch_apk_tool(tmp_path)
+
+    failed = [] if index_there else ["Failed to download APKINDEX (curl exit 22)"]
+    assert errors == failed
+
+
 PRIMARY = "sec:u:255:22:AAAA:1:::u:::scSC:::{serial}:::ed25519:::0:\nfpr:::::::::PRIMARYFPR:\n"
 SIGN_SUB = "ssb:u:255:22:BBBB:1::::::s:::+:::ed25519::\nfpr:::::::::SUBFPR:\n"
 ENC_SUB = "ssb:u:255:18:CCCC:1::::::e:::+:::cv25519::\nfpr:::::::::ENCFPR:\n"
@@ -291,38 +325,158 @@ def test_signing_key_skips_a_stripped_primary(listing: str, chosen: str | None) 
 
 
 _TARBALL = b"agent tarball"
-_DIGEST = hashlib.sha256(_TARBALL).hexdigest()
+_DIGESTS = {
+    "SHA256SUMS": hashlib.sha256(_TARBALL).hexdigest(),
+    "SHA384SUMS": hashlib.sha384(_TARBALL).hexdigest(),
+}
 
 
+@pytest.mark.parametrize("name", _DIGESTS)
 @pytest.mark.parametrize(
     ("listing", "checked", "fault"),
     [
-        (f"{_DIGEST}  agent.tar.gz\n", 1, None),
-        (f"{_DIGEST} *agent.tar.gz\n\n{_DIGEST}  sub/agent.tar.gz\n", 2, None),
-        (f"{'0' * 64}  agent.tar.gz\n", 0, "does not match"),
-        (f"{_DIGEST}  gone.tar.gz\n", 0, "does not hold"),
-        (f"{_DIGEST}  ../agent.tar.gz\n", 0, "outside its directory"),
-        (f"{_DIGEST}agent.tar.gz\n", 0, "line 1 is not"),
-        (f"{_DIGEST.upper()}  agent.tar.gz\n", 0, "line 1 is not"),
-        ("\n", 0, "lists no files"),
+        ("{good}  agent.tar.gz\n", 1, None),
+        ("{good} *agent.tar.gz\n\n{good}  sub/agent.tar.gz\n", 2, None),
+        ("{zeros}  agent.tar.gz\n", 0, "does not match its {name} entry"),
+        ("{good}  gone.tar.gz\n", 0, "{name} names .* does not hold"),
+        ("{good}  ../agent.tar.gz\n", 0, "outside its directory"),
+        ("{good}agent.tar.gz\n", 0, "{name} line 1 is not"),
+        ("{upper}  agent.tar.gz\n", 0, "line 1 is not"),
+        ("{other}  agent.tar.gz\n", 0, "line 1 is not"),
+        ("\n", 0, "{name} lists no files"),
     ],
 )
 def test_check_sums(
-    tmp_path: Path, listing: str, checked: int, fault: str | None
+    tmp_path: Path, name: str, listing: str, checked: int, fault: str | None
 ) -> None:
     root = tmp_path / "artifact"
     (root / "sub").mkdir(parents=True)
     for path in (root / "agent.tar.gz", root / "sub" / "agent.tar.gz"):
         path.write_bytes(_TARBALL)
     (tmp_path / "agent.tar.gz").write_bytes(_TARBALL)
-    sums = root / "SHA256SUMS"
-    sums.write_text(listing, encoding="utf-8")
+    good = _DIGESTS[name]
+    other = next(digest for key, digest in _DIGESTS.items() if key != name)
+    sums = root / name
+    sums.write_text(
+        listing.format(
+            good=good, zeros="0" * len(good), upper=good.upper(), other=other
+        ),
+        encoding="utf-8",
+    )
 
     if fault is None:
         assert check_sums(sums) == checked
     else:
-        with pytest.raises(RepoError, match=fault):
+        with pytest.raises(RepoError, match=fault.format(name=name)):
             check_sums(sums)
+
+
+@pytest.mark.skipif(shutil.which("gpg") is None, reason="needs gpg")
+@pytest.mark.parametrize("names", [["SHA384SUMS"], ["SHA256SUMS", "SHA384SUMS"]])
+def test_each_listing_gets_its_own_signature(
+    monkeypatch: pytest.MonkeyPatch, names: list[str]
+) -> None:
+    # Not tmp_path: gpg-agent's socket path has to stay under about 108 bytes.
+    with tempfile.TemporaryDirectory(prefix="lr-") as short:
+        root = Path(short)
+        home = root / "home"
+        home.mkdir(mode=0o700)
+        gpg = ["gpg", "--homedir", str(home), "--batch", "--passphrase", ""]
+        new_key = ["--quick-generate-key", "ci@example.com", "ed25519", "sign", "never"]
+        key = root / "gpg.key"
+        listings = [root / name for name in names]
+        for sums in listings:
+            sums.write_text(f"{sums.name}\n", encoding="utf-8")
+        monkeypatch.setattr(linux_repo, "_read_key", lambda *_args: key)
+        none_found: dict[str, list[Path]] = {"deb": [], "rpm": [], "apk": []}
+        r2 = linux_repo._R2(env={}, endpoint="", prefix="")
+        try:
+            run_cmd([*gpg, *new_key], capture=True)
+            run_cmd([*gpg, "-o", str(key), "--export-secret-keys"], capture=True)
+
+            linux_repo._publish(root, r2, none_found, TARGET, listings)
+
+            signed = sorted(path.name for path in root.glob("*.asc"))
+            assert signed == [f"{name}.asc" for name in names]
+            for sums in listings:
+                verify = [*gpg, "--verbose", "--verify", f"{sums}.asc", str(sums)]
+                checked = run_cmd(verify, capture=True).stderr
+                assert "Good signature" in checked
+                assert "digest algorithm SHA512" in checked
+        finally:
+            stop = ["gpgconf", "--homedir", str(home), "--kill", "gpg-agent"]
+            run_cmd(stop, check=False)
+
+
+APT_BUILT = {
+    "dists/stable/InRelease",
+    "dists/stable/Release",
+    "dists/stable/Release.gpg",
+    "dists/stable/main/binary-amd64/Packages",
+    "dists/stable/main/binary-amd64/Packages.gz",
+    "pool/stable/app_2_amd64.deb",
+}
+
+
+class FakeR2:
+    """R2 as the CLI sees it, losing the keys ``sync --delete`` races on."""
+
+    def __init__(self, held: set[str], lost: str = "", list_rc: int = 0) -> None:
+        self.held = set(held)
+        self.lost = lost
+        self.list_rc = list_rc
+
+    def run_cmd(self, cmd: list[str], **_kw: object) -> subprocess.CompletedProcess:
+        prefix = "app/apt/"
+        out, code = "", 0
+        if cmd[2] == "sync":
+            local = Path(cmd[3])
+            files = {p.relative_to(local).as_posix() for p in local.rglob("*")}
+            self.held |= {name for name in files if (local / name).is_file()}
+            self.held.discard(self.lost)
+            if "--delete" in cmd:
+                raced = {a for a in files for b in files if b.startswith(f"{a}.")}
+                self.held = (self.held & files) - raced
+        elif cmd[2] == "rm":
+            self.held.remove(cmd[3].removeprefix(f"s3://bucket/{prefix}"))
+        else:
+            contents = [{"Key": f"{prefix}{name}"} for name in self.held]
+            out, code = json.dumps({"Contents": contents}), self.list_rc
+        return subprocess.CompletedProcess(cmd, code, out, "")
+
+
+@pytest.mark.parametrize(
+    ("r2", "fault"),
+    [
+        (FakeR2(set()), None),
+        (FakeR2({*APT_BUILT, "pool/stable/app_1_amd64.deb"}), None),
+        (
+            FakeR2(set(), lost="dists/stable/main/binary-amd64/Packages"),
+            "lacks dists/stable/main/binary-amd64/Packages after",
+        ),
+        (FakeR2({"pool/stable/app_1_amd64.deb"}, list_rc=254), "could not list"),
+    ],
+    ids=["first-publish", "drops-the-stale-package", "lost-upload", "list-fails"],
+)
+def test_upload_leaves_r2_holding_what_was_built(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, r2: FakeR2, fault: str | None
+) -> None:
+    for name in APT_BUILT:
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(name, encoding="utf-8")
+    monkeypatch.setattr(linux_repo, "run_cmd", r2.run_cmd)
+    monkeypatch.setattr(binaries, "run_cmd", r2.run_cmd)
+    before = set(r2.held)
+    repo = linux_repo._R2(env={}, endpoint="https://r2", prefix="s3://bucket/app")
+
+    if fault is None:
+        repo.upload("apt", tmp_path)
+        assert r2.held == APT_BUILT
+    else:
+        with pytest.raises((RepoError, binaries.R2ListError), match=fault):
+            repo.upload("apt", tmp_path)
+        assert before <= r2.held
 
 
 def test_publish_with_no_packages_fails(tmp_path: Path) -> None:

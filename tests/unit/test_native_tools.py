@@ -731,7 +731,6 @@ class TestOsRelease:
         [
             ("Windows", "AMD64", "bin/protoc.exe", "win64"),
             ("Darwin", "arm64", "bin/protoc", "osx-aarch_64"),
-            ("Darwin", "x86_64", "bin/protoc", "osx-x86_64"),
         ],
     )
     def test_the_binary_comes_out_of_the_verified_zip(
@@ -760,13 +759,17 @@ class TestOsRelease:
             f"{tool_version('protoc')}/protoc-{bare}-{asset}.zip"
         ]
 
-    def test_no_zip_for_this_host_downloads_nothing(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    @pytest.mark.parametrize(
+        ("name", "system"),
+        [("protoc", "Linux"), ("protoc", "Darwin"), ("sccache", "Darwin")],
+    )
+    def test_no_archive_for_this_host_downloads_nothing(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, name: str, system: str
     ) -> None:
-        self._host(monkeypatch, "Linux", "x86_64")
+        self._host(monkeypatch, system, "x86_64")
         monkeypatch.setattr(native_tools, "download_to_file", _never)
-        assert not native_tools.has_os_release("protoc")
-        assert native_tools.install_os_release("protoc", tmp_path) is None
+        assert not native_tools.has_os_release(name)
+        assert native_tools.install_os_release(name, tmp_path) is None
 
     def test_a_digest_mismatch_installs_nothing(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
@@ -799,7 +802,6 @@ class TestOsRelease:
         [
             ("Windows", "AMD64", "x86_64-pc-windows-msvc"),
             ("Darwin", "arm64", "aarch64-apple-darwin"),
-            ("Darwin", "x86_64", "x86_64-apple-darwin"),
         ],
     )
     def test_the_binary_comes_out_of_the_verified_tarball(
@@ -841,6 +843,17 @@ class TestOsRelease:
         bin_dir = tmp_path / "bin"
         assert native_tools.install_os_release("sccache", bin_dir) is None
         assert not (bin_dir / "sccache").exists()
+
+    def test_helm_comes_out_of_its_macos_tarball(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        self._host(monkeypatch, "Darwin", "arm64")
+        urls = self._serve(monkeypatch, _targz("darwin-arm64/helm", data=b"helm"))
+        binary = native_tools.install_os_release("helm", tmp_path)
+        assert binary == tmp_path / "helm"
+        assert binary.read_bytes() == b"helm"
+        version = tool_version("helm")
+        assert urls == [f"https://get.helm.sh/helm-{version}-darwin-arm64.tar.gz"]
 
     def test_a_symlinked_binary_installs_nothing(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path

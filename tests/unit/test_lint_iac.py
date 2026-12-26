@@ -20,6 +20,7 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
+from hyperi_ci import tools
 from hyperi_ci.cli import app
 from hyperi_ci.config import CIConfig
 from hyperi_ci.quality import checkov, lint_iac
@@ -116,6 +117,60 @@ class TestOrchestration:
         monkeypatch.setattr(lint_iac, "_report", captured.append)
         lint_iac.run(tmp_path, _cfg(), dimensions=("helm",))
         assert captured[0][0].findings == 2
+
+
+class TestSummaryVerdict:
+    @pytest.mark.parametrize(
+        ("rc", "targets", "idle", "expected"),
+        [
+            (0, 1, (), "ok"),
+            (0, 0, (), "skipped"),
+            (0, 1, ("checkov",), "not run: checkov"),
+            (0, 1, ("helm", "helm", "kubeconform"), "not run: helm, kubeconform"),
+            (1, 1, ("checkov",), "FAIL"),
+        ],
+    )
+    def test_a_row_says_ok_only_when_its_checks_ran(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        rc: int,
+        targets: int,
+        idle: tuple[str, ...],
+        expected: str,
+    ) -> None:
+        def _runner(ctx: object) -> tuple[int, int]:
+            for name in idle:
+                tools.note_not_run(name)
+            return targets, rc
+
+        # An earlier dimension's idle check must not reach this row.
+        tools.note_not_run("earlier")
+        monkeypatch.setattr(
+            lint_iac, "_RUNNERS", {**lint_iac._RUNNERS, "helm": _runner}
+        )
+        captured: list[list[lint_iac.Outcome]] = []
+        monkeypatch.setattr(lint_iac, "_report", captured.append)
+        lint_iac.run(tmp_path, _cfg(), dimensions=("helm",))
+        assert captured[0][0].verdict == expected
+
+    @pytest.mark.parametrize("cause", ["missing", "crash", "timeout", "disabled"])
+    def test_a_checkov_that_never_scanned_is_not_ok(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cause: str
+    ) -> None:
+        def _run_cmd(cmd: list[str], **_kw: object) -> object:
+            if cause == "timeout":
+                raise subprocess.TimeoutExpired(cmd, 1)
+            return subprocess.CompletedProcess(cmd, 1, "", "no wheel")
+
+        base = None if cause == "missing" else ["checkov"]
+        monkeypatch.setattr(checkov, "_base_cmd", lambda: base)
+        monkeypatch.setattr(checkov, "run_cmd", _run_cmd)
+        config = {"quality": {"checkov": "disabled" if cause == "disabled" else "warn"}}
+        captured: list[list[lint_iac.Outcome]] = []
+        monkeypatch.setattr(lint_iac, "_report", captured.append)
+        assert lint_iac.run(tmp_path, _cfg(config), dimensions=("checkov",)) == 0
+        assert captured[0][0].verdict == "not run: checkov"
 
 
 class TestManifestDiscoveryRunsOnce:
@@ -582,6 +637,37 @@ class TestTreeUnchanged:
         root = _committed(tmp_path)
         before = _tree_state(root)
         assert lint_iac.run(root, _cfg(), dimensions=("tofu",)) == 0
+        assert _tree_state(root) == before
+
+    @needs["tofu"]
+    @pytest.mark.parametrize(
+        ("project", "body", "tests"),
+        [
+            # A run block's source is relative to the module, not to tests/.
+            pytest.param(".", "./aws", "mod/tests", id="test-file-in-tests"),
+            pytest.param(".", "./aws", "mod", id="test-file-beside-the-module"),
+            pytest.param("mod", "./aws", "mod/tests", id="module-above-the-project"),
+        ],
+    )
+    def test_a_module_only_a_test_calls_is_staged(
+        self, tmp_path: Path, project: str, body: str, tests: str
+    ) -> None:
+        for path, text in {
+            "mod/main.tf": 'variable "x" {\n  default = "a"\n}\n',
+            "mod/aws/main.tf": 'module "b" {\n  source = "../../bucket"\n}\n',
+            "bucket/main.tf": 'variable "y" {\n  default = "b"\n}\n',
+            f"{tests}/c.tftest.hcl": (
+                f'run "c" {{\n  command = plan\n  module {{\n    source = "{body}"\n'
+                "  }\n}\n"
+            ),
+        }.items():
+            (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
+            (tmp_path / path).write_text(text, encoding="utf-8")
+        # Reached twice, through its parent and on its own.
+        (tmp_path / "mod" / "aws" / "NOTES").symlink_to("main.tf")
+        root = _committed(tmp_path)
+        before = _tree_state(root)
+        assert lint_iac.run(root / project, _cfg(), dimensions=("tofu",)) == 0
         assert _tree_state(root) == before
 
     @needs["tofu"]

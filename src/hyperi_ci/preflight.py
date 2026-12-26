@@ -81,34 +81,54 @@ _LANGUAGE_ARTEFACT: dict[str, str] = {
 _ALWAYS_CHECKED = ("binaries",)
 
 
-def _publishes_a_crate(project_dir: Path | None) -> bool:
-    """Report whether this project publishes a crate at all.
+def _publishes_a_crate(project_dir: Path | None) -> bool | None:
+    """Report whether this project publishes a crate, or None when cargo can't say.
 
-    ``languages.rust.release.run`` returns early for a crate with ``[[bin]]``
-    targets whatever ``destinations.cargo`` says, so a binary app must not be
-    asked for a ``CARGO_REGISTRY_TOKEN``.
+    ``languages.rust.release.run`` returns early for an application, or a crate
+    with ``publish = false``, whatever ``destinations.cargo`` says, so neither
+    must be asked for a ``CARGO_REGISTRY_TOKEN``.
     """
-    from hyperi_ci.languages.rust.build import _detect_binary_names
+    from hyperi_ci.languages.rust.release import registry_crates
+    from hyperi_ci.languages.rust.targets import cargo_metadata
 
-    cwd = Path.cwd()
-    try:
-        if project_dir:
-            os.chdir(project_dir)
-        return not _detect_binary_names()
-    finally:
-        os.chdir(cwd)
+    meta = cargo_metadata(project_dir)
+    if meta is None:
+        return None
+    return bool(registry_crates(meta))
 
 
-def _artefact_keys(config: CIConfig, project_dir: Path | None) -> list[str]:
+def _artefact_keys(
+    project_dir: Path | None, *, unknown_crate_publishes: bool = False
+) -> list[str]:
     """Collect the artefact keys this project's publish stage will touch."""
     language = detect_language(project_dir or Path.cwd())
     keys = list(_ALWAYS_CHECKED)
     artefact = _LANGUAGE_ARTEFACT.get(language or "")
-    if artefact == "cargo" and not _publishes_a_crate(project_dir):
-        artefact = None
+    if artefact == "cargo":
+        publishes = _publishes_a_crate(project_dir)
+        if not (unknown_crate_publishes if publishes is None else publishes):
+            artefact = None
     if artefact:
         keys.insert(0, artefact)
     return keys
+
+
+def unread_secrets(config: CIConfig, project_dir: Path) -> set[str]:
+    """Return the credentials no destination of this project reads.
+
+    A crate cargo can't classify counts as published, so its token stays read.
+    """
+    every = {name for req in _REQUIREMENTS.values() for name in req.variables}
+    if not config.setting("release.enabled"):
+        return every
+    read = {
+        name
+        for key in _artefact_keys(project_dir, unknown_crate_publishes=True)
+        for destination in config.destination_for(key)
+        if destination in _REQUIREMENTS
+        for name in _REQUIREMENTS[destination].variables
+    }
+    return every - read
 
 
 def check_publish_credentials(
@@ -127,7 +147,7 @@ def check_publish_credentials(
     missing_blocking: list[Requirement] = []
     checked = 0
 
-    for key in _artefact_keys(config, project_dir):
+    for key in _artefact_keys(project_dir):
         for destination in config.destination_for(key):
             requirement = _REQUIREMENTS.get(destination)
             if requirement is None:

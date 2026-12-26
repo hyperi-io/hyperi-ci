@@ -30,7 +30,7 @@ def _make_config(legacy_target: str = "oss") -> CIConfig:
     raw = {
         "publish": {
             "target": legacy_target,
-            "destinations_oss": {
+            "destinations": {
                 "python": "pypi",
                 "npm": "npmjs",
                 "cargo": "crates-io",
@@ -80,13 +80,6 @@ class TestPublishDestinationRouting:
 
     def test_no_destinations_configured_takes_the_shipped_map(self) -> None:
         config = CIConfig(_raw={})
-        assert config.destination_for("python") == ["pypi"]
-
-    def test_an_empty_legacy_map_does_not_opt_out(self) -> None:
-        """Opting out is a falsy entry, never an empty map."""
-        config = CIConfig(
-            _raw={"publish": {"destinations_oss": {}}},
-        )
         assert config.destination_for("python") == ["pypi"]
 
 
@@ -209,7 +202,7 @@ class TestCargoVersionSync:
 
 
 class TestPythonDistExclusion:
-    """destinations_oss.python: false must also stop the wheel reaching R2
+    """destinations.python: false must also stop the wheel reaching R2
     via the generic binary publisher (issue #105 BUG 2)."""
 
     def test_wheel_and_sdist_are_python_artifacts(self) -> None:
@@ -246,7 +239,7 @@ class TestPythonDistExclusion:
         config = CIConfig(
             _raw={
                 "publish": {
-                    "destinations_oss": {"python": False, "binaries": "r2-binaries"}
+                    "destinations": {"python": False, "binaries": "r2-binaries"}
                 }
             },
         )
@@ -269,7 +262,7 @@ class TestOptOutSurvivesTheDefaultsMerge:
         (root / ".hyperi-ci.yaml").write_text(body, encoding="utf-8")
         return load_config(project_dir=root, reload=True)
 
-    _LEGACY = "language: python\npublish:\n  destinations_oss:\n    python: false\n"
+    _LEGACY = "language: python\npublish:\n  destinations:\n    python: false\n"
     _CANONICAL = "language: python\nrelease:\n  destinations:\n    python: false\n"
 
     def test_legacy_spelling_opts_out(self, tmp_path: Path) -> None:
@@ -277,6 +270,10 @@ class TestOptOutSurvivesTheDefaultsMerge:
 
     def test_canonical_spelling_opts_out(self, tmp_path: Path) -> None:
         assert self._loaded(self._CANONICAL, tmp_path).destination_for("python") == []
+
+    def test_an_empty_map_does_not_opt_out(self, tmp_path: Path) -> None:
+        body = "language: python\nrelease:\n  destinations: {}\n"
+        assert self._loaded(body, tmp_path).destination_for("python") == ["pypi"]
 
     def test_unnamed_artefacts_keep_their_default(self, tmp_path: Path) -> None:
         cfg = self._loaded(self._LEGACY, tmp_path)

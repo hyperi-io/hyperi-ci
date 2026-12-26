@@ -32,6 +32,7 @@ from hyperi_ci.quality.dep_licenses import (
     fail,
     finish,
     judge,
+    spelled,
 )
 from hyperi_ci.versions import tool_version
 
@@ -80,11 +81,11 @@ def parse_vendored(raw: Any) -> list[VendoredPath]:
             raise PolicyError(
                 f"dep_licenses.vendored: {item['path']} must be vendored or modified"
             )
-        licence = str(item.get("licence") or "").strip() or None
+        licence = spelled(item, "license") or None
         reason = str(item.get("reason") or "").strip() or None
         if licence and not reason:
             raise PolicyError(
-                f"dep_licenses.vendored: {item['path']} gives a licence with no reason"
+                f"dep_licenses.vendored: {item['path']} gives a license with no reason"
             )
         entries.append(VendoredPath(str(item["path"]).strip(), mode, licence, reason))
     return entries

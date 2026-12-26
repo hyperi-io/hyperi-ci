@@ -158,71 +158,6 @@ class TestDeprecationMessage:
         assert "keeps working" in message
         assert "REMOVED" not in message
 
-    def test_a_legacy_destination_key_names_the_removal_date(self) -> None:
-        message = vocabulary.deprecated_config_message(["publish.destinations_oss"])
-        assert "REMOVED" in message
-        assert vocabulary.REMOVAL_DATE in message
-
-    def test_destinations_oss_says_move_it_not_delete_it(self) -> None:
-        """Deleting it turns every destination it opted out back on."""
-        message = vocabulary.deprecated_config_message(["publish.destinations_oss"])
-        assert "publish.destinations_oss -> release.destinations" in message
-        assert "inert" not in message
-        assert "Delete" not in message
-
-    @pytest.mark.parametrize(
-        "doc",
-        [
-            {"release": {"destinations_oss": {"python": False}}},
-            {"release": {"target": "oss"}, "publish": {"channel": "beta"}},
-        ],
-        ids=["release-block-only", "beside-a-publish-block"],
-    )
-    def test_a_removal_key_under_release_is_reported_too(self, doc) -> None:
-        """Written under release:, it once drew no warning at all."""
-        _, keys = vocabulary.fold_legacy_config(doc)
-        key = next(iter(doc["release"]))
-        assert f"release.{key}" in keys
-
-    def test_load_config_names_a_release_block_removal_key(
-        self, tmp_path, monkeypatch
-    ) -> None:
-        """The path a real run takes, not only the fold helper."""
-        monkeypatch.setattr(config_module, "_config_cache", None)
-        (tmp_path / ".hyperi-ci.yaml").write_text(
-            "release:\n  destinations_oss:\n    python: false\n", encoding="utf-8"
-        )
-        config = load_config(reload=True, project_dir=tmp_path)
-        assert "release.destinations_oss" in config.deprecated_keys
-        assert config.destination_for("python") == []
-
-    def test_target_is_still_told_to_go(self) -> None:
-        message = vocabulary.deprecated_config_message(["publish.target"])
-        assert "Delete" in message
-        assert "release.destinations" not in message
-
-    def test_moving_keeps_an_opt_out_that_deleting_loses(self) -> None:
-        """The reason the advice is move: npm publishing comes back on delete."""
-        shipped = dict(packaged_default("release.destinations"))
-        opted_out = CIConfig(
-            _raw={
-                "release": {"destinations": shipped},
-                "publish": {"destinations_oss": {"npm": False}},
-            }
-        )
-        moved = CIConfig(_raw={"release": {"destinations": {**shipped, "npm": False}}})
-        deleted = CIConfig(_raw={"release": {"destinations": shipped}})
-        assert opted_out.destination_for("npm") == []
-        assert moved.destination_for("npm") == []
-        assert deleted.destination_for("npm") != []
-
-    def test_both_tiers_are_reported_separately(self) -> None:
-        message = vocabulary.deprecated_config_message(
-            ["publish.channel", "publish.target"]
-        )
-        assert "publish.channel -> release.channel" in message
-        assert "REMOVED" in message
-
     def test_a_key_carrying_a_newline_cannot_start_a_workflow_command(
         self, capsys, monkeypatch
     ) -> None:
@@ -257,14 +192,6 @@ class TestConfigReadsBothSpellings:
         config = CIConfig(_raw={"quality": {"ruff": "blocking"}})
         assert config.get("quality.ruff") == "blocking"
         assert config.get("quality.missing", "fallback") == "fallback"
-
-    def test_destinations_resolves_under_either_key(self) -> None:
-        # `destinations_oss` folds to `release.destinations_oss`, which is not
-        # the canonical `release.destinations` -- the fallback covers it.
-        legacy = CIConfig(_raw={"publish": {"destinations_oss": {"python": "pypi"}}})
-        assert legacy.destination_for("python") == ["pypi"]
-        current = CIConfig(_raw={"release": {"destinations": {"python": "pypi"}}})
-        assert current.destination_for("python") == ["pypi"]
 
 
 class TestRemovedKeys:
@@ -305,6 +232,18 @@ class TestRemovedKeys:
             "release.argocd is no longer read by hyperi-ci and can be deleted"
         ]
 
+    @pytest.mark.parametrize("block", ["release", "publish"])
+    @pytest.mark.parametrize("entries", ["{npm: false}", "{}", ""])
+    def test_the_old_destination_map_fails_the_load(
+        self, tmp_path, monkeypatch, block: str, entries: str
+    ) -> None:
+        """Ignored, its `npm: false` would publish to npm on the next release."""
+        body = f"{block}:\n  destinations_oss: {entries}\n"
+        with pytest.raises(config_module.ConfigError) as refused:
+            self._load(tmp_path, monkeypatch, body)
+        assert f"`{block}.destinations_oss` was removed" in str(refused.value)
+        assert "`release.destinations`" in str(refused.value)
+
     def test_release_helm_is_read_again(self, tmp_path, monkeypatch) -> None:
         seen = self._load(
             tmp_path,
@@ -338,6 +277,8 @@ class TestRemovedKeys:
             ("golang:\n  targets: [linux/amd64]\n", "golang"),
             ("deployment:\n  producer: false\n", "deployment"),
             ("release:\n  container:\n    mode: template\n", "release.container.mode"),
+            ("release:\n  target: oss\n", "release.target"),
+            ("publish:\n  target: internal\n", "publish.target"),
         ],
     )
     def test_top_level_and_container_keys_warn(

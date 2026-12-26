@@ -13,6 +13,7 @@ Detects the language, loads config and routes to the language handler via
 import importlib
 import os
 import sys
+from collections import deque
 from pathlib import Path
 from typing import Any, Protocol, cast
 
@@ -404,11 +405,13 @@ def show_test_logs(globs: object, root: Path) -> None:
             if not path.resolve().is_relative_to(resolved_root):
                 warn(f"test.logs: {path} is outside the project, not printed")
                 continue
-            lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+            with path.open(encoding="utf-8", errors="replace") as handle:
+                tail = deque(enumerate(handle, 1), maxlen=_TEST_LOG_LINES)
+            total = tail[-1][0] if tail else 0
             with group(f"Test log {path.relative_to(root)}"):
-                if len(lines) > _TEST_LOG_LINES:
-                    info(f"  last {_TEST_LOG_LINES} of {len(lines)} lines")
-                echo_chunk("\n".join(lines[-_TEST_LOG_LINES:]) + "\n")
+                if total > _TEST_LOG_LINES:
+                    info(f"  last {_TEST_LOG_LINES} of {total} lines")
+                echo_chunk("\n".join(line.rstrip("\n") for _, line in tail) + "\n")
 
 
 def stage_test(language: str, config: CIConfig) -> int:

@@ -18,6 +18,7 @@ the global ``~/.npmrc`` (docs/lessons.md, "npm Config Pollution") or the project
 
 import json
 import os
+import re
 import tarfile
 import tempfile
 from collections.abc import Generator
@@ -43,6 +44,7 @@ TARBALL_FACT = "tarball"
 NPMJS_REGISTRY = "https://registry.npmjs.org/"
 GITHUB_NPM_REGISTRY = "https://npm.pkg.github.com/"
 _REGISTRIES = {"npmjs": NPMJS_REGISTRY, "ghcr-npm": GITHUB_NPM_REGISTRY}
+_PRERELEASE = re.compile(r"\d+\.\d+\.\d+-([0-9A-Za-z-]+)")
 
 
 def prepare(config: CIConfig, out_dir: Path) -> tuple[int, dict[str, Any]]:
@@ -102,6 +104,23 @@ def _isolated_npm(lines: list[str]) -> Generator[tuple[Path, Path]]:
         yield Path(away), userconfig
 
 
+def _dist_tag(tarball: Path) -> list[str]:
+    """Return the ``--tag`` arguments a prerelease tarball needs, else none.
+
+    npm refuses a prerelease with no tag, because ``latest`` would hand it to
+    every plain install. The tag is the version's own label (``beta`` for
+    1.2.0-beta.1), or ``next`` when that is not a word. A tag in the package's
+    ``publishConfig`` wins.
+    """
+    manifest = _tarball_manifest(tarball)
+    match = _PRERELEASE.match(str(manifest.get("version", "")))
+    config = manifest.get("publishConfig")
+    if match is None or (isinstance(config, dict) and config.get("tag")):
+        return []
+    label = match[1]
+    return ["--tag", label if re.fullmatch(r"[a-z]{2,}", label) else "next"]
+
+
 def _npm_publish(tarball: Path, lines: list[str], extra: list[str]) -> int:
     """Publish ``tarball`` with no scripts, no project config, and ``lines`` as config."""
     with _isolated_npm(lines) as (away, userconfig):
@@ -114,6 +133,7 @@ def _npm_publish(tarball: Path, lines: list[str], extra: list[str]) -> int:
                 "--userconfig",
                 str(userconfig),
                 *extra,
+                *_dist_tag(tarball),
             ],
             cwd=away,
             capture=True,

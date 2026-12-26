@@ -37,6 +37,8 @@ Each container job also installs uv before the checkout, sets up Python with `--
 
 The release version must be semver wherever it comes from. A `VERSION` file that is a symlink is refused. A push to main carries no predicted version, so the stage reads that file into tags, labels and `{version}` build args.
 
+The licence label follows the repo's declared `classification`, and a `fork` or `general-oss` image has no `org.opencontainers.image.vendor` label. `release.container.labels` overrides either.
+
 ## Build args can carry the version (issue #342)
 
 `release.container.build_args` becomes `--build-arg NAME=value`. The image labels are invisible to a Dockerfile, so a value may name two placeholders:

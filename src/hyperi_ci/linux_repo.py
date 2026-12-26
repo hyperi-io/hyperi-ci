@@ -14,9 +14,9 @@ each package and arch, and syncs the result to ``<project>/apt``,
 A .deb stays unsigned, because apt verifies InRelease, and an .apk too,
 because apk trusts a package whose checksum the signed APKINDEX holds.
 
-A ``SHA256SUMS`` at the top of the packages directory is checked against the
-files it names and signed to ``SHA256SUMS.asc`` beside it. The caller publishes
-both with its tarballs.
+A ``SHA256SUMS`` or ``SHA384SUMS`` at the top of the packages directory is
+checked against the files it names and signed to an ``.asc`` beside it. The
+caller publishes both with its tarballs.
 """
 
 import base64
@@ -41,7 +41,7 @@ from hyperi_ci.config import load_org_config
 from hyperi_ci.native_deps import apt_install, ensure_aws_cli
 from hyperi_ci.native_tools import sha256_file
 from hyperi_ci.openbao import OpenBaoError, read_to_file
-from hyperi_ci.release.binaries import classic_s3_config
+from hyperi_ci.release.binaries import R2ListError, classic_s3_config, list_r2_keys
 from hyperi_ci.versions import tool_field, tool_sha256, tool_version
 
 _REPO_TOOLS = ["apt-utils", "createrepo-c", "rpm", "gnupg"]
@@ -66,8 +66,9 @@ _METADATA = {
     "apk": ["*/APKINDEX.tar.gz"],
 }
 
-SUMS = "SHA256SUMS"
-_SUMS_LINE = re.compile(r"([0-9a-f]{64}) [ *](.+)")
+# Each checksum listing a caller may ship, and the digest its lines hold.
+SUMS = {"SHA256SUMS": "sha256", "SHA384SUMS": "sha384"}
+_SUMS_LINE = re.compile(r"([0-9a-f]+) [ *](.+)")
 
 type Compare = Callable[[str, str], int]
 
@@ -149,7 +150,10 @@ def prune(packages: list[Package], keep: int, compare: Compare) -> list[Package]
 
 
 def check_sums(sums: Path) -> int:
-    """Check each ``sha256sum`` line of ``sums`` against the file it names.
+    """Check each line of ``sums`` against the file it names.
+
+    Args:
+        sums: A listing named in :data:`SUMS`, in ``sha256sum`` format.
 
     Returns:
         The number of files checked.
@@ -159,25 +163,31 @@ def check_sums(sums: Path) -> int:
             directory, or a file is missing or does not match.
 
     """
+    algorithm = SUMS[sums.name]
+    length = hashlib.new(algorithm).digest_size * 2
     root = sums.parent.resolve()
     checked = 0
     for number, line in enumerate(sums.read_text(encoding="utf-8").splitlines(), 1):
         if not line.strip():
             continue
         match = _SUMS_LINE.fullmatch(line)
-        if not match:
-            raise RepoError(f"{SUMS} line {number} is not '<sha256>  <file>'")
+        if not match or len(match.group(1)) != length:
+            raise RepoError(f"{sums.name} line {number} is not '<{algorithm}>  <file>'")
         digest, name = match.groups()
         path = (root / name).resolve()
         if not path.is_relative_to(root):
-            raise RepoError(f"{SUMS} names {name}, outside its directory")
+            raise RepoError(f"{sums.name} names {name}, outside its directory")
         if not path.is_file():
-            raise RepoError(f"{SUMS} names {name}, which the artifact does not hold")
-        if sha256_file(path) != digest:
-            raise RepoError(f"{name} does not match its {SUMS} entry")
+            raise RepoError(
+                f"{sums.name} names {name}, which the artifact does not hold"
+            )
+        with path.open("rb") as handle:
+            actual = hashlib.file_digest(handle, algorithm).hexdigest()
+        if actual != digest:
+            raise RepoError(f"{name} does not match its {sums.name} entry")
         checked += 1
     if not checked:
-        raise RepoError(f"{SUMS} lists no files")
+        raise RepoError(f"{sums.name} lists no files")
     return checked
 
 
@@ -410,7 +420,7 @@ def fetch_apk_tool(dest: Path) -> Path:
     base = f"{_ALPINE_CDN}/{tool_field(name, 'alpine')}/main/x86_64"
     url = f"{base}/{name}-{tool_version(name)}.apk"
     package = dest / f"{name}.apk"
-    if not download_to_file(name, url, package):
+    if not download_to_file(name, url, package, has_fallback=True):
         url = _fetch_current_apk(name, base, package)
     elif sha256_file(package) != tool_sha256(name, "x86_64"):
         raise RepoError(f"{url} does not match the pinned sha256")
@@ -592,11 +602,35 @@ class _R2:
         self.sync(f"{self.prefix}/{fmt}/", str(local))
 
     def upload(self, fmt: str, local: Path) -> None:
+        """Make R2's copy of ``fmt`` match ``local``, its index files last.
+
+        Stale keys are deleted by name, never with ``sync --delete``. R2 lists
+        ``Packages.gz`` before ``Packages`` and the CLI expects the reverse, so
+        that sync uploads and deletes ``Packages`` at the same time.
+
+        Raises:
+            RepoError: A command failed, or R2 lacks a file after the upload.
+            R2ListError: R2's copy could not be listed.
+
+        """
         remote = f"{self.prefix}/{fmt}/"
         skip = [arg for pattern in _METADATA[fmt] for arg in ("--exclude", pattern)]
         self.sync(str(local), remote, *skip)
         self.sync(str(local), remote)
-        self.sync(str(local), remote, "--delete")
+        built = {
+            path.relative_to(local).as_posix()
+            for path in local.rglob("*")
+            if path.is_file()
+        }
+        held = list_r2_keys(remote, self.env, self.endpoint)
+        if missing := sorted(built - held):
+            raise RepoError(f"{remote} lacks {', '.join(missing)} after the upload")
+        for name in sorted(held - built):
+            _out(
+                ["aws", "s3", "rm", f"{remote}{name}", "--endpoint-url", self.endpoint]
+                + ["--only-show-errors"],
+                env=self.env,
+            )
 
 
 @dataclass(frozen=True, slots=True)
@@ -636,15 +670,13 @@ def publish(packages_dir: Path, target: Target) -> int:
     if not any(found.values()):
         error(f"no .deb, .rpm or .apk under {packages_dir}")
         return 1
-    sums: Path | None = packages_dir / SUMS
-    if sums.is_file():
-        try:
-            info(f"{SUMS}: {check_sums(sums)} file(s) match")
-        except RepoError as exc:
-            error(str(exc))
-            return 1
-    else:
-        sums = None
+    listings = [packages_dir / name for name in SUMS if (packages_dir / name).is_file()]
+    try:
+        for sums in listings:
+            info(f"{sums.name}: {check_sums(sums)} file(s) match")
+    except RepoError as exc:
+        error(str(exc))
+        return 1
     access_key = os.environ.get("R2_ACCESS_KEY_ID")
     secret_key = os.environ.get("R2_SECRET_ACCESS_KEY")
     if not access_key or not secret_key:
@@ -669,8 +701,8 @@ def publish(packages_dir: Path, target: Target) -> int:
                 endpoint=org.r2_endpoint,
                 prefix=f"s3://{org.r2_bucket}/{target.project}",
             )
-            _publish(Path(tmp), r2, found, target, sums)
-    except (RepoError, OpenBaoError) as exc:
+            _publish(Path(tmp), r2, found, target, listings)
+    except (RepoError, R2ListError, OpenBaoError) as exc:
         error(str(exc))
         return 1
     for fmt, ext in (("apt", "deb"), ("rpm", "rpm"), ("apk", "apk")):
@@ -690,14 +722,14 @@ def _publish(
     r2: _R2,
     found: dict[str, list[Path]],
     target: Target,
-    sums: Path | None,
+    listings: list[Path],
 ) -> None:
-    if found["deb"] or found["rpm"] or sums:
+    if found["deb"] or found["rpm"] or listings:
         gpg_key = _read_key(target, "gpg", "private", work / "gpg.key")
         with gpg_signer(gpg_key) as signer:
-            if sums:
-                signer.detach(sums, sums.with_name(f"{SUMS}.asc"))
-                info(f"{SUMS}: signed to {SUMS}.asc")
+            for sums in listings:
+                signer.detach(sums, sums.with_name(f"{sums.name}.asc"))
+                info(f"{sums.name}: signed to {sums.name}.asc")
             if found["deb"]:
                 info(f"apt: {len(found['deb'])} new package(s)")
                 r2.download("apt", work / "apt")

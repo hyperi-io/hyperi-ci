@@ -27,7 +27,7 @@ from hyperi_ci.languages.quality_common import resolve_tool_mode
 from hyperi_ci.native_tools import ci_binary
 from hyperi_ci.quality import findings as fdg
 from hyperi_ci.quality.targets import first_file
-from hyperi_ci.tools import find_tool
+from hyperi_ci.tools import find_tool, note_not_run
 
 STARTUP_PROBE_CHECK = "liveness-without-startup-probe"
 
@@ -165,6 +165,7 @@ def run(
 
     exe = ci_binary("kube-linter") or find_tool("kube-linter", recommended=False)
     if not exe:
+        note_not_run("kube-linter")
         return 0
 
     cmd = [exe, "lint", "--format", "sarif", "--verbose"]

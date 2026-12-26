@@ -32,6 +32,7 @@ from hyperi_ci.common import run_cmd
 _HEADER_LINES = 15
 
 _OURS = re.compile(r"copyright.*HYPERI PTY LIMITED", re.IGNORECASE)
+_FORMER_NAME = re.compile(r"copyright.*HYPERSEC PTY", re.IGNORECASE)
 _LICENSE_LINE = re.compile(
     r"^(?P<lead>[#/*!;<\-\s]*License:\s+)(?P<value>.+?)"
     r"(?P<tail>\s+-{1,2}\s+HYPERI PTY LIMITED.*)?$"
@@ -106,6 +107,21 @@ def rewrite_header(
         changed.append((value, licence))
         lines[i] = f"{match['lead']}{licence}{match['tail'] or ''}{ending}"
     return "".join(lines), changed
+
+
+def former_name_lines(text: str) -> list[int]:
+    """Return the licence line numbers of a header under the company's former name.
+
+    The copyright line is a human's to change, so these are listed, never rewritten.
+    """
+    head = text.splitlines()[:_HEADER_LINES]
+    if not any(_FORMER_NAME.search(line) for line in head):
+        return []
+    return [
+        number
+        for number, line in enumerate(head, 1)
+        if _SPDX_LINE.match(line) or _LICENSE_LINE.match(line)
+    ]
 
 
 def _fields_for(
@@ -437,6 +453,7 @@ def plan(
             if changed:
                 record("deny.toml", new.encode("utf-8"), changed)
 
+    former: list[str] = []
     for name in names:
         text = _read(root / name, migration.writes.get(name))
         if text is None:
@@ -444,6 +461,7 @@ def plan(
         new, changed = rewrite_header(text, migration.licence, ours)
         if changed:
             record(name, new.encode("utf-8"), changed)
+        former += [f"{name}:{number}" for number in former_name_lines(new)]
 
     # The licence migrated to is still right wherever it shows, so it's no leftover.
     replaced = sorted(({c.before for c in migration.changes} & ours) - {licences[0]})
@@ -455,6 +473,7 @@ def plan(
             for number, line in enumerate(text.splitlines(), 1):
                 if mention.search(line):
                     migration.leftovers.append(f"{name}:{number}")
+    migration.leftovers += [line for line in former if line not in migration.leftovers]
     return migration
 
 

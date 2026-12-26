@@ -44,7 +44,7 @@ fleet:
   # switching a hyperi-ci FEATURE off means the fleet stops exercising it,
   # and nothing says so. Every mask carries the issue that will remove it,
   # and `scripts/sweep-fleet.py` prints the list on every sweep. The
-  # fleet-wide `destinations_oss` opt-outs are NOT masks - cutting the leg
+  # fleet-wide `destinations` opt-outs are NOT masks - cutting the leg
   # out to a public registry is standing fleet policy, not a hidden gap.
   - name: ci-test-go-app
     repo: hyperi-ci-test

@@ -14,6 +14,7 @@ happy path.
 
 import importlib.util
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -804,6 +805,32 @@ class TestTheSweepWaitsForTheImageCanary:
         assert len(calls) == 3
         assert swept_at == 2 * sweep._CANARY_POLL_SECONDS
 
+    def test_an_expired_token_is_named_once(self, monkeypatch, capsys) -> None:
+        code, _, _ = self._main(
+            monkeypatch, ["in_progress", b"gh: Bad credentials (HTTP 401)"]
+        )
+        assert code == 2
+        out = capsys.readouterr().out
+        assert out.count("::warning::cannot read hyperi-io/hyperi-infra runs") == 1
+        assert "HTTP 401" in out
+
+    @pytest.mark.parametrize(
+        ("answer", "written"),
+        [("in_progress", "canary=running"), ("completed", "")],
+    )
+    def test_a_first_wait_hands_a_long_canary_to_the_next_step(
+        self, monkeypatch, capsys, tmp_path, answer: str, written: str
+    ) -> None:
+        output = tmp_path / "output"
+        output.touch()
+        monkeypatch.setenv("GITHUB_OUTPUT", str(output))
+        code, swept_at, _ = self._main(
+            monkeypatch, [answer], "--canary-only", "--canary-hand-over"
+        )
+        assert (code, swept_at) == (0, None)
+        assert output.read_text(encoding="utf-8").strip() == written
+        assert "::error::" not in capsys.readouterr().out
+
     def test_the_canary_token_reads_the_canary(self, monkeypatch) -> None:
         monkeypatch.setenv(sweep.CANARY_TOKEN_ENV, "ghs_canary")
         _, _, calls = self._main(monkeypatch, ["completed"])
@@ -1042,7 +1069,7 @@ class TestThePushFilterIsTheConsumerSurface:
         ]
         assert token_steps
         for step in token_steps:
-            if step.get("id") != "canary":
+            if step.get("id") not in {"canary", "canary-again"}:
                 assert "steps.fleet.outputs.repos" in step["with"]["repositories"]
 
     def test_the_canary_token_reads_only_hyperi_infra_actions(self) -> None:
@@ -1055,13 +1082,20 @@ class TestThePushFilterIsTheConsumerSurface:
         }
         assert steps["canary"]["with"]["repositories"] == "hyperi-infra"
         assert granted == {"permission-actions": "read"}
-        run_step = next(
-            s for s in sweep_job["steps"] if "sweep-fleet.py" in s.get("run", "")
-        )
-        assert (
-            run_step["env"][sweep.CANARY_TOKEN_ENV]
-            == "${{ steps.canary.outputs.token }}"
-        )
+        assert steps["canary-again"]["with"] == steps["canary"]["with"]
+
+    def test_each_canary_wait_fits_inside_its_own_token(self) -> None:
+        """An App token lives 60 minutes, and a dead one reads as a running canary."""
+        sweep_job = self._sweep_workflow()["jobs"]["sweep"]
+        waits = [s for s in sweep_job["steps"] if "--canary-only" in s.get("run", "")]
+        assert [s["env"][sweep.CANARY_TOKEN_ENV] for s in waits] == [
+            "${{ steps.canary.outputs.token }}",
+            "${{ steps.canary-again.outputs.token }}",
+        ]
+        for step in waits:
+            minutes = re.search(r"--canary-timeout-minutes (\d+)", step["run"])
+            assert minutes is not None
+            assert int(minutes[1]) < 60
 
     def test_no_dispatch_input_is_spliced_into_a_shell_script(self) -> None:
         for job in self._sweep_workflow()["jobs"].values():

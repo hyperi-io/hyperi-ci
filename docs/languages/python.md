@@ -9,7 +9,7 @@ other languages and have each cost a real failure.
 | Stage | Tools |
 |---|---|
 | quality | `ruff check`, `ruff format --check`, `ruff check --select S` (security), `ty` (typecheck), `pip-audit`, `vulture` |
-| test | `pytest` with coverage |
+| test | `pytest` with coverage, which needs `pytest-cov` in the dev dependencies |
 | build | `uv build` (wheel + sdist) |
 | publish | `uv publish` -> pypi.org |
 
@@ -27,6 +27,8 @@ flowchart LR
 
 Python publishes to public PyPI only. A legacy `publish.target` in
 `.hyperi-ci.yaml` is read by nothing and warns.
+
+The upload is refused when a wheel or sdist in `dist/` isn't at the release version. PyPI already holds an older version, so its upload would be skipped and the release would pass with nothing shipped.
 
 ## Where the source is
 

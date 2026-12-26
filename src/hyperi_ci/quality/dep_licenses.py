@@ -109,6 +109,7 @@ class Policy:
         exceptions: ``WITH`` exceptions that clear their base licence.
         obligations: SPDX id prefix to what ships beyond the notice.
         digest: sha256 of the table, so a citation names the table it used.
+        first_party_repos: ``host/org`` prefixes our own repos are under.
 
     """
 
@@ -117,6 +118,7 @@ class Policy:
     exceptions: frozenset[str]
     obligations: Mapping[str, tuple[str, ...]]
     digest: str
+    first_party_repos: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -177,14 +179,22 @@ def load_policy(path: Path | None = None) -> Policy:
         exceptions=frozenset(str(e) for e in raw.get("exceptions") or ()),
         obligations={k: tuple(v) for k, v in (raw.get("obligations") or {}).items()},
         digest=hashlib.sha256(text.encode("utf-8")).hexdigest(),
+        first_party_repos=tuple(raw.get("first_party_repos") or ()),
     )
+
+
+def spelled(entry: Mapping[str, Any], key: str) -> str:
+    """Return ``entry[key]`` stripped, reading the older ``licence`` spelling too."""
+    return str(
+        entry.get(key) or entry.get(key.replace("license", "licence")) or ""
+    ).strip()
 
 
 def parse_overrides(raw: Iterable[Any] | None) -> list[Override]:
     """Parse ``quality.dep_licenses.overrides`` from .hyperi-ci.yaml.
 
     Raises:
-        PolicyError: An entry lacks a name, licence or reason.
+        PolicyError: An entry lacks a name, license or reason.
 
     """
     overrides = []
@@ -192,14 +202,14 @@ def parse_overrides(raw: Iterable[Any] | None) -> list[Override]:
         if not isinstance(entry, Mapping):
             raise PolicyError("dep_licenses.overrides: each entry must be a mapping")
         name, licence, reason = (
-            str(entry.get(key) or "").strip() for key in ("name", "licence", "reason")
+            spelled(entry, key) for key in ("name", "license", "reason")
         )
         if not (name and licence and reason):
             raise PolicyError(
-                f"dep_licenses.overrides: {entry!r} needs name, licence and reason"
+                f"dep_licenses.overrides: {entry!r} needs name, license and reason"
             )
         version = entry.get("version")
-        licence_file = str(entry.get("licence_file") or "").strip() or None
+        licence_file = spelled(entry, "license_file") or None
         overrides.append(
             Override(
                 name, licence, reason, str(version) if version else None, licence_file
@@ -339,8 +349,8 @@ def judge(
             trove classifier name, or several joined with ``"; "``.
         mode: How the dependency reaches what ships.
         policy: The licence table.
-        override: The licence came from a repo override, the only way a
-            first-party id is ok.
+        override: The licence came from a repo override, or the package's
+            source is our own. Only then is a first-party id ok.
 
     Returns:
         ``(spdx, verdict, obligations, rule)``.
@@ -365,7 +375,7 @@ def judge_override(licence: str, mode: Mode, policy: Policy) -> dict[str, Any]:
 
     The answer carries the policy digest, so a caller can tie it to the
     licenses.json report it overrides. ``override_only`` marks a
-    first-party id, ok only because an override named it.
+    first-party id, which package metadata alone can't clear.
     """
     spdx, verdict, obligations, rule = judge(licence, mode, policy, override=True)
     return {
@@ -570,7 +580,7 @@ def finish(
     return fail(
         f"  dep licences: {len(held)} dependencies poison the licence or need a "
         "human answer. Answer a package in quality.dep_licenses.overrides (name, "
-        "licence, reason), a copied-in file with its vendored entry's licence and "
+        "license, reason), a copied-in file with its vendored entry's license and "
         "reason.",
         mode,
     )

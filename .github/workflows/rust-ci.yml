@@ -140,7 +140,7 @@ env:
   # interpreter and silently back-solves to an old hyperi-ci (issue #157).
   # Third-party deps resolve 7 days back (the supply-chain cooldown). hyperi-ci
   # and scalo are ours, so they come in at their latest.
-  HYPERCI_INSTALL: ${{ vars.HYPERCI_INSTALL_OVERRIDE || 'uvx --python 3.15 --no-cache --refresh --exclude-newer P7D --exclude-newer-package hyperi-ci=P0D --exclude-newer-package scalo=P0D hyperi-ci' }}
+  HYPERCI_INSTALL: ${{ vars.HYPERCI_INSTALL_OVERRIDE || 'uvx --python 3.15 --no-cache --refresh --exclude-newer P7D --exclude-newer-package hyperi-ci=P0D --exclude-newer-package scalo=P0D --exclude-newer-package grippo=P0D hyperi-ci' }}
   # HYPERCI_QUALITY_SKIP (repo/org variable, e.g. "semgrep") force-skips a quality
   # tool whose false positive is halting CI until the real fix lands.
   HYPERCI_QUALITY_SKIP: ${{ vars.HYPERCI_QUALITY_SKIP }}
@@ -394,6 +394,8 @@ jobs:
     # `free` adds swap before cargo runs (swap.py). Paid runners never see it.
     env:
       HYPERCI_RUNNER_MODE: ${{ needs.plan.outputs.runner-mode }}
+      # clippy_beta runs on a free runner's label only (beta_clippy.py).
+      HYPERCI_RUNNER_LABEL: ${{ fromJSON(needs.plan.outputs.runners || '{}').quality }}
     if: needs.plan.outputs.run-checks == 'true'
     runs-on: ${{ fromJSON(needs.plan.outputs.runners || '{}').quality }}
     defaults:
@@ -454,6 +456,14 @@ jobs:
 
       # A hosted runner has no sccache, so the stage installs the pinned one when
       # SCCACHE_DIR is set. Each main push saves a new entry, and GitHub evicts the old.
+      - name: Set the sccache dir
+        # ARC pods set their own, which any step env entry would override, even an empty one.
+        if: ${{ runner.environment != 'self-hosted' }}
+        shell: bash
+        env:
+          DIR: ${{ runner.temp }}/sccache
+        run: echo "SCCACHE_DIR=$DIR" >> "$GITHUB_ENV"
+
       - name: Restore sccache dir
         id: sccache-cache
         if: ${{ runner.environment != 'self-hosted' }}
@@ -502,8 +512,6 @@ jobs:
           git fetch --deepen=200 origin
 
       - name: Run quality checks
-        env:
-          SCCACHE_DIR: ${{ runner.environment != 'self-hosted' && format('{0}/sccache', runner.temp) || '' }}
         run: ${{ env.HYPERCI_INSTALL }} run quality
 
       - name: Save sccache dir
@@ -593,6 +601,14 @@ jobs:
             ~/.cargo/git/db/
           key: ${{ runner.os }}-${{ runner.arch }}-cargo-test-${{ hashFiles('**/Cargo.lock') }}
           restore-keys: ${{ runner.os }}-${{ runner.arch }}-cargo-test-
+
+      - name: Set the sccache dir
+        # ARC pods set their own, which any step env entry would override, even an empty one.
+        if: ${{ runner.environment != 'self-hosted' }}
+        shell: bash
+        env:
+          DIR: ${{ runner.temp }}/sccache
+        run: echo "SCCACHE_DIR=$DIR" >> "$GITHUB_ENV"
 
       - name: Restore sccache dir
         id: sccache-cache
@@ -685,7 +701,6 @@ jobs:
         env:
           # A Windows or macOS leg lints its own OS's code first.
           HYPERCI_CLIPPY_IN_TEST: ${{ runner.os != 'Linux' && 'true' || '' }}
-          SCCACHE_DIR: ${{ runner.environment != 'self-hosted' && format('{0}/sccache', runner.temp) || '' }}
         run: ${{ env.HYPERCI_INSTALL }} run test ${{ needs.plan.outputs.test-tier == 'full' && '--tier full' || '' }}
 
       - name: Run tests with a GitHub token
@@ -699,7 +714,6 @@ jobs:
           GH_TOKEN: ${{ inputs.test-github-token == 'org' && steps.org-read-token.outputs.token || github.token }}
           GITHUB_TOKEN: ${{ inputs.test-github-token == 'org' && steps.org-read-token.outputs.token || github.token }}
           HYPERCI_CLIPPY_IN_TEST: ${{ runner.os != 'Linux' && 'true' || '' }}
-          SCCACHE_DIR: ${{ runner.environment != 'self-hosted' && format('{0}/sccache', runner.temp) || '' }}
         run: ${{ env.HYPERCI_INSTALL }} run test ${{ needs.plan.outputs.test-tier == 'full' && '--tier full' || '' }}
 
       - name: Save sccache dir

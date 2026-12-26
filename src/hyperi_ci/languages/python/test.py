@@ -77,8 +77,12 @@ def _resolve_cmd(cmd: list[str]) -> list[str]:
     return cmd
 
 
-# pytest's exit code for "collected nothing", distinct from a failure (1).
+# pytest's exit codes for a bad command line and for "collected nothing".
+_PYTEST_USAGE_ERROR = 4
 _PYTEST_NO_TESTS_COLLECTED = 5
+
+# How a pytest with no pytest-cov rejects the coverage arguments.
+_NO_PYTEST_COV = re.compile(r"unrecognized arguments:.* --cov\b")
 
 # The closing line: "== 3 passed, 1 skipped, 2 deselected in 0.12s ==", with
 # no rule under -q, or "no tests ran in 0.01s".
@@ -302,7 +306,12 @@ def _run_pytest(
     cmd = _resolve_cmd(["pytest"] + args)
     info(f"  Running pytest{label}: {' '.join(cmd)}")
     kept = KeptLines(_KEEP)
-    rc, _tail = stream_cmd(cmd, on_line=kept, on_chunk=echo_chunk)
+    rc, tail = stream_cmd(cmd, on_line=kept, on_chunk=echo_chunk)
+    if rc == _PYTEST_USAGE_ERROR and _NO_PYTEST_COV.search(tail):
+        error(
+            "  Coverage needs pytest-cov, which isn't installed: add it to the dev "
+            "dependencies (`uv add --dev pytest-cov`), or set `test.coverage: false`"
+        )
     output = kept.text()
     prefix = f"{dir_tier}: " if dir_tier else ""
     announce_tier(test_tier, f"{prefix}{tier_detail(output)}")

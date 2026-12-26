@@ -37,6 +37,8 @@ class TestIndexAnnotations:
         version="1.13.5",
         title="dfe-loader",
         description="Loads events, into ClickHouse",
+        licenses="BUSL-1.1",
+        classification="product",
     )
 
     def _cmd(self, platforms: list[str]) -> list[str]:

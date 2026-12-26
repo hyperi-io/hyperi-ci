@@ -60,7 +60,7 @@ from hyperi_ci.quality.targets import (
     discover_tofu_dirs,
     git_ignored_dirs,
 )
-from hyperi_ci.tools import missing_tool
+from hyperi_ci.tools import missing_tool, not_run
 
 # What the deprecated `lint-manifests` and `lint-compose` verbs ran.
 MANIFEST_DIMENSIONS = ("helm", "kustomize", "manifests", "kube-linter", "checkov")
@@ -102,6 +102,7 @@ class Outcome:
         findings: Findings it surfaced.
         rc: 0 passed or advisory, 1 a gate failed.
         seconds: Elapsed time.
+        not_run: The checks in it that never ran.
 
     """
 
@@ -110,6 +111,16 @@ class Outcome:
     findings: int
     rc: int
     seconds: float
+    not_run: tuple[str, ...] = ()
+
+    @property
+    def verdict(self) -> str:
+        """The word the summary row ends on."""
+        if self.rc:
+            return "FAIL"
+        if self.not_run:
+            return f"not run: {', '.join(self.not_run)}"
+        return "ok" if self.targets else "skipped"
 
 
 def _positive(config: CIConfig, key: str, default: int) -> int:
@@ -525,10 +536,9 @@ QUALITY_DIMENSIONS = tuple(d for d in DIMENSIONS if d not in ("dockerfile", "che
 def _report(outcomes: list[Outcome]) -> None:
     info("lint-iac summary:")
     for o in outcomes:
-        verdict = "FAIL" if o.rc else "ok"
         info(
             f"  {o.dimension:<12} targets={o.targets:<4} findings={o.findings:<5} "
-            f"{o.seconds:6.1f}s {verdict}"
+            f"{o.seconds:6.1f}s {o.verdict}"
         )
 
 
@@ -573,6 +583,7 @@ def run(
         )
         for name in dimensions:
             before = fdg.surfaced_count()
+            idle = len(not_run())
             started = time.monotonic()
             with group(f"lint-iac: {name}"):
                 try:
@@ -587,6 +598,7 @@ def run(
                     findings=fdg.surfaced_count() - before,
                     rc=rc,
                     seconds=time.monotonic() - started,
+                    not_run=tuple(dict.fromkeys(not_run()[idle:])),
                 )
             )
     _report(outcomes)

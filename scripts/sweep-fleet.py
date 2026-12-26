@@ -269,15 +269,17 @@ def wait_for_image_canary(timeout_minutes: int, token: str | None) -> str:
     Returns:
         CANARY_CLEAR once no canary run is unfinished, CANARY_RUNNING when one
         still is at the deadline, CANARY_UNREAD when the first read failed. A
-        read failing after a run was seen keeps waiting, since that run is the
-        last thing known to be going.
+        read failing after a run was seen warns once and keeps waiting, since
+        that run is the last thing known to be going.
     """
     repo, workflow = rehearse_branch.IMAGE_CANARY
     deadline = time.time() + timeout_minutes * 60
     seen: int | None = None
+    lost = False
     while True:
         try:
             run_id = rehearse_branch.unfinished_run(repo, workflow, token)
+            lost = False
         except rehearse_branch.SweepUnreadableError as exc:
             if seen is None:
                 print(
@@ -286,6 +288,13 @@ def wait_for_image_canary(timeout_minutes: int, token: str | None) -> str:
                     flush=True,
                 )
                 return CANARY_UNREAD
+            if not lost:
+                print(
+                    f"::warning::cannot read {repo} runs any more, so run {seen} "
+                    f"is taken as unfinished: {exc}",
+                    flush=True,
+                )
+                lost = True
             run_id = seen
         if run_id is None:
             return CANARY_CLEAR
@@ -627,6 +636,12 @@ def main() -> int:
         help="wait for the runner-image canary, then exit without dispatching",
     )
     parser.add_argument(
+        "--canary-hand-over",
+        action="store_true",
+        help="at the canary deadline set the step output canary=running and exit 0, "
+        "so a second --canary-only step waits on under a fresh token",
+    )
+    parser.add_argument(
         "--skip-canary",
         action="store_true",
         help="dispatch without waiting, after a --canary-only step has waited",
@@ -680,6 +695,10 @@ def main() -> int:
         canary = wait_for_image_canary(
             args.canary_timeout_minutes, os.environ.get(CANARY_TOKEN_ENV) or None
         )
+        if canary == CANARY_RUNNING and args.canary_hand_over:
+            set_github_output(canary=CANARY_RUNNING)
+            print("Runner-image canary still running: the next step waits on.")
+            return 0
         if canary == CANARY_RUNNING:
             repo, workflow = rehearse_branch.IMAGE_CANARY
             print(

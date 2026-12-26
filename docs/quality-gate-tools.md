@@ -202,6 +202,7 @@ hyperi-ci refuses to report success from a rule-less scan: `blocking` fails the 
 - A local `hyperi-ci check` reads `~/.config/hyperi-ci/blocked-words`.
 - With no list (a fork PR, or a caller not passing the secret) no scan runs, and CI warns.
 - A finding prints the file and line, the commit or the PR field, never the word.
+- On a public repo the CI log gives only the number of places, because a file and line would lead any reader to the word. To see them, put the list in `~/.config/hyperi-ci/blocked-words` and run `hyperi-ci check --quick` in a clone. A local run can't see the PR title or body, so read those too.
 - A `quality.ignore` entry with `tool: blocked-words` leaves a path out of the file scan, such as test data copied from another project. Its `id` is the repo-relative path and its `reason` is required. Commit messages and PR text are still scanned.
 - PR text is read from the event that started the run, so a title edit after that is checked on the next push.
 
@@ -266,7 +267,7 @@ jobs:
 - kubeconform runs `-strict`, which fails an unknown field and a duplicate key. `quality.kubeconform.strict` set to `false`, `no` or `0` turns it off. Schemas come from the k8s defaults, the datreeio CRDs-catalog and `quality.kubeconform.schema_locations`, cached under `~/.cache/hyperi-ci` per kubeconform pin for at most 7 days.
 - A chart renders twice and the outputs must be byte-equal. `randAlphaNum`, `genCA` and `now` fail it, because every ArgoCD sync then reports drift. Helm test hooks are left out of the comparison. `quality.render_stable` relaxes this gate without touching kubeconform. `iac.helm.values` (repo-relative files) and `iac.helm.set` (`key: value`) apply to every render.
 - A kustomization owns only what it references (`resources`, `bases`, `components`, patches, generator files). A manifest beside it that no kustomization lists is still validated as a plain manifest.
-- A root module is one no other module calls by a local `source`. Called modules are validated through their callers, copied beside the root at the same relative path. Providers come from `TF_PLUGIN_CACHE_DIR` (default `~/.cache/hyperi-ci/tofu-plugins`).
+- A root module is one no other module calls by a local `source`. Called modules are validated through their callers, copied beside the root at the same relative path. Modules a `.tftest.hcl` or `.tofutest.hcl` run block names are copied too, because `tofu init` installs them. Providers come from `TF_PLUGIN_CACHE_DIR` (default `~/.cache/hyperi-ci/tofu-plugins`).
 - ansible-lint runs once from the repo root under the repo's `.ansible-lint`, `--offline`. Galaxy requirements install into scratch through `ANSIBLE_COLLECTIONS_PATH` and `ANSIBLE_ROLES_PATH`. The lint sees the scratch roles first, then each project's `roles_path`. A project under `exclude_paths` is not linted.
 - An assembled chart carries its own Checkov skips. `hyperi-ci chart assemble` writes the Checkov ids in the scalo-service library's `lint-skip.yaml` to the chart's `.hyperi-ci.yaml` as `quality.checkov.skip`, with each reason as a comment. `hyperi-ci lint-iac <chart>` applies them, and no run over the repo sees them.
 - Hidden and git-ignored directories are skipped by every IaC discovery: `.claude` worktrees, `.ansible` collections and `.terraform` caches are copies, not sources.
@@ -277,13 +278,13 @@ Guardrails:
 - Every tool call times out at `iac.timeout_seconds` (600), kills the tool's whole process group, and fails a blocking gate.
 - Checkov, ansible-lint and yamllint run under an `RLIMIT_AS` of `iac.memory_limit_mb` (4096). The Go binaries do not, since they reserve more address space than they use.
 - Nothing plans, applies, installs a chart or starts a cluster.
-- A missing tool warn-skips locally and fails a blocking gate in CI, where helm, tofu and kustomize are fetched at the versions pinned in `versions.yaml`.
+- On Linux a missing helm, tofu or kustomize is fetched at its `versions.yaml` pin. Any other missing tool warn-skips locally and fails a blocking gate in CI.
 
 ## Advisory (non-blocking) checks
 
 Two hygiene nudges run in the quality stage. Neither can fail a build.
 
-**Deprecated-file check.** A packaged table (`src/hyperi_ci/config/deprecated-files.yaml`) maps a retired project file to the nudge shown if it is present, a `::warning::` in CI. It flags `.releaserc.yaml` / `.yml`, `.hypersec-ci.yaml` / `.yml` and `TODO.md`. Driver: `src/hyperi_ci/quality/deprecated_files.py`, run by `hyperi-ci check` and in CI.
+**Deprecated-file check.** A packaged table (`src/hyperi_ci/config/deprecated-files.yaml`) maps a retired project file to the nudge shown if it is present, a `::warning::` in CI. It flags `.releaserc*`, `release.config.*`, `.hypersec-ci.yaml` / `.yml` and `TODO.md`. Driver: `src/hyperi_ci/quality/deprecated_files.py`, run by `hyperi-ci check` and in CI.
 
 **Repo-hygiene advisory (`alint`).** The external `alint` linter checks repo hygiene: a missing `.gitignore` / `.editorconfig`, tracked build artefacts, an absent lockfile. hyperi-ci ships a default config, `src/hyperi_ci/config/alint/hyperi.alint.yml` (alint's bundled baseline for our four languages, fact-gated), and passes it with `alint check -c`. A repo's own `.alint.yml` wins. Driver: `src/hyperi_ci/quality/repo_advisor.py`.
 

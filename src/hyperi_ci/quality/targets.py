@@ -11,6 +11,7 @@ are never linted. No target returns ``[]``, and the tool skips.
 """
 
 import os
+import re
 import subprocess
 from collections.abc import Iterable, Iterator
 from pathlib import Path
@@ -166,6 +167,23 @@ def compose_document(path: Path) -> dict | None:
     return data
 
 
+# docker compose's own file names. Other names in a compose/ directory may be templates.
+_COMPOSE_NAME = re.compile(r"(docker-)?compose(\.[\w.-]+)?\.ya?ml")
+
+
+def _is_broken_compose(path: Path) -> bool:
+    """Say whether a file with compose's own name isn't YAML at all."""
+    if not _COMPOSE_NAME.fullmatch(path.name):
+        return False
+    try:
+        yaml.load(path.read_text(encoding="utf-8"), Loader=_TolerantLoader)  # noqa: S506
+    except yaml.YAMLError:
+        return True
+    except (OSError, UnicodeDecodeError):
+        return False
+    return False
+
+
 def _compose_surface() -> surfaces.Surface | None:
     """Return the ``docker-compose`` entry from the dependency-surface catalogue."""
     return next((s for s in surfaces.load() if s.id == "docker-compose"), None)
@@ -177,7 +195,8 @@ def discover_compose_files(
     """Return every docker-compose file under ``root``, pruned and sorted.
 
     Names come from the ``docker-compose`` surface in ``config/dep-surfaces.yaml``,
-    and a match must hold a ``services`` mapping. The tree is walked rather than
+    and a match must hold a ``services`` mapping. One with compose's own name that
+    isn't YAML is kept, so ``docker compose config`` reports it. The tree is walked rather than
     asking git, so an uncommitted file is linted too.
     """
     root = Path(root)
@@ -191,7 +210,7 @@ def discover_compose_files(
             if not surfaces.matches(surface, rel):
                 continue
             path = here / fn
-            if compose_document(path) is not None:
+            if compose_document(path) is not None or _is_broken_compose(path):
                 out.append(path)
     return sorted(out)
 

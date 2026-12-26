@@ -22,7 +22,7 @@ import pytest
 import yaml
 
 from hyperi_ci import config as config_module
-from hyperi_ci.config import load_config
+from hyperi_ci.config import CIConfig, load_config
 from hyperi_ci.languages.golang import release as go_release
 from hyperi_ci.languages.python import release as py_release
 from hyperi_ci.languages.rust import release as rust_release
@@ -174,7 +174,6 @@ class TestRustUpload:
         assert checked == [True]
         assert [c[0][:2] for c in recorder.calls] == [
             ["cargo", "metadata"],
-            ["cargo", "metadata"],
             ["cargo", "package"],
         ]
         assert "--workspace" not in recorder.calls[-1][0]
@@ -321,17 +320,103 @@ class TestNpmUploadArgv:
         monkeypatch.setenv(token_env, "fake-npm-token")
         recorder = _Recorder()
         monkeypatch.setattr(ts_release, "run_cmd", recorder)
-        tarball = tmp_path / "p.tgz"
+        tarball = _tarball(tmp_path / "p.tgz", {"name": "p", "version": "1.2.3"})
 
         assert getattr(ts_release, publish)(tarball) == 0
 
         ((cmd, cwd, _env),) = recorder.calls
         assert cmd[:3] == ["npm", "publish", str(tarball)]
         assert "--ignore-scripts" in cmd
+        assert "--tag" not in cmd
         assert cmd[cmd.index("--registry") + 1] == registry
         assert "fake-npm-token" not in " ".join(cmd)
         assert cwd is not None and cwd != tmp_path
         assert not (tmp_path / ".npmrc").exists()
+
+    @pytest.mark.parametrize(
+        ("version", "publish_config", "tag"),
+        [
+            ("1.2.3", None, []),
+            ("1.2.3+build-7", None, []),
+            ("1.2.0-beta.1", None, ["--tag", "beta"]),
+            ("1.2.0-alpha", None, ["--tag", "alpha"]),
+            ("1.2.0-0.3.7", None, ["--tag", "next"]),
+            ("1.2.0-x.7", None, ["--tag", "next"]),
+            ("1.2.0-beta.1", {"tag": "canary"}, []),
+            ("1.2.0-beta.1", {"access": "public"}, ["--tag", "beta"]),
+        ],
+    )
+    def test_a_prerelease_never_takes_the_latest_tag(
+        self,
+        tmp_path: Path,
+        version: str,
+        publish_config: dict[str, str] | None,
+        tag: list[str],
+    ) -> None:
+        manifest: dict[str, Any] = {"name": "p", "version": version}
+        if publish_config is not None:
+            manifest["publishConfig"] = publish_config
+        assert ts_release._dist_tag(_tarball(tmp_path / "p.tgz", manifest)) == tag
+
+
+class TestPythonUploadVersion:
+    """A stale wheel is a skipped upload on PyPI, so the release would pass."""
+
+    @pytest.mark.parametrize(
+        ("names", "version", "fault"),
+        [
+            (["a_b-1.2.3-py3-none-any.whl", "a_b-1.2.3.tar.gz"], "1.2.3", None),
+            (
+                ["a_b-1.2.0b1-py3-none-any.whl", "a_b-1.2.0b1.tar.gz"],
+                "1.2.0-beta.1",
+                None,
+            ),
+            (["THIRD-PARTY-NOTICES"], "1.2.3", None),
+            (
+                ["a_b-1.2.2-py3-none-any.whl"],
+                "1.2.3",
+                "a_b-1.2.2-py3-none-any.whl is not",
+            ),
+            (
+                ["a_b-1.2.3-py3-none-any.whl", "a_b-1.2.2.tar.gz"],
+                "1.2.3",
+                "a_b-1.2.2.tar.gz",
+            ),
+            (["a_b-1.2.3.dev4+gabc-py3-none-any.whl"], "1.2.3", "is not version 1.2.3"),
+            (["nonsense.whl"], "1.2.3", "Invalid wheel filename"),
+            (["a_b-1.2.0.tar.gz"], "1.2.0-canary.1", "not a version PyPI accepts"),
+        ],
+    )
+    def test_only_the_release_version_is_uploaded(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+        names: list[str],
+        version: str,
+        fault: str | None,
+    ) -> None:
+        (tmp_path / "dist").mkdir()
+        for name in names:
+            (tmp_path / "dist" / name).write_bytes(b"")
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setenv("HYPERCI_VERSION", version)
+        uploads: list[Any] = []
+        monkeypatch.setattr(
+            py_release,
+            "run_destinations",
+            lambda *args: uploads.append(args) or 0,
+        )
+        refused: list[str] = []
+        monkeypatch.setattr(py_release, "error", refused.append)
+
+        rc = py_release.run(CIConfig(_raw={}))
+
+        if fault is None:
+            assert (rc, len(uploads), refused) == (0, 1, [])
+        else:
+            assert (rc, uploads) == (1, [])
+            assert fault in refused[0]
 
 
 def _npm_package(root: Path, markers: Path) -> None:

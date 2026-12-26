@@ -28,6 +28,7 @@ from pathlib import Path
 import pytest
 import yaml
 
+from hyperi_ci.languages.rust import beta_clippy
 from tests.git_helpers import commit, init_repo
 
 WORKFLOW_DIR = Path(__file__).parent.parent.parent / ".github" / "workflows"
@@ -222,6 +223,7 @@ def _jobs_saving_the_uv_cache(workflow_name: str) -> list[str]:
     [
         *(f"workflows/{name}" for name in LANGUAGE_WORKFLOWS),
         "workflows/iac-ci.yml",
+        "workflows/linux-repo.yml",
         "workflows/_release-tail.yml",
         "actions/setup-runtime/action.yml",
     ],
@@ -237,7 +239,8 @@ def test_the_cli_install_holds_third_party_deps_to_the_cooldown(rel: str) -> Non
     exempt = {
         flags[i + 1] for i, f in enumerate(flags) if f == "--exclude-newer-package"
     }
-    assert exempt == {"hyperi-ci=P0D", "scalo=P0D"}, rel
+    # scalo needs a recent grippo, so holding grippo back holds scalo back too.
+    assert exempt == {"hyperi-ci=P0D", "scalo=P0D", "grippo=P0D"}, rel
 
 
 class TestOneJobSavesTheUvCache:
@@ -2466,6 +2469,10 @@ class TestRunnerSelection:
             assert wf["jobs"][job]["env"]["HYPERCI_RUNNER_MODE"] == (
                 "${{ needs.plan.outputs.runner-mode }}"
             )
+
+    def test_quality_tells_the_cli_its_own_runner_label(self) -> None:
+        quality = _load_workflow("rust-ci.yml")["jobs"]["quality"]
+        assert quality["env"][beta_clippy.LABEL_ENV] == quality["runs-on"]
 
 
 class TestReleaseTailRunners:

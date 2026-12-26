@@ -452,6 +452,7 @@ def _image_spec(
         move_latest=move_latest,
     )
 
+    from hyperi_ci.classification import resolve_checkout
     from hyperi_ci.description_source import resolve_description
     from hyperi_ci.init import detect_license
 
@@ -478,6 +479,7 @@ def _image_spec(
         title=image_name,
         description=description,
         licenses=detect_license(Path.cwd()),
+        classification=resolve_checkout(Path.cwd())[0].effective,
         optimized=not skip_optimize(config),
         created=created,
     )

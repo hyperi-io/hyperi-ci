@@ -5,13 +5,17 @@
 # License:   BUSL-1.1 - HYPERI PTY LIMITED
 # Copyright: (c) 2026 HYPERI PTY LIMITED
 
+import re
+import shutil
 import subprocess
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 import yaml
 
 from hyperi_ci import init as init_module
+from hyperi_ci.config import load_config
 from hyperi_ci.init import (
     GUIDE_POINTER,
     _has_releaserc,
@@ -23,7 +27,10 @@ from hyperi_ci.init import (
     init_project,
     render_contributing,
 )
+from hyperi_ci.preflight import unread_secrets
 from hyperi_ci.versions import runtime_version
+
+_R2 = {"R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY"}
 
 
 class TestLicenseConfig:
@@ -122,16 +129,72 @@ class TestRenderTemplates:
         self, workflow_file: str
     ) -> None:
         workflows = Path(__file__).resolve().parents[2] / ".github" / "workflows"
-        reusable = yaml.safe_load((workflows / workflow_file).read_text("utf-8"))
+        text = (workflows / workflow_file).read_text("utf-8")
+        reusable = yaml.safe_load(text)
+        tail = (workflows / "_release-tail.yml").read_text("utf-8")
         declared = {
             name
-            for name, spec in reusable[True]["workflow_call"]["secrets"].items()
-            if not str((spec or {}).get("description", "")).startswith("Unused.")
+            for name in reusable[True]["workflow_call"]["secrets"]
+            if f"secrets.{name}" in text + tail
         }
         caller = yaml.safe_load(_render_workflow("my-project", workflow_file))
         passed = caller["jobs"]["ci"]["secrets"]
         assert set(passed) == declared
         assert all(v == f"${{{{ secrets.{k} }}}}" for k, v in passed.items())
+
+    @pytest.mark.parametrize(
+        ("files", "config", "kept"),
+        [
+            ({"src/lib.rs": ""}, "", {"CARGO_REGISTRY_TOKEN", *_R2}),
+            ({"src/main.rs": "fn main() {}"}, "", _R2),
+            ({"src/lib.rs": "", "publish": "false"}, "", _R2),
+            (
+                {"src/lib.rs": "", "publish": "false"},
+                "release:\n  destinations:\n    binaries: false\n",
+                set(),
+            ),
+            ({"src/lib.rs": ""}, "release:\n  destinations:\n    cargo: false\n", _R2),
+            ({"src/lib.rs": ""}, "release:\n  enabled: false\n", set()),
+        ],
+        ids=[
+            "library",
+            "binary-app",
+            "publish-false",
+            "publish-false-no-binaries",
+            "cargo-off",
+            "release-off",
+        ],
+    )
+    @pytest.mark.skipif(shutil.which("cargo") is None, reason="needs cargo")
+    def test_a_caller_passes_no_credential_its_release_never_reads(
+        self, tmp_path: Path, files: dict[str, str], config: str, kept: set[str]
+    ) -> None:
+        publish = files.pop("publish", "true")
+        (tmp_path / "src").mkdir()
+        for name, text in files.items():
+            (tmp_path / name).write_text(text, encoding="utf-8")
+        (tmp_path / "Cargo.toml").write_text(
+            f'[package]\nname = "thing"\nversion = "1.0.0"\npublish = {publish}\n',
+            encoding="utf-8",
+        )
+        (tmp_path / ".hyperi-ci.yaml").write_text(
+            "language: rust\n" + config, encoding="utf-8"
+        )
+
+        assert init_project(tmp_path, seed_tag=False) == 0
+
+        caller = yaml.safe_load(
+            (tmp_path / ".github" / "workflows" / "ci.yml").read_text("utf-8")
+        )
+        passed = set(caller["jobs"]["ci"]["secrets"])
+        assert passed & {"CARGO_REGISTRY_TOKEN", *_R2} == kept
+        assert "GH_APP_PRIVATE_KEY" in passed
+
+    def test_an_unclassified_crate_keeps_its_token(self, tmp_path: Path) -> None:
+        (tmp_path / "Cargo.toml").write_text("[package]\n", encoding="utf-8")
+        with patch("hyperi_ci.preflight._publishes_a_crate", return_value=None):
+            unread = unread_secrets(load_config(project_dir=tmp_path), tmp_path)
+        assert "CARGO_REGISTRY_TOKEN" not in unread
 
     def test_workflow_grants_what_the_release_tail_needs(self) -> None:
         caller = yaml.safe_load(_render_workflow("my-project", "rust-ci.yml"))
@@ -408,7 +471,7 @@ class TestInitProject:
 
     def test_skips_existing_without_force(self, tmp_path: Path) -> None:
         (tmp_path / "pyproject.toml").write_text("[project]\n")
-        existing = "existing content"
+        existing = "release:\n  channel: beta\n"
         (tmp_path / ".hyperi-ci.yaml").write_text(existing)
         rc = init_project(tmp_path)
         assert rc == 0
@@ -502,6 +565,48 @@ class TestInitProject:
             ln for ln in content.splitlines() if "uvx" in ln and "hyperi-ci" in ln
         ]
         assert f"--python {runtime_version('python')}" in uvx_line
+        # The wait on new releases is the one CI installs hyperi-ci under.
+        workflow = Path(__file__).parents[2] / ".github/workflows/python-ci.yml"
+        [install] = [
+            ln
+            for ln in workflow.read_text(encoding="utf-8").splitlines()
+            if ln.strip().startswith("HYPERCI_INSTALL:")
+        ]
+        waits = re.findall(r"--exclude-newer\S* \S+", install)
+        assert waits
+        assert re.findall(r"--exclude-newer\S* \S+", uvx_line) == waits
+
+    @pytest.mark.parametrize(
+        ("fetch", "check", "code", "said"),
+        [
+            pytest.param(0, 0, 0, "", id="valid-message"),
+            pytest.param(0, 1, 1, "", id="rejected-message"),
+            pytest.param(2, 0, 0, "was not checked", id="fetch-fails"),
+        ],
+    )
+    def test_commit_hook_blocks_only_a_message_it_checked(
+        self, tmp_path: Path, fetch: int, check: int, code: int, said: str
+    ) -> None:
+        (tmp_path / "pyproject.toml").write_text("[project]\n")
+        init_project(tmp_path, only=[".githooks/commit-msg"])
+        bin_dir = tmp_path / "bin"
+        bin_dir.mkdir()
+        uvx = bin_dir / "uvx"
+        uvx.write_text(
+            f'#!/bin/sh\ncase "$*" in *--version) exit {fetch};; esac\nexit {check}\n'
+        )
+        uvx.chmod(0o755)
+        result = subprocess.run(
+            [shutil.which("bash") or "bash", ".githooks/commit-msg", "msg"],
+            cwd=tmp_path,
+            env={"PATH": str(bin_dir)},
+            capture_output=True,
+            encoding="utf-8",
+            errors="replace",
+        )
+        assert result.returncode == code, result.stderr
+        assert said in result.stderr
+        assert bool(result.stderr) is bool(said)
 
     def test_new_project_starts_on_alpha_channel(self, tmp_path: Path) -> None:
         (tmp_path / "pyproject.toml").write_text("[project]\n")
