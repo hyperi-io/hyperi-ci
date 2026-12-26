@@ -84,7 +84,7 @@ on:
       node-version:
         type: string
         # hyperi-ci:pin runtimes.node
-        default: "24"
+        default: "26"
         description: "Node.js runtime the prepare job packs an npm package with, and Tag & Release publishes it with (only used when language=typescript)"
       submodules:
         type: string

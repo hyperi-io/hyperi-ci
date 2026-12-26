@@ -647,10 +647,10 @@ runtimes:
       - .github/actions/setup-runtime/action.yml
       - .github/actions/predict-version/action.yml
   # The default for a project that declares nothing, on an LTS line until
-  # 2028-04-30 (nodejs/Release schedule.json). The runner image bakes this major
+  # 2029-04-30 (nodejs/Release schedule.json). The runner image bakes this major
   # alone (bootstrap.py), through the `tools.nvm` pin.
   node:
-    version: "24"
+    version: "26"
     pin:
       - .github/workflows/ts-ci.yml
       - .github/workflows/_release-tail.yml
