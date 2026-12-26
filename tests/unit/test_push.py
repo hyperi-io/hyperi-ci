@@ -6,6 +6,7 @@
 # Copyright: (c) 2026 HYPERI PTY LIMITED
 
 import os
+import shutil
 import subprocess
 from pathlib import Path
 from unittest.mock import MagicMock, patch
@@ -780,10 +781,16 @@ class TestPrePushHook:
         assert hook.exists()
         assert hook.stat().st_mode & 0o755
 
+        bash = shutil.which("bash") or "bash"
+        cli = tmp_path / "bin" / "hyperi-ci"
+        cli.parent.mkdir()
+        cli.touch(0o755)
+        path = f"{cli.parent}{os.pathsep}{os.environ['PATH']}"
+
         def push(**env: str) -> subprocess.CompletedProcess[str]:
             return subprocess.run(
-                ["bash", str(hook)],
-                env={"PATH": os.environ["PATH"], **env},
+                [bash, str(hook)],
+                env={"PATH": path, **env},
                 capture_output=True,
                 encoding="utf-8",
                 errors="replace",
@@ -797,6 +804,9 @@ class TestPrePushHook:
         # The message sends people to the checks, never round them.
         assert "--no-ci" not in blocked.stderr
         assert "HYPERCI_PUSH" not in blocked.stderr
+        # A contributor without hyperi-ci can't follow it, so theirs goes through.
+        path = str(tmp_path / "empty")
+        assert push().returncode == 0
 
     def test_init_preserves_existing_pre_push_hook(self, tmp_path) -> None:
         """Verify init does not overwrite an existing pre-push hook."""

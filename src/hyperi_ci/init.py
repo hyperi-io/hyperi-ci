@@ -862,8 +862,9 @@ def init_project(
             "#!/usr/bin/env bash\n"
             "# Enforce hyperi-ci push instead of bare git push\n"
             "# hyperi-ci push sets HYPERCI_PUSH=1 before calling git push\n"
+            "# A contributor without hyperi-ci pushes as usual\n"
             "\n"
-            'if [ "${HYPERCI_PUSH:-}" = "1" ]; then\n'
+            'if [ "${HYPERCI_PUSH:-}" = "1" ] || ! command -v hyperi-ci >/dev/null 2>&1; then\n'
             "    exit 0\n"
             "fi\n"
             "\n"
