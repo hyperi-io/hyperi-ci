@@ -3,6 +3,21 @@
 Rendered by CI and committed back at the end of a release -- do not edit by
 hand. Release notes also appear on the GitHub Releases page, one per tag.
 
+## [2.17.79](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.78...v2.17.79) (2026-12-26)
+
+### Bug Fixes
+
+* **bench:** read a header-only performance.tsv as no baseline ([123afb4](https://github.com/hyperi-io/hyperi-ci/commit/123afb47fcbef54bdc24f3afd712a977dc6b8ba9))
+* check outside pull request messages and titles ([290dc53](https://github.com/hyperi-io/hyperi-ci/commit/290dc53dd84c345bea879a16c903a954daaf6af8))
+* **ci:** run CI in forks ([077ee22](https://github.com/hyperi-io/hyperi-ci/commit/077ee226ac0a7405d4dfa7e795ace71ac9908a06))
+* **config:** let repos raise six timeouts and retry counts ([707fa05](https://github.com/hyperi-io/hyperi-ci/commit/707fa05d27ed5e1ce74c76f5e27271f9e1baea67))
+* **deps:** move domutils to 4.1.2 in the docs tools ([e4c987e](https://github.com/hyperi-io/hyperi-ci/commit/e4c987e4d9c6b4d81a18b91a66ccb4385f9012e8))
+* **init:** keep HyperI files out of other repos ([a3eff5b](https://github.com/hyperi-io/hyperi-ci/commit/a3eff5bc6f26b7a5fe4583282460f1bf50e5cf36))
+* **init:** let a commit through when its hook can't fetch hyperi-ci ([32c624a](https://github.com/hyperi-io/hyperi-ci/commit/32c624a4a7afcd1a693278ec31731dac94fdb149))
+* **release:** match semantic-release breaking change markers ([9f390ec](https://github.com/hyperi-io/hyperi-ci/commit/9f390ec6ac1bad5f9dd71a9e8683ae50786c1e0d)), references [#1215](https://github.com/hyperi-io/hyperi-ci/issues/1215)
+* **release:** tag releases with semantic-release 26 ([80f1383](https://github.com/hyperi-io/hyperi-ci/commit/80f138326c16449f5c12780955f0cecd93ee1205)), closes [#1169](https://github.com/hyperi-io/hyperi-ci/issues/1169)
+* **security:** stop a merged config change from leaking a token or a file ([2c36a32](https://github.com/hyperi-io/hyperi-ci/commit/2c36a32236086a854ddaacf7dcea0f4a8b71d86d))
+
 ## [2.17.78](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.77...v2.17.78) (2026-12-25)
 
 ### Bug Fixes
