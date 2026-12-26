@@ -11,6 +11,7 @@ from typing import Any
 import pytest
 
 from hyperi_ci.release_rules import (
+    breaking_line,
     classify_commit,
     default_type_bump,
     releases,
@@ -26,6 +27,8 @@ def test_default_map_is_semantic_release_defaults() -> None:
         "feat": "minor",
         "fix": "patch",
         "perf": "patch",
+        "FEAT": "minor",
+        "FIX": "patch",
     }
 
 
@@ -52,11 +55,67 @@ def test_default_map_is_a_copy() -> None:
         ("fix(core)!: change return", "major"),
         ("fix: x\n\nBREAKING CHANGE: removed API", "major"),
         ("fix: x\n\nBREAKING-CHANGE: hyphenated", "major"),
+        ("feat(Some Scope): add source", "minor"),
+        ("chore(a)(b)!: drop flag", "major"),
+        ("Fix!: drop flag", "major"),
+        ("!: drop flag", "major"),
+        ("feat:no space", "none"),
+        ("fix!:no space", "none"),
+        ("fix(a) !: space before the bang", "none"),
+        (" feat: leading space", "none"),
+        ("\n\nfeat: leading blank lines", "minor"),
+        ("foo-bar!: hyphen in the type", "none"),
+        ("fix(api)!: drop v1 (deprecated): use v2", "major"),
+        ("fix(api): drop v1 (deprecated)!: use v2", "major"),
+        ("FEAT: x", "minor"),
+        ("FIX: x", "patch"),
+        ("Fix: x", "none"),
+        ("breaking change: as the subject", "none"),
+        ('Revert "feat: x"\n\nThis reverts commit abc1234.', "patch"),
+        ('Revert "feat!: x"\n\nThis reverts commit abc1234.', "patch"),
+        ('Revert "x"\n\nNo hash here.', "none"),
+        ("chore: undo\n\nThis reverts commit abc1234.", "none"),
+        ("", "none"),
         ("not conventional at all", "none"),
     ],
 )
 def test_classify_commit_defaults(message: str, expected: str) -> None:
     assert classify_commit(message) == expected
+
+
+# Each verdict is what @semantic-release/commit-analyzer 14.0.0 returns for the line.
+@pytest.mark.parametrize(
+    ("line", "major"),
+    [
+        ("BREAKING CHANGE: x", True),
+        ("breaking-change: any case", True),
+        ("Breaking Change:no space", True),
+        ("breaking change:", True),
+        ("* breaking change: bullet", True),
+        ("Text first\nbreaking change: later", True),
+        ("Text first\r\nbreaking change: crlf", True),
+        ("Closes: #1\nBREAKING CHANGE: after a footer", True),
+        ("BREAKING CHANGE no colon", False),
+        ("Breaking change detection is on", False),
+        ("BREAKING CHANGE : space before the colon", False),
+        (" BREAKING CHANGE: indented", False),
+        ("**BREAKING CHANGE:** bold", False),
+        ("| breaking change: table |", False),
+        ("breaking changes: plural", False),
+        ("breaking  change: two spaces", False),
+        ("- breaking change: dash", False),
+        ("> breaking change: quote", False),
+        ("`BREAKING CHANGE:` in backticks", False),
+        ("Note: BREAKING CHANGE: mid-line", False),
+        ("-- Details --\nBREAKING CHANGE: below a field line", False),
+        ("--\nBREAKING CHANGE: below a rule", True),
+        ("BREAKING CHANGE: x\n-- Details --", True),
+    ],
+)
+def test_which_body_lines_make_a_major(line: str, major: bool) -> None:
+    message = f"fix: x\n\n{line}"
+    assert classify_commit(message) == ("major" if major else "patch")
+    assert bool(breaking_line(message)) is major
 
 
 def test_releases_helper() -> None:

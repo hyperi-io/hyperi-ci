@@ -608,6 +608,13 @@ watch:
       no release can upload binaries to R2.
     gate: "AWS publishes a successor key - replace the .asc and _AWS_CLI_KEY_FPR"
     issue: 155
+  conventionalcommits-v11:
+    what: "lift conventional-changelog-conventionalcommits past its `major: 10` hold"
+    blocked_by: >-
+      @semantic-release/release-notes-generator 15.0.1 and commit-analyzer
+      14.0.0 are built for preset 10. The composite runs @main, so no PR run
+      catches a preset ahead of them.
+    gate: "release-notes-generator and commit-analyzer both take preset 11 - then raise `major:`"
 
 # Language runtimes (default versions in workflow inputs)
 #
