@@ -3,6 +3,15 @@
 Rendered by CI and committed back at the end of a release -- do not edit by
 hand. Release notes also appear on the GitHub Releases page, one per tag.
 
+## [2.17.82](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.81...v2.17.82) (2026-12-26)
+
+### Bug Fixes
+
+* **actionlint:** accept GitHub-hosted runner labels ([b8f0590](https://github.com/hyperi-io/hyperi-ci/commit/b8f059057d8938ce02427c72d3033d606799d34b))
+* **check:** run the quality gates on a repo with no language ([ee0a2db](https://github.com/hyperi-io/hyperi-ci/commit/ee0a2dbbc72a1d7e07e4c04de5e4c10260d2b6eb))
+* **iac:** retry a schema download that kubeconform gave up on ([3ab8fde](https://github.com/hyperi-io/hyperi-ci/commit/3ab8fde5b643d918771a260caba5e994e7d3ba42))
+* **init:** say hyperi-ci did not start in the commit hook ([1c0699d](https://github.com/hyperi-io/hyperi-ci/commit/1c0699d75a19fbed7e11c93f8b213c77b6af2a49))
+
 ## [2.17.81](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.80...v2.17.81) (2026-12-26)
 
 ### Bug Fixes
