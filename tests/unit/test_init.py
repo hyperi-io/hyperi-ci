@@ -649,7 +649,9 @@ class TestInitProject:
         [
             pytest.param(0, 0, 0, "", id="valid-message"),
             pytest.param(0, 1, 1, "", id="rejected-message"),
-            pytest.param(2, 0, 0, "was not checked", id="fetch-fails"),
+            pytest.param(
+                2, 0, 0, "uvx: no Python\nWarning: hyperi-ci did not", id="no-start"
+            ),
         ],
     )
     def test_commit_hook_blocks_only_a_message_it_checked(
@@ -661,7 +663,9 @@ class TestInitProject:
         bin_dir.mkdir()
         uvx = bin_dir / "uvx"
         uvx.write_text(
-            f'#!/bin/sh\ncase "$*" in *--version) exit {fetch};; esac\nexit {check}\n'
+            f'#!/bin/sh\ncase "$*:{fetch}" in\n*--version:0) exit 0;;\n'
+            f'*--version:*) echo "uvx: no Python" >&2; exit {fetch};;\nesac\n'
+            f"exit {check}\n"
         )
         uvx.chmod(0o755)
         result = subprocess.run(
