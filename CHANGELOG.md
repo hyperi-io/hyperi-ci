@@ -3,6 +3,12 @@
 Rendered by CI and committed back at the end of a release -- do not edit by
 hand. Release notes also appear on the GitHub Releases page, one per tag.
 
+## [2.17.81](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.80...v2.17.81) (2026-12-26)
+
+### Bug Fixes
+
+* **typescript:** install Corepack when Node has none ([9d2e19b](https://github.com/hyperi-io/hyperi-ci/commit/9d2e19bf29849f329bf5c740e324e23cdf778e0e)), closes [#1273](https://github.com/hyperi-io/hyperi-ci/issues/1273)
+
 ## [2.17.80](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.79...v2.17.80) (2026-12-26)
 
 ### Bug Fixes
