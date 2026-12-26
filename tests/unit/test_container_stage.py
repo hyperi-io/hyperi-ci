@@ -888,6 +888,20 @@ class TestLegMode:
         assert built["output"] is None
         assert built["metadata_file"] is None
 
+    @pytest.mark.parametrize("ci", [True, False])
+    def test_only_ci_pulls_base_images_from_the_mirror(
+        self, seams: _Seams, monkeypatch: pytest.MonkeyPatch, ci: bool
+    ) -> None:
+        monkeypatch.setenv("HYPERCI_CONTAINER_PLATFORM", "linux/arm64")
+        monkeypatch.setenv("HYPERCI_CONTAINER_CREATED", _CREATED)
+        monkeypatch.setattr(stage_module, "is_ci", lambda: ci)
+        monkeypatch.setattr(
+            stage_module, "build_contexts", lambda path, prefix: {str(path): prefix}
+        )
+        assert _mode("validate", "leg") == 0
+        expected = {"Dockerfile": "ghcr.io/hyperi-io/mirror"} if ci else None
+        assert seams.builds[0]["build_contexts"] == expected
+
 
 class TestNoEmulation:
     @pytest.fixture(autouse=True)

@@ -39,7 +39,9 @@ class _Script:
         return code, output
 
 
-def _run(script: _Script, monkeypatch, *, attempts: int = 3) -> tuple[int, list[float]]:
+def _run(
+    script: _Script, monkeypatch, *, attempts: int = 3, **kwargs
+) -> tuple[int, list[float]]:
     monkeypatch.setattr(build, "stream_cmd", script)
     slept: list[float] = []
     rc = build_and_push(
@@ -51,6 +53,7 @@ def _run(script: _Script, monkeypatch, *, attempts: int = 3) -> tuple[int, list[
         attempts=attempts,
         retry_delay=60.0,
         sleep=slept.append,
+        **kwargs,
     )
     return rc, slept
 
@@ -67,6 +70,34 @@ def test_marker_then_success_rebuilds_the_same_command(monkeypatch) -> None:
     assert len(script.calls) == 2
     assert script.calls[0] == script.calls[1]
     assert slept == [60.0]
+
+
+_BASE = "ubuntu:26.04@sha256:" + "a" * 64
+_CONTEXTS = {_BASE: f"docker-image://ghcr.io/hyperi-io/mirror/library/{_BASE}"}
+_IMAGE = "ghcr.io/hyperi-io/mirror/library/ubuntu"
+_BLOBS = "ghcr.io/v2/hyperi-io/mirror/library/ubuntu/blobs"
+
+
+@pytest.mark.parametrize(
+    ("error", "rebuilt"),
+    [
+        (f"failed to resolve source metadata for {_IMAGE}:26.04: not found", True),
+        (f"unexpected status from GET https://{_BLOBS}/x: 429", True),
+        ("current frontend does not support --build-context.", True),
+        ('process "/bin/sh -c false" did not complete: exit code: 1', False),
+    ],
+)
+def test_only_a_mirror_failure_is_rebuilt_from_docker_hub(
+    monkeypatch, error: str, rebuilt: bool
+) -> None:
+    log = f"#2 [context {_BASE}] {_IMAGE}:26.04\nERROR: failed to build: {error}\n"
+    script = _Script([(1, log), (0, "built")])
+    rc, slept = _run(script, monkeypatch, attempts=1, build_contexts=_CONTEXTS)
+    assert rc == (0 if rebuilt else 1)
+    assert slept == []
+    assert ["--build-context" in cmd for cmd in script.calls] == (
+        [True, False] if rebuilt else [True]
+    )
 
 
 def test_marker_on_every_attempt_fails_after_n(monkeypatch) -> None:
