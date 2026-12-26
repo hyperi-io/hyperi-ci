@@ -32,7 +32,7 @@ from hyperi_ci.common import (
     warn,
 )
 from hyperi_ci.config import VALID_PROJECT_STATUSES, CIConfig, load_config
-from hyperi_ci.detect import detect_language
+from hyperi_ci.detect import NO_LANGUAGE, declares_no_language, detect_language
 from hyperi_ci.languages.quality_common import (
     GateReasonRequiredError,
     mode_ceiling,
@@ -109,6 +109,9 @@ _LANGUAGE_ALIASES = {
 
 # Release handlers that run repo code (semver checks, npm pack); the rest only upload.
 _RELEASE_RUNS_REPO_CODE = frozenset({"rust", "typescript"})
+
+# What a project declaring `language: none` can run.
+_NO_LANGUAGE_STAGES = ("quality", "test", "build")
 
 # `publish` stays accepted because hyperi-io/vector-vrl invokes
 # `hyperi-ci run publish` directly from a hand-rolled workflow.
@@ -287,6 +290,15 @@ def _run_lint_iac(config: CIConfig) -> int:
     return lint_iac.run(Path.cwd(), config, dimensions=(lint_iac.RUNNERS,))
 
 
+def _run_all_iac(config: CIConfig) -> int:
+    """Run every dimension at its own mode, as ``iac-ci.yml`` does.
+
+    Dockerfiles are left out, because the quality stage already ran hadolint.
+    """
+    dimensions = tuple(d for d in lint_iac.DIMENSIONS if d != "dockerfile")
+    return lint_iac.run(Path.cwd(), config, dimensions=dimensions)
+
+
 def stage_quality(language: str, config: CIConfig, *, local: bool = False) -> int:
     """Quality checks -- gitleaks + language-specific checks."""
     # A non-fatal nudge, so it runs first and even when quality is disabled.
@@ -337,7 +349,8 @@ def stage_quality(language: str, config: CIConfig, *, local: bool = False) -> in
     with group("droast Dockerfile advisory"):
         droast.run(config)
 
-    rc = _run_lint_iac(config)
+    iac = _run_all_iac if language == NO_LANGUAGE else _run_lint_iac
+    rc = iac(config)
     if rc != 0:
         return rc
 
@@ -366,6 +379,10 @@ def stage_quality(language: str, config: CIConfig, *, local: bool = False) -> in
         rc = _run_local_gates(config)
         if rc != 0:
             return rc
+
+    if language == NO_LANGUAGE:
+        info("No language checks: this project declares `language: none`")
+        return 0
 
     extra_env: dict[str, str] = {}
     if language == "rust":
@@ -686,8 +703,19 @@ def run_stage(
     info(f"HyperI CI -- {stage}")
 
     language = detect_language(project_dir)
+    if not language and declares_no_language(project_dir):
+        language = NO_LANGUAGE
     if not language:
-        error("Could not detect project language")
+        error(
+            "Could not detect project language. Set `language:` in "
+            ".hyperi-ci.yaml, or `language: none` for a repo that has none."
+        )
+        return 1
+    if language == NO_LANGUAGE and stage not in _NO_LANGUAGE_STAGES:
+        error(
+            f"The {stage} stage needs a language, and this project declares "
+            "`language: none`"
+        )
         return 1
 
     info(f"Detected language: {language}")
@@ -698,6 +726,13 @@ def run_stage(
     status = str(config.get("project.status") or "").strip().lower()
     if status in VALID_PROJECT_STATUSES:
         info(f"Project status: {status}{_STATUS_CLARIFIER.get(status, '')}")
+
+    if language == NO_LANGUAGE and stage != "quality":
+        info(
+            f"{stage} skipped: this project declares `language: none`. A command "
+            "it needs before a push goes in `quality.local_gates`."
+        )
+        return 0
 
     handler = _STAGE_HANDLERS[stage]
     try:

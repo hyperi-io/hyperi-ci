@@ -203,6 +203,62 @@ class TestProjectDirReachesTheHandlers:
         assert "semgrep" not in said[0]
 
 
+class TestADeclaredProjectWithNoLanguage:
+    """`language: none` runs the quality stage and says what it skips."""
+
+    @pytest.fixture(autouse=True)
+    def _in_tmp(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setattr(config_module, "_config_cache", None)
+
+    @staticmethod
+    def _declare(root: Path) -> None:
+        (root / ".hyperi-ci.yaml").write_text("language: none\n", encoding="utf-8")
+
+    @pytest.mark.parametrize("rc", [0, 1])
+    def test_quality_runs_and_its_result_stands(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, rc: int
+    ) -> None:
+        self._declare(tmp_path)
+        seen: list[str] = []
+
+        def _quality(language: str, _config: CIConfig, *, local: bool) -> int:
+            seen.append(language)
+            return rc
+
+        monkeypatch.setitem(dispatch._STAGE_HANDLERS, "quality", _quality)
+        assert dispatch.run_stage("quality", project_dir=tmp_path, local=True) == rc
+        assert seen == ["none"]
+
+    @pytest.mark.parametrize("stage", ["test", "build"])
+    def test_a_stage_with_nothing_to_run_says_it_was_skipped(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stage: str
+    ) -> None:
+        self._declare(tmp_path)
+        said: list[str] = []
+        monkeypatch.setattr(dispatch, "info", said.append)
+        assert dispatch.run_stage(stage, project_dir=tmp_path) == 0
+        assert any(line.startswith(f"{stage} skipped") for line in said), said
+
+    @pytest.mark.parametrize("stage", ["setup", "container", "release", "publish"])
+    def test_a_stage_that_ships_something_fails(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stage: str
+    ) -> None:
+        self._declare(tmp_path)
+        said: list[str] = []
+        monkeypatch.setattr(dispatch, "error", said.append)
+        assert dispatch.run_stage(stage, project_dir=tmp_path) == 1
+        assert "needs a language" in said[0]
+
+    def test_an_undeclared_project_fails_and_names_the_setting(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        said: list[str] = []
+        monkeypatch.setattr(dispatch, "error", said.append)
+        assert dispatch.run_stage("test", project_dir=tmp_path) == 1
+        assert "`language: none`" in said[0]
+
+
 class TestAnOwedReasonFailsTheStage:
     """A security gate turned down with no reason fails the quality stage.
 

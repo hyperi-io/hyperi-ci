@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from hyperi_ci import detect
-from hyperi_ci.detect import detect_language
+from hyperi_ci.detect import declares_no_language, detect_language
 
 
 class TestDetectLanguage:
@@ -68,6 +68,19 @@ class TestDetectLanguage:
         (tmp_path / ".hyperi-ci.yaml").write_text("language: golang\n")
         (tmp_path / "pyproject.toml").write_text("[project]\n")
         assert detect_language(tmp_path) == "golang"
+
+    @pytest.mark.parametrize("source", ["config", "env"])
+    def test_a_declared_none_beats_a_marker(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: str
+    ) -> None:
+        (tmp_path / "package.json").write_text("{}")
+        assert not declares_no_language(tmp_path)
+        if source == "env":
+            monkeypatch.setenv("HYPERI_CI_LANGUAGE", "none")
+        else:
+            (tmp_path / ".hyperi-ci.yaml").write_text("language: None\n")
+        assert detect_language(tmp_path) is None
+        assert declares_no_language(tmp_path)
 
 
 class TestAMalformedConfigFileIsNotFatal:

@@ -253,6 +253,7 @@ compose-config resolves every file alone first. A file named `docker-compose.<x>
 
 - **Inside `hyperi-ci run quality`**, for a language repo. Every dimension runs except dockerfile (hadolint already runs in the stage) and checkov. One umbrella mode, `quality.iac`, decides whether a gate failure fails the stage. It ships `warn`, which caps every tool at `warn`: findings show as warnings and the stage passes. `blocking` runs each tool at its own mode from the table, so a blocking tool's failure fails the stage. `disabled` skips lint-iac. The runners dimension is the org runner policy, not IaC lint: it runs at its own mode (`quality.runner_rules`) whatever `quality.iac` says.
 - **In `iac-ci.yml`**, for a repo with no language pipeline. It runs `hyperi-ci lint-iac .` with every dimension, checkov included, on the runner map's `jobs.default` runner ([runtime/runners.md](runtime/runners.md#the-runner-map)). It takes no secrets and builds, tags and publishes nothing. `quality.iac` does not apply there.
+- **In a local `hyperi-ci check`**, for a repo with no language pipeline. Set `language: none` in `.hyperi-ci.yaml`. The check then runs every quality gate that needs no language (gitleaks, semgrep, hadolint, the doc checks, commit messages, `quality.local_gates`) and every dimension at its own mode, as `iac-ci.yml` does. It says that tests and the build are skipped. `language: none` also wins over a stray `package.json` or `requirements.txt`.
 
 ```yaml
 # .github/workflows/ci.yml in an IaC-only repo
