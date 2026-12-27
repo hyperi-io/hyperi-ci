@@ -25,7 +25,7 @@ on:
       node-version:
         type: string
         # hyperi-ci:pin runtimes.node
-        default: "24"
+        default: "26"
         description: "Node.js version"
       tag:
         type: string

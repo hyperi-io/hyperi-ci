@@ -65,7 +65,7 @@ let mermaid;
 try {
   const { parseHTML } = await load("linkedom");
   const dom = parseHTML("<!doctype html><html><body></body></html>");
-  // `navigator` is a read-only getter on the Node 24 global, so it is left
+  // `navigator` is a read-only getter on the Node global, so it is left
   // alone; mermaid's parse path does not read it.
   globalThis.window = dom.window;
   globalThis.document = dom.document;
