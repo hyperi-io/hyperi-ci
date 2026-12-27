@@ -176,6 +176,34 @@ def test_parse_ref(ref: str, expected: Pin | None) -> None:
             id="compose-built-image-is-not-a-pull",
         ),
         pytest.param(
+            "examples/greeter/k8s.yaml",
+            "kind: Service\n"
+            "---\n"
+            "kind: Deployment\n"
+            "spec:\n"
+            "  containers:\n"
+            "    - name: greeter\n"
+            "      image: greeter:local\n"
+            "      imagePullPolicy: Never\n"
+            "    - name: cache\n"
+            "      image: redis:8.2\n"
+            "      imagePullPolicy: IfNotPresent\n",
+            {Pin("library/redis", "8.2", "")},
+            id="kubernetes-never-pulled",
+        ),
+        pytest.param(
+            "compose.yaml",
+            "services:\n"
+            "  app:\n"
+            "    image: app:local\n"
+            "    pull_policy: never\n"
+            "  cache:\n"
+            "    image: redis:8.2\n"
+            "    pull_policy: always\n",
+            {Pin("library/redis", "8.2", "")},
+            id="compose-never-pulled",
+        ),
+        pytest.param(
             ".github/workflows/docker-build.yml",
             "jobs:\n"
             "  app:\n"
