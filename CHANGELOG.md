@@ -3,6 +3,19 @@
 Rendered by CI and committed back at the end of a release -- do not edit by
 hand. Release notes also appear on the GitHub Releases page, one per tag.
 
+## [2.17.83](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.82...v2.17.83) (2026-12-27)
+
+### Bug Fixes
+
+* **ci:** run Node jobs on Node 26 by default ([2e21b78](https://github.com/hyperi-io/hyperi-ci/commit/2e21b784a817cb6adf89d33cea30c52330890e00))
+* **container:** pull digest-pinned base images from the GHCR mirror ([eb52cf5](https://github.com/hyperi-io/hyperi-ci/commit/eb52cf53de3828cfc2ff940c9838efd8c5abab0e))
+* **deps:** bump 14 CI tools and 6 GitHub actions ([62c6eb0](https://github.com/hyperi-io/hyperi-ci/commit/62c6eb07fd6eea88e1dbe101093b31ded32c8f82))
+* **deps:** lock scalo 2.32.58 and grippo 0.5.12 ([858ca88](https://github.com/hyperi-io/hyperi-ci/commit/858ca88265be2ff93860c92c9835c91fcff3c865))
+* **iac:** fetch the Kubernetes schemas with git at a pinned commit ([1b9a311](https://github.com/hyperi-io/hyperi-ci/commit/1b9a311a83bdde4b216c999c79ac2d22b6deb876))
+* **mirror:** skip images a manifest never pulls ([f42bac4](https://github.com/hyperi-io/hyperi-ci/commit/f42bac4af11ac2f12416b2b16d241e797d66c485))
+* **quality:** drop the droast Dockerfile check ([bb03d32](https://github.com/hyperi-io/hyperi-ci/commit/bb03d32cc216fd0d322623081edd4783d24b5773))
+* **release:** stop a release run when release.enabled is false ([eaab69a](https://github.com/hyperi-io/hyperi-ci/commit/eaab69a1827608caf5aaf89dfbf6599b71f462d8)), references [#791](https://github.com/hyperi-io/hyperi-ci/issues/791)
+
 ## [2.17.82](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.81...v2.17.82) (2026-12-26)
 
 ### Bug Fixes
