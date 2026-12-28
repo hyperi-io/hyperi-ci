@@ -9,8 +9,10 @@
 A horizon label is stale once it has waited ``issues.horizons`` releases of its
 own scope since it was applied. A repo horizon counts the repo's GA ``v*``
 tags, a program horizon counts the program's releases as
-:func:`hyperi_ci.labels.program_releases_since` finds them. ``release-blocker``
-holds a cut by design and ``backlog`` is unscheduled, so neither goes stale.
+:func:`hyperi_ci.labels.program_releases_since` finds them. ``next-minor`` waits
+only on a new minor or major line and ``next-major`` on a new major, so a patch
+never counts against either. ``release-blocker`` holds a cut by design and
+``backlog`` is unscheduled, so neither goes stale.
 
 The report also lists gate conflicts and untriaged issues, through
 :func:`hyperi_ci.labels_check.check_issues`, the same rule ``labels --check``
@@ -40,6 +42,11 @@ from hyperi_ci.labels import (
 from hyperi_ci.labels_check import IssueRef, Report, check_issues, is_work, label_names
 
 CONFIG_KEY = "issues.horizons"
+
+type _Version = tuple[int, int, int]
+
+# How many leading version parts must rise for a release to count.
+_PARTS = {"next-patch": 3, "next-minor": 2, "next-major": 1}
 
 # Version of the `labels --stale --json` shape, raised when a key is removed or
 # retyped.
@@ -259,8 +266,27 @@ def _read_list(endpoint: str) -> list[Any]:
     return result.data
 
 
-def repo_release_dates(repo: str) -> list[datetime]:
-    """Return when each GA ``v*`` tag of ``repo`` was made.
+@dataclass(frozen=True, slots=True)
+class _Release:
+    """One GA release, and the highest version out before it."""
+
+    at: datetime
+    version: _Version
+    previous: _Version | None
+
+    def counts_for(self, horizon: str) -> bool:
+        """Return True when this release is one ``horizon`` waits on.
+
+        A patch horizon takes every release, a backport included.
+        """
+        parts = _PARTS[horizon]
+        if parts == 3 or self.previous is None:
+            return True
+        return self.version[:parts] > self.previous[:parts]
+
+
+def repo_releases(repo: str) -> list[_Release]:
+    """Return each GA ``v*`` tag of ``repo``, oldest first.
 
     An annotated tag's tagger date, else the tagged commit's date: GitHub keeps
     no creation time for a lightweight tag. Prerelease tags are skipped.
@@ -285,7 +311,7 @@ def repo_release_dates(repo: str) -> list[datetime]:
     )
     if not isinstance(result.data, list):
         raise HorizonReadError(result.reason or f"the tags of {repo} were not JSON")
-    dates: list[datetime] = []
+    tags: list[tuple[datetime, _Version]] = []
     for page in result.data:
         try:
             nodes = page["data"]["repository"]["refs"]["nodes"]
@@ -295,14 +321,20 @@ def repo_release_dates(repo: str) -> list[datetime]:
             tag = node.get("name") if isinstance(node, Mapping) else None
             if not isinstance(tag, str) or not tag.startswith("v"):
                 continue
-            if ga_version(tag) is None:
+            version = ga_version(tag)
+            if version is None:
                 continue
             target = node.get("target") or {}
             tagger = target.get("tagger") or {}
             stamp = tagger.get("date") or target.get("committedDate")
             if isinstance(stamp, str):
-                dates.append(_when(stamp))
-    return dates
+                tags.append((_when(stamp), version))
+    releases: list[_Release] = []
+    highest: _Version | None = None
+    for at, version in sorted(tags):
+        releases.append(_Release(at, version, highest))
+        highest = version if highest is None else max(highest, version)
+    return releases
 
 
 def _candidates(
@@ -407,9 +439,9 @@ def stale_report(
             continue
         applied[(item.number, item.label)] = _applied(repo, item, events)
 
-    releases: dict[str, list[datetime]] = {}
+    releases: dict[str, list[_Release]] = {}
     if any(not c.program for c in candidates):
-        releases[""] = repo_release_dates(repo)
+        releases[""] = repo_releases(repo)
     for name, status in report.programs.items():
         if status.released_state != "released":
             continue
@@ -423,7 +455,11 @@ def stale_report(
                 status, released_state="error", error=str(exc)
             )
             continue
-        releases[name] = [_when(release.at) for release in found]
+        releases[name] = [
+            _Release(_when(release.at), version, ga_version(release.previous))
+            for release in found
+            if (version := ga_version(release.version)) is not None
+        ]
 
     for item in candidates:
         key = (item.number, item.label)
@@ -431,7 +467,11 @@ def stale_report(
             continue
         report.checked += 1
         when, source = applied[key]
-        count = sum(1 for at in releases[item.program] if at > when)
+        count = sum(
+            1
+            for release in releases[item.program]
+            if release.at > when and release.counts_for(item.horizon)
+        )
         limit = thresholds.of(item.horizon, item.program)
         if limit is not None and count >= limit:
             report.stale.append(
