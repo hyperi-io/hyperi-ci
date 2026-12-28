@@ -202,12 +202,14 @@ class ProgramRelease:
         version: The GA version it moved to.
         at: When the commit landed, ISO 8601 UTC.
         commit: The commit SHA.
+        previous: The highest GA version before it, empty when it is the first.
 
     """
 
     version: str
     at: str
     commit: str
+    previous: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -1065,7 +1067,8 @@ def program_releases_since(
         version = ga_version(value(index))
         if version is not None and (top is None or version > top):
             sha, date = history[index]
-            releases.append(ProgramRelease(str(value(index)), date, sha))
+            previous = ".".join(map(str, top)) if top else ""
+            releases.append(ProgramRelease(str(value(index)), date, sha, previous))
             top = version
     return tuple(releases)
 

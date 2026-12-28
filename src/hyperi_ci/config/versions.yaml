@@ -93,7 +93,7 @@ tools:
     repo: yannh/kubernetes-json-schema
     release_source: commits
   crds-catalog:
-    version: "3b743852b824013b4c6f16fbe7668882adb3e9af"
+    version: "6e41066928e40c53fca051e347546547ec96bb43"
     repo: datreeio/CRDs-catalog
     release_source: commits
   # Tagged `lychee-vX.Y.Z`, so the tag is not the version with a v on it.
@@ -305,13 +305,13 @@ tools:
   # The ARC image bakes it for RUSTC_WRAPPER, and a GitHub-hosted Rust job
   # installs it. Linux is musl, macOS and Windows the `.tar.gz` assets.
   sccache:
-    version: "v0.21.0"
+    version: "v0.22.0"
     repo: mozilla/sccache
     sha256:
-      x86_64: 178e37c0b0d48f8f95f72b6ea9e1f2c1327be93822dc98de36d25c851dc65c80
-      aarch64: 3665b29aa28a6bf40eb13cbc559a0597822d3cf6c868015de1dacd8372266918
-      aarch64-apple-darwin: 64d017986906adbec6cadbae46d3c43ede9ce9a330c5a79fc4f00aaa80abecb1
-      x86_64-pc-windows-msvc: 70c0123db19dca4599c572908846b974c4e1a24525e34a311ce2c6476504ca22
+      x86_64: 4b3f16ecc0fb2062961848ec79443fe1a925be80b9d1f9a6985a4fbd839e357c
+      aarch64: cacd62d3ca19167f6ab9a0aeb571bef7b1da368ef008817f3f40074ffa5aceb0
+      aarch64-apple-darwin: 6dc66b4708994e0fae454f290ec010cb54eb3e1d409580c1c4bd5e99aad0d2ab
+      x86_64-pc-windows-msvc: f3e893fc0fda950e02e2537fb4b9d2437d1cd5885bdf663daa0632c4d2e3bc76
   # The bake runs this rustup-init from static.rust-lang.org/rustup/archive/
   # rather than the sh.rustup.rs script. The toolchains it then installs still
   # track the channels in bootstrap.yaml. Bare-semver tags and no GitHub
@@ -382,11 +382,11 @@ tools:
   # runner has none. Digests cross-checked against upstream's SHA256SUMS and
   # checksums.txt at pin time.
   tofu:
-    version: "v1.13.10"
+    version: "v1.13.12"
     repo: opentofu/opentofu
     sha256:
-      amd64: f606b6117ee03177374806d56d580bde7b512aff69f86d2b9f3148dced4ca375
-      arm64: 9dcdabf93c5209feaa35a7bb6d41f4d71b0880c4c4dfaf275d612f5b6facc28a
+      amd64: febcebe26ebe2929634b30af516666aa37ca41a96d327c05282180e3f135eaa7
+      arm64: 527353c62e14b9204064511e0b41edf01891e920f4ae916bf729513ac850ddc1
   # MONOREPO like rustsec: api/, kyaml/ and cmd/config/ tag from the same repo.
   kustomize:
     version: "v5.8.3"
@@ -435,7 +435,7 @@ tools:
   # diagram-check runs `merrow diagram lint`, with --no-render except on a CI
   # main push or release, where merrow[render] fetches its own browser.
   merrow:
-    version: "0.1.19"
+    version: "0.1.20"
     pypi: merrow
   pip-licenses:
     version: "6.0.2"
@@ -679,10 +679,10 @@ runtimes:
   # dl.google.com's `.sha256` files at pin time. `--stable` warns when go.dev's
   # current stable has moved past it.
   go:
-    version: "1.27.1"
+    version: "1.27.5"
     sha256:
-      amd64: 63d339f0da5ab53635a56f2490a7984dfe12dfcff22ad749f63edaf590168445
-      arm64: 3450b45a3f9ee8568792736a5c5e70a1f2e9b36c35a8f74958c03e51d7d92bec
+      amd64: 174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91
+      arm64: 6646f0fca41f88090aef3ebbfc2b93a80b33c329f16f8a140302809eea0ebbdb
   # LLVM major every Rust job installs bolt-NN, lld-NN and clang-NN from, and the
   # only one the runner image bakes (toolchains/llvm.yaml). HYPERCI_LLVM_VERSION,
   # then `build.rust.llvm_version` in .hyperi-ci.yaml, override it per job.

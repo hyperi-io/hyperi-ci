@@ -317,8 +317,24 @@ def _select_pinned_release(
     return best
 
 
+_GH_TIMEOUT_SECONDS = 60
+
+# In the 403 an org with an IP allow list gives a token from anywhere else.
+_IP_ALLOW_LIST = "IP allow list"
+
+
+def _anonymous_json(path: str) -> Any:
+    """GET a GitHub API path with no token, which no IP allow list refuses."""
+    with urllib.request.urlopen(  # noqa: S310  # nosemgrep: python.lang.security.audit.dynamic-urllib-use-detected.dynamic-urllib-use-detected
+        f"https://api.github.com{path}",
+        timeout=_GH_TIMEOUT_SECONDS,
+        context=web_context(),
+    ) as response:
+        return json.load(response)
+
+
 def _gh_json(path: str) -> Any:
-    """GET a GitHub API path, parsed as JSON. None on any failure.
+    """GET a GitHub API path, parsed as JSON. None on any failure, with the reason.
 
     Returns the parsed JSON (typically dict or list) or None. Typed `Any`
     because the JSON shape varies per endpoint - callers `isinstance`-guard
@@ -331,12 +347,21 @@ def _gh_json(path: str) -> Any:
             text=True,
             encoding="utf-8",
             errors="replace",
-            timeout=15,
+            timeout=_GH_TIMEOUT_SECONDS,
         )
         if result.returncode != 0:
+            reason = result.stderr.strip() or f"exit {result.returncode}"
+            if _IP_ALLOW_LIST in reason:
+                return _anonymous_json(path)
+            print(f"  gh api {path} failed: {reason}")
             return None
         return json.loads(result.stdout)
-    except (subprocess.TimeoutExpired, FileNotFoundError, json.JSONDecodeError):
+    except (
+        subprocess.TimeoutExpired,
+        OSError,
+        json.JSONDecodeError,
+    ) as exc:
+        print(f"  gh api {path} failed: {exc}")
         return None
 
 
@@ -1181,7 +1206,10 @@ def _latest_tool_release(spec: dict, now: datetime) -> tuple[str | None, str]:
     elif spec.get("release_source") == "tags":
         releases = _tag_releases(str(repo), now)
     else:
-        releases = _gh_json(f"/repos/{repo}/releases?per_page=100")
+        # GitHub cancels a list as big as 100 of OpenTofu's releases (27 MB).
+        # A tag prefix means several tools share the list, so that needs more.
+        page = 100 if spec.get("tag_prefix") else 30
+        releases = _gh_json(f"/repos/{repo}/releases?per_page={page}")
     if not isinstance(releases, list):
         return None, "lookup-failed"
     releases = _tool_releases(spec, cast("list[dict[str, Any]]", releases))

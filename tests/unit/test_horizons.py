@@ -167,6 +167,32 @@ class TestRepoHorizons:
         [item] = _stale(DEFAULTS).stale
         assert (item.releases_since, item.threshold) == (1, 1)
 
+    @pytest.mark.parametrize(
+        ("horizon", "tags", "waited"),
+        [
+            pytest.param("next-minor", ["1.4.1", "1.4.2", "1.4.3"], 0, id="patches"),
+            pytest.param("next-minor", ["1.4.1", "1.5.0", "1.5.1"], 1, id="one-minor"),
+            pytest.param("next-minor", ["1.5.1", "1.6.0"], 2, id="no-dot-zero-ga"),
+            pytest.param("next-minor", ["1.5.0", "2.0.0"], 2, id="a-major-counts"),
+            pytest.param("next-minor", ["1.3.9"], 0, id="a-backport"),
+            pytest.param("next-major", ["1.4.1", "1.5.0"], 0, id="no-major"),
+            pytest.param("next-major", ["1.5.0", "2.0.0", "2.1.0"], 1, id="a-major"),
+            pytest.param("next-patch", ["1.4.1", "1.3.9", "1.5.0"], 3, id="patch"),
+        ],
+    )
+    def test_a_horizon_waits_only_on_its_own_kind_of_release(
+        self, github: FakeGitHub, horizon: str, tags: list[str], waited: int
+    ) -> None:
+        github.issues = [_issue(1, [horizon])]
+        github.events[1] = [_event(horizon, "2026-10-01T00:00:00Z")]
+        github.tags = [("v1.4.0", "2026-09-30T00:00:00Z")]
+        github.tags += [
+            (f"v{tag}", f"2026-10-{day:02d}T00:00:00Z")
+            for day, tag in enumerate(tags, start=2)
+        ]
+        report = _stale(_limits(stale_after={horizon: 1}))
+        assert [item.releases_since for item in report.stale] == [waited] * bool(waited)
+
     def test_prerelease_and_non_version_tags_never_count(
         self, github: FakeGitHub
     ) -> None:
@@ -273,6 +299,21 @@ class TestProgramHorizons:
         [since] = github.endpoints("&since=")
         assert "since=2026-09-01T00:00:00Z" in since[0]
         assert github.endpoints("graphql") == []
+
+    def test_a_patch_never_counts_against_a_program_minor(
+        self, github: FakeGitHub
+    ) -> None:
+        _dfe_history(
+            github,
+            ("2026-09-10T00:00:00Z", '"2.1.1"'),
+            ("2026-09-11T00:00:00Z", '"2.1.2"'),
+            ("2026-09-12T00:00:00Z", '"2.2.1"'),
+        )
+        github.issues = [_issue(1, ["backlog", "dfe:next-minor"])]
+        github.events[1] = [_event("dfe:next-minor", "2026-09-01T00:00:00Z")]
+        assert _stale(DEFAULTS).stale == []
+        [item] = _stale(_limits(stale_after={"next-minor": 1})).stale
+        assert item.releases_since == 1
 
     def test_the_strictest_program_label_is_the_one_checked(
         self, github: FakeGitHub

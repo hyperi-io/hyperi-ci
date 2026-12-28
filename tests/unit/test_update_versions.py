@@ -888,6 +888,51 @@ class TestLatestToolRelease:
         ) == (None, "no-candidate")
 
 
+@pytest.mark.parametrize(
+    ("script", "reason"),
+    [
+        ("echo 'gh: IP not permitted (HTTP 403)' >&2; exit 1", "HTTP 403"),
+        ("exit 4", "exit 4"),
+        ("echo '<!DOCTYPE html>'", "Expecting value"),
+    ],
+)
+def test_a_failed_api_call_prints_its_reason(
+    monkeypatch, tmp_path: Path, capsys, script: str, reason: str
+) -> None:
+    gh = tmp_path / "gh"
+    gh.write_text(f"#!/bin/sh\n{script}\n", encoding="utf-8")
+    gh.chmod(0o755)
+    monkeypatch.setenv("PATH", str(tmp_path), prepend=":")
+    assert update_versions._gh_json("/repos/o/r/releases") is None
+    printed = capsys.readouterr().out
+    assert "/repos/o/r/releases" in printed
+    assert reason in printed
+
+
+def test_an_ip_allow_list_refusal_is_asked_again_without_the_token(
+    monkeypatch, tmp_path: Path
+) -> None:
+    gh = tmp_path / "gh"
+    gh.write_text(
+        "#!/bin/sh\n"
+        "echo 'gh: the `o` organization has an IP allow list enabled (HTTP 403)' >&2\n"
+        "exit 1\n",
+        encoding="utf-8",
+    )
+    gh.chmod(0o755)
+    monkeypatch.setenv("PATH", str(tmp_path), prepend=":")
+    asked: list[object] = []
+
+    def urlopen(url: object, **_kwargs: object) -> io.BytesIO:
+        asked.append(url)
+        return io.BytesIO(b'[{"tag_name": "v2.16.0"}]')
+
+    monkeypatch.setattr(update_versions.urllib.request, "urlopen", urlopen)
+    assert update_versions._gh_json("/repos/o/r/releases") == [{"tag_name": "v2.16.0"}]
+    # A plain URL carries no Authorization header.
+    assert asked == ["https://api.github.com/repos/o/r/releases"]
+
+
 class TestTagReleaseSource:
     """`release_source: tags` for a repo that stopped cutting GitHub Releases.
 
