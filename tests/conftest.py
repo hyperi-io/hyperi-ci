@@ -6,6 +6,7 @@
 # Copyright: (c) 2026 HYPERI PTY LIMITED
 
 import functools
+import os
 import re
 import shutil
 import ssl
@@ -135,6 +136,22 @@ def _write_elf(
 def make_elf() -> Callable[..., Path]:
     """Factory for real ELF files with a chosen section table."""
     return _write_elf
+
+
+@pytest.fixture(scope="session")
+def semantic_release_tree(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """The locked release tooling, from a given folder or a fresh `npm ci`."""
+    given = os.environ.get("HYPERCI_TEST_SEMANTIC_RELEASE_DIR")
+    if given:
+        return Path(given)
+    if not shutil.which("npm"):
+        pytest.skip("npm is not installed -- the test needs the locked plugins")
+    action = Path(__file__).parents[1] / ".github/actions/setup-semantic-release"
+    root = tmp_path_factory.mktemp("semantic-release")
+    for name in ("package.json", "package-lock.json"):
+        shutil.copy(action / name, root / name)
+    run_cmd(["npm", "ci", "--ignore-scripts", "--no-audit", "--no-fund"], cwd=root)
+    return root
 
 
 def _fork_history(

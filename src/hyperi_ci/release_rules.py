@@ -50,11 +50,11 @@ _SEMREL_DEFAULT_BUMP: dict[str, str] = {
     "FIX": "patch",
 }
 
-# The conventionalcommits preset's header pattern: any word as the type, any
-# scope, and a space after the colon.
-_HEADER_RE = re.compile(r"(?P<type>\w*)(?:\(.*\))?!?: ", re.ASCII)
+# The conventionalcommits preset's header pattern: a type with no space, colon,
+# bracket or `!` in it, any scope, and a space after the colon.
+_HEADER_RE = re.compile(r"(?P<type>[^\s:()!]*)(?:\(.*\))?!?: ")
 # Matched apart, because a later `): ` in the subject hides the `!` from the above.
-_BREAKING_HEADER_RE = re.compile(r"\w*(?:\(.*\))?!: ", re.ASCII)
+_BREAKING_HEADER_RE = re.compile(r"[^\s:()!]*(?:\(.*\))?!: ")
 # conventional-commits-parser's note pattern, matched line by line.
 _BREAKING_LINE_RE = re.compile(r"(?:\*\s+)?BREAKING[ -]CHANGE:", re.IGNORECASE)
 # A `-- text --` line. The parser reads everything below it as that field's value.
