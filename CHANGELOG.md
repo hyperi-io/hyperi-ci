@@ -3,6 +3,14 @@
 Rendered by CI and committed back at the end of a release -- do not edit by
 hand. Release notes also appear on the GitHub Releases page, one per tag.
 
+## [2.17.85](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.84...v2.17.85) (2026-12-28)
+
+### Bug Fixes
+
+* **deps:** bump drifted pins (versions-audit) ([a8507eb](https://github.com/hyperi-io/hyperi-ci/commit/a8507eb647817fcb0d351ec2eb36cbd100e72bf2))
+* **deps:** update 16 locked packages ([7bdef16](https://github.com/hyperi-io/hyperi-ci/commit/7bdef164ca84614cd2be723848ec0634362ecc04))
+* **release:** update the commit-parsing preset to 10.4.3 ([18f83a5](https://github.com/hyperi-io/hyperi-ci/commit/18f83a5564f0fe046aaa6f3c6e36c923d322f43c))
+
 ## [2.17.84](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.83...v2.17.84) (2026-12-28)
 
 ### Bug Fixes
