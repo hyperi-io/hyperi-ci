@@ -61,6 +61,7 @@ When counting how many releases an item has waited, a repo release is a `v*` git
 
 - a repo horizon counts the repo's GA `v*` tags made after the label's last `labeled` event
 - a `dfe:` horizon counts the times `latest` moved to a new, higher GA version after it, read from the commit history of dfe-infra `versions.yaml`
+- `next-patch` counts every release, `next-minor` only one that opens a new minor or major line, and `next-major` only a new major
 - prerelease tags, an rc in `latest` and a reverted cut never count
 - `release-blocker` and `backlog` never go stale, and a program with no GA yet has no stale horizons
 
