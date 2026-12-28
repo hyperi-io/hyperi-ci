@@ -888,6 +888,27 @@ class TestLatestToolRelease:
         ) == (None, "no-candidate")
 
 
+@pytest.mark.parametrize(
+    ("script", "reason"),
+    [
+        ("echo 'gh: IP not permitted (HTTP 403)' >&2; exit 1", "HTTP 403"),
+        ("exit 4", "exit 4"),
+        ("echo '<!DOCTYPE html>'", "Expecting value"),
+    ],
+)
+def test_a_failed_api_call_prints_its_reason(
+    monkeypatch, tmp_path: Path, capsys, script: str, reason: str
+) -> None:
+    gh = tmp_path / "gh"
+    gh.write_text(f"#!/bin/sh\n{script}\n", encoding="utf-8")
+    gh.chmod(0o755)
+    monkeypatch.setenv("PATH", str(tmp_path), prepend=":")
+    assert update_versions._gh_json("/repos/o/r/releases") is None
+    printed = capsys.readouterr().out
+    assert "/repos/o/r/releases" in printed
+    assert reason in printed
+
+
 class TestTagReleaseSource:
     """`release_source: tags` for a repo that stopped cutting GitHub Releases.
 

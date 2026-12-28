@@ -317,8 +317,12 @@ def _select_pinned_release(
     return best
 
 
+# OpenTofu's release list is 27 MB and takes 10 seconds on a good link.
+_GH_TIMEOUT_SECONDS = 60
+
+
 def _gh_json(path: str) -> Any:
-    """GET a GitHub API path, parsed as JSON. None on any failure.
+    """GET a GitHub API path, parsed as JSON. None on any failure, with the reason.
 
     Returns the parsed JSON (typically dict or list) or None. Typed `Any`
     because the JSON shape varies per endpoint - callers `isinstance`-guard
@@ -331,12 +335,19 @@ def _gh_json(path: str) -> Any:
             text=True,
             encoding="utf-8",
             errors="replace",
-            timeout=15,
+            timeout=_GH_TIMEOUT_SECONDS,
         )
         if result.returncode != 0:
+            reason = result.stderr.strip() or f"exit {result.returncode}"
+            print(f"  gh api {path} failed: {reason}")
             return None
         return json.loads(result.stdout)
-    except (subprocess.TimeoutExpired, FileNotFoundError, json.JSONDecodeError):
+    except (
+        subprocess.TimeoutExpired,
+        FileNotFoundError,
+        json.JSONDecodeError,
+    ) as exc:
+        print(f"  gh api {path} failed: {exc}")
         return None
 
 

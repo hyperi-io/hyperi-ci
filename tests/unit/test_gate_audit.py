@@ -177,6 +177,42 @@ class TestAuditReportsOnlyTheInvisibleFault:
         report = self._audit(runs, jobs)
         assert [f.kind for f in report.findings] == ["stale", "stale"]
 
+    @pytest.mark.parametrize(
+        ("newest_commit_days_ago", "skipped_since", "kinds"),
+        [
+            pytest.param(200, False, set(), id="no-commit-since-the-gate"),
+            pytest.param(29.5, False, set(), id="the-release-commit-of-that-run"),
+            pytest.param(28, False, {"stale"}, id="a-commit-no-run-saw"),
+            pytest.param(29.5, True, {"stale"}, id="a-later-run-skipped-the-gate"),
+            pytest.param(None, False, {"stale"}, id="commit-date-unreadable"),
+        ],
+    )
+    def test_an_old_gate_is_stale_only_when_the_repo_moved(
+        self,
+        newest_commit_days_ago: float | None,
+        skipped_since: bool,
+        kinds: set[str],
+    ) -> None:
+        gates = ("ci / Quality", "ci / Test")
+        runs = [_run(1, 30)]
+        jobs = {1: [_job(gate, "success", 30) for gate in gates]}
+        if skipped_since:
+            runs.insert(0, _run(2, 29.5))
+            jobs[2] = [_job(gate, "skipped", 29.5) for gate in gates]
+        newest = (
+            None
+            if newest_commit_days_ago is None
+            else NOW - timedelta(days=newest_commit_days_ago)
+        )
+        report = audit_runs(
+            "o/r",
+            runs,
+            lambda rid: jobs.get(rid, []),  # type: ignore[arg-type]
+            now=NOW,
+            newest_commit=newest,
+        )
+        assert {f.kind for f in report.findings} == kinds
+
     def test_a_gate_skipped_in_every_run_never_executed(self) -> None:
         # THE bug: every run concluded success, and nothing was verified.
         runs = [_run(2, 1), _run(1, 2)]
@@ -875,6 +911,30 @@ class TestAuditGatesCommand:
             assert " -- " not in lines[0]
         else:
             assert marker in lines[0]
+
+
+@pytest.mark.parametrize(
+    ("stderr", "audited"),
+    [("gh: Not Found (HTTP 404)", False), ("gh: Bad Gateway (HTTP 502)", True)],
+)
+def test_a_deleted_workflow_is_not_audited_on_its_old_runs(
+    monkeypatch: pytest.MonkeyPatch, stderr: str, audited: bool
+) -> None:
+    def fake(args: list[str], **_kwargs: object) -> SimpleNamespace:
+        path = args[1]
+        if "/contents/" in path:
+            return SimpleNamespace(returncode=1, stdout="", stderr=stderr)
+        body: object = {"workflow_runs": [_run(1, 30)]}
+        if "/jobs" in path:
+            body = {"jobs": [_job("ci / Quality", "success", 30)]}
+        elif "/commits" in path:
+            body = [{"commit": {"committer": {"date": _ts(1)}}}]
+        return SimpleNamespace(returncode=0, stdout=json.dumps(body), stderr="")
+
+    monkeypatch.setattr(gh, "gh_run", fake)
+    report = gate_audit.audit_repo("o/r", now=NOW)
+    assert (report.error is None) is audited
+    assert bool(report.findings) is audited
 
 
 def test_both_doctrine_gates_are_audited() -> None:

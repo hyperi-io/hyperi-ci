@@ -7,8 +7,8 @@
 #
 # The gate doctrine skips quality and test on non-bumping pushes to main, so a run
 # whose gate never executed still concludes `success`. A repo landing work by
-# direct push reports green while nothing has been verified (issue #96). This
-# makes the answer never more than a week old, with no PR needed.
+# direct push reports green while nothing has been verified (issue #96). A repo
+# with no commit since its gate last ran is left out, however long ago that was.
 #
 # Report-only. It reads other repos and writes to none of them.
 #
