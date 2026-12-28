@@ -3,6 +3,14 @@
 Rendered by CI and committed back at the end of a release -- do not edit by
 hand. Release notes also appear on the GitHub Releases page, one per tag.
 
+## [2.17.84](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.83...v2.17.84) (2026-12-28)
+
+### Bug Fixes
+
+* **ci:** read every upstream in the versions audit ([3c51a53](https://github.com/hyperi-io/hyperi-ci/commit/3c51a53b57785646c5e3af3540b48fa6fd47bb5e))
+* **ci:** stop the weekly audits failing on noise ([dbed763](https://github.com/hyperi-io/hyperi-ci/commit/dbed7630bb99b7e88bfdb727612745cec5e033ab))
+* **labels:** count only minors against next-minor ([2629c55](https://github.com/hyperi-io/hyperi-ci/commit/2629c5529b8bf69ae7e20cca6172de1aabe345b4))
+
 ## [2.17.83](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.82...v2.17.83) (2026-12-27)
 
 ### Bug Fixes
