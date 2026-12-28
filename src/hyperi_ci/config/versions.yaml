@@ -525,7 +525,7 @@ tools:
   # Its major moves with commit-analyzer's and release-notes-generator's: a
   # preset ahead of their conventional-changelog-writer breaks every dry-run.
   conventional-changelog-conventionalcommits:
-    version: 10.4.1
+    version: "10.4.3"
     major: 10
     npm: conventional-changelog-conventionalcommits
     lockfile: .github/actions/setup-semantic-release/package-lock.json
