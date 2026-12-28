@@ -18,7 +18,8 @@ this reads JOB level:
 
 Two faults are reported, whatever the repo's maturity:
 
-``stale``   the gate last executed longer ago than the window allows
+``stale``   the gate last executed longer ago than the window allows, and a
+            run has skipped it or a commit has landed since
 ``never``   no execution at all in the runs scanned
 
 **A FAILING gate is deliberately not a finding.** GitHub already shows a red
@@ -37,12 +38,12 @@ Report-only: it never writes to the repos it audits.
 import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import yaml
 
 from hyperi_ci.common import info, warn
-from hyperi_ci.gh import gh_api, repo_file
+from hyperi_ci.gh import RepoFileError, gh_api, read_repo_file, repo_file
 
 # Supplies one run's jobs, injected so tests need no network.
 JobsLookup = Callable[[object], list[dict]]
@@ -52,6 +53,9 @@ GATE_JOBS = ("Quality", "Test")
 
 DEFAULT_MAX_AGE_DAYS = 7
 DEFAULT_WORKFLOW = "ci.yml"
+
+# The release commit lands without a run, after the gates of the run that made it.
+_RELEASE_COMMIT_GRACE = timedelta(days=1)
 
 # Runs to look back through before giving up.
 DEFAULT_SCAN_LIMIT = 20
@@ -322,6 +326,25 @@ def scan_runs(runs: list[dict], jobs_for: JobsLookup) -> dict[str, GateStatus]:
     return statuses
 
 
+def newest_commit_at(full_name: str) -> datetime | None:
+    """Return when the default branch's newest commit landed, None if unreadable."""
+    data = gh_api([f"repos/{full_name}/commits?per_page=1"]).data
+    if not isinstance(data, list) or not data or not isinstance(data[0], dict):
+        return None
+    committer = (data[0].get("commit") or {}).get("committer") or {}
+    return _parse_ts(committer.get("date"))
+
+
+def _is_idle(status: GateStatus, newest_commit: datetime | None) -> bool:
+    """Return True when the gate checked everything on the default branch.
+
+    An unreadable commit date is never idle, so the finding stands.
+    """
+    if status.completed_at is None or newest_commit is None or status.skipped_before:
+        return False
+    return newest_commit <= status.completed_at + _RELEASE_COMMIT_GRACE
+
+
 def _run_started(run: dict) -> datetime:
     """Return when a run started, for ordering runs merged from two lists."""
     return (
@@ -391,11 +414,13 @@ def audit_runs(
     scheduled_runs: list[dict] | None = None,
     full_tier_expected: bool = False,
     full_tier_limit: int = DEFAULT_SCAN_LIMIT,
+    newest_commit: datetime | None = None,
 ) -> RepoReport:
     """Turn a run history into findings and the full tier's last pass.
 
     Split from :func:`audit_repo` so tests need no network. `scheduled_runs` are
     searched for the full tier alongside `runs`, and never for the gates.
+    A gate as new as `newest_commit` is never stale, however old it is.
     """
     now = now or datetime.now(UTC)
     report = RepoReport(repo=repo, runs_scanned=len(runs))
@@ -417,7 +442,7 @@ def audit_runs(
                     Finding("never", status.job, runs_scanned=report.runs_scanned)
                 )
             continue
-        if age > max_age_days:
+        if age > max_age_days and not _is_idle(status, newest_commit):
             # The conclusion is not consulted: a red gate is already visible.
             report.findings.append(Finding("stale", status.job, age_days=age))
 
@@ -454,7 +479,8 @@ def audit_repo(
 ) -> RepoReport:
     """Audit one repo's gate execution history and log its full-tier date."""
     runs = workflow_runs(full_name, workflow=workflow, limit=limit)
-    if runs is None:
+    # GitHub still lists the runs of a workflow file the repo has deleted.
+    if runs is None or not _has_workflow(full_name, workflow):
         return RepoReport(
             repo=full_name, error=f"no {workflow} workflow, or it is unreadable"
         )
@@ -474,9 +500,18 @@ def audit_repo(
         scheduled_runs=scheduled,
         full_tier_expected=expects_full_tier(full_name, workflow=workflow),
         full_tier_limit=limit,
+        newest_commit=newest_commit_at(full_name),
     )
     log_full_tier(report, max_age_days=max_age_days, now=now)
     return report
+
+
+def _has_workflow(full_name: str, workflow: str) -> bool:
+    """Return False only when the default branch lacks the workflow file."""
+    try:
+        return read_repo_file(full_name, f".github/workflows/{workflow}") is not None
+    except RepoFileError:
+        return True
 
 
 def triggers_on_schedule(workflow_doc: dict) -> bool:
