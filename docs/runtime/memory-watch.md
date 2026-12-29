@@ -14,10 +14,11 @@ test:
     abort_min_anon_refault_mib: 1
 ```
 
-Every 30s it logs one line:
+Every 30s it logs:
 
 ```text
-memory watch 90s: 1.2 GiB available, swap 6.3 GiB used, full stall 62%, refaults 48211 anon, 9032 file, disk 9.1 GiB free; largest: <5 processes by RSS>; running: <8 tests, longest-running first>
+memory watch 90s: 1.2 GiB available, swap 6.3 GiB used, full stall 62%, refaults 48211 anon, 9032 file, disk 9.1 GiB free; largest: <5 processes by RSS>
+memory watch 90s: running <8 tests, longest-running first>
 ```
 
 Available is the smaller of the host's `MemAvailable` and the cgroup's headroom under its `memory.max` or `memory.high`. The host figure counts page cache as free and `memory.high` counts it as used, so a throttled cgroup stalls with the host figure high.
@@ -33,4 +34,6 @@ A stalled heartbeat counts toward a stop only when both hold:
 
 After `abort_after_samples` heartbeats in a row that count, the watch SIGTERMs the watched command and everything under it. A heartbeat later it SIGKILLs anything left, and the stage fails naming the setting. The defaults stop a run after 2 minutes with tasks stalled half the time, which a healthy run never reaches.
 
-The tests named are the ones nextest is running. `cargo test` runs its tests as threads of one process, so it names none. On a runner each line also goes to `$RUNNER_TEMP/hyperci-test-record.txt` with its time.
+The second line names the tests nextest is running. `cargo test` runs its tests as threads of one process, so it names none. A heartbeat stalled past `abort_stall_percent` skips the line, because reading the names can stall too.
+
+On a GitHub-hosted runner each line also goes to `$RUNNER_TEMP/hyperci-test-record.txt` with its time.

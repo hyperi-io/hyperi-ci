@@ -14,8 +14,9 @@ disk, the largest processes and the tests running. A stall held for
 ``abort_after_samples`` heartbeats while swapped pages fault back in stops the
 command, so the step ends with that log.
 
-The same lines go to :data:`RECORD_FILE` under ``RUNNER_TEMP``, where a workflow
-step can upload them during the run and a lost runner leaves them behind.
+On a GitHub-hosted runner the same lines go to :data:`RECORD_FILE` under
+``RUNNER_TEMP``, where a workflow step can upload them during the run and a lost
+runner leaves them behind.
 """
 
 import mmap
@@ -38,7 +39,7 @@ from hyperi_ci.memory import (
     memory_limit,
     swap_used,
 )
-from hyperi_ci.swap import MODE_ENV
+from hyperi_ci.swap import HOST_ENV, MODE_ENV
 
 PROC = Path("/proc")
 RECORD_FILE = "hyperci-test-record.txt"
@@ -156,7 +157,8 @@ def _process(proc: Path, pid: str) -> Process | None:
             rss = int(parts[1]) * 1024
     # starttime is stat field 22, and fields opens at field 3.
     start = int(fields[19]) if len(fields) > 19 and fields[19].isdigit() else 0
-    return Process(int(pid), int(fields[1]), head.partition("(")[2], rss, start)
+    name = " ".join(head.partition("(")[2].split())
+    return Process(int(pid), int(fields[1]), name, rss, start)
 
 
 def processes(proc: Path = PROC) -> list[Process]:
@@ -184,22 +186,29 @@ def tree(root: int, procs: Sequence[Process]) -> list[int]:
 def running_tests(root: int, procs: Sequence[Process], proc: Path = PROC) -> list[str]:
     """Return the tests nextest is running under ``root``, longest-running first.
 
-    nextest runs each test in its own process as ``<binary> --exact <test>``.
-    ``cargo test`` runs them as threads of one, so none are named.
+    nextest starts each test as ``<binary> --exact <test> --nocapture``. Only its
+    own children count, because another tool's argument could be a secret and
+    the record is not masked. ``cargo test`` runs its tests as threads, so none
+    are named.
     """
-    started = {p.pid: p.start for p in procs}
+    ours = set(tree(root, procs))
+    nextest = {p.pid for p in procs if p.pid in ours and p.name == "cargo-nextest"}
     names: list[str] = []
-    for pid in sorted(tree(root, procs), key=lambda pid: started.get(pid, 0)):
-        argv = (_read(proc / str(pid) / "cmdline") or "").split("\0")
-        if "--exact" in argv[:-1]:
-            names.append(" ".join(argv[argv.index("--exact") + 1].split()))
-    return list(dict.fromkeys(name for name in names if name))
+    for p in sorted(procs, key=lambda p: p.start):
+        if p.ppid not in nextest:
+            continue
+        argv = (_read(proc / str(p.pid) / "cmdline") or "").split("\0")
+        if len(argv) > 3 and (argv[1], argv[3]) == ("--exact", "--nocapture"):
+            names.append(" ".join(argv[2].split()))
+    return names
 
 
 def record_file() -> Path | None:
-    """Return the file the heartbeat lines are kept in, None off a runner."""
+    """Return the file the lines are kept in, None off a GitHub-hosted runner."""
     temp = os.environ.get("RUNNER_TEMP")
-    return Path(temp) / RECORD_FILE if temp else None
+    if not temp or os.environ.get(HOST_ENV) != "github-hosted":
+        return None
+    return Path(temp) / RECORD_FILE
 
 
 def _disk_free() -> int | None:
@@ -308,18 +317,17 @@ class MemoryWatch:
             else f"refaults {refaults.anon} anon, {refaults.file} file"
         )
         available = self._read_available()
-        tests = running_tests(pid, procs, self._proc)
-        more = f" and {len(tests) - _RUNNING} more" if len(tests) > _RUNNING else ""
-        running = f"; running: {', '.join(tests[:_RUNNING])}{more}" if tests else ""
-        line = (
+        self._say(
             f"memory watch {elapsed:.0f}s: {_gib(available)} available,"
             f" swap {_gib(self._read_swap())} used, {stall}, {faulted},"
-            f" disk {_gib(self._read_disk())} free; largest: {top}{running}"
+            f" disk {_gib(self._read_disk())} free; largest: {top}"
         )
-        info(f"  {line}")
-        self._keep(line)
         limit = self._settings.abort_stall_percent
         stalled = limit > 0 and share is not None and share >= limit
+        # Reading a command line can fault its pages back in, so a stalled
+        # beat skips it and stays able to stop the command.
+        if not stalled:
+            self._say_running(elapsed, running_tests(pid, procs, self._proc))
         # A stall with memory to spare, or with only page cache coming back,
         # is reclaim or compaction, not the thrash that loses a runner.
         minimum = self._settings.abort_min_anon_refault_mib * _MIB
@@ -342,8 +350,16 @@ class MemoryWatch:
         self.aborted = True
         self._signal(pid, procs, signal.SIGTERM)
 
-    def _keep(self, line: str) -> None:
-        """Append a line to the record, giving up on it at the first failed write."""
+    def _say_running(self, elapsed: float, tests: Sequence[str]) -> None:
+        if tests:
+            more = len(tests) - _RUNNING
+            rest = f" and {more} more" if more > 0 else ""
+            named = ", ".join(tests[:_RUNNING])
+            self._say(f"memory watch {elapsed:.0f}s: running {named}{rest}")
+
+    def _say(self, line: str) -> None:
+        """Log a line and add it to the record, which ends at its first failed write."""
+        info(f"  {line}")
         if self._record is None:
             return
         now = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
