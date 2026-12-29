@@ -137,6 +137,74 @@ def test_run(
     assert actionlint.run(CIConfig(_raw=raw), root=tmp_path) == rc
 
 
+_NO_BODY = 'step must run script with "run" section or run action with "uses" section'
+_STEPS = """\
+jobs:
+  a:
+    steps:
+      - name: Stop
+
+        # A comment
+        cancel: record
+      - wait: [record]
+      - wait-all:
+      -
+        parallel:
+          - run: echo
+      - name: Record
+        background: true
+      - name: Empty
+        env: { wait: "no" }
+      - name: "wrapped
+        wait: no"
+"""
+
+
+@pytest.mark.parametrize(
+    ("line", "kind", "message", "dropped"),
+    [
+        (1, "syntax-check", 'unexpected key "background" for step to run', True),
+        (1, "syntax-check", 'unexpected key "backgroud" for step to run', False),
+        (1, "syntax-check", 'unexpected key "wait" for step to run', False),
+        (1, "syntax-check", 'unexpected key "background" for "job" section', False),
+        (1, "syntax-check", 'unexpected key "cancel" for "concurrency" section', False),
+        (4, "syntax-check", _NO_BODY, True),
+        (8, "syntax-check", _NO_BODY, True),
+        (9, "syntax-check", _NO_BODY, True),
+        (11, "syntax-check", _NO_BODY, True),
+        (13, "syntax-check", _NO_BODY, False),
+        (15, "syntax-check", _NO_BODY, False),
+        (17, "syntax-check", _NO_BODY, False),
+        (99, "syntax-check", _NO_BODY, False),
+        (None, "syntax-check", _NO_BODY, False),
+        (4, "expression", _NO_BODY, False),
+    ],
+)
+def test_only_the_parallel_step_keys_are_let_through(
+    tmp_path: Path, line: int | None, kind: str, message: str, dropped: bool
+) -> None:
+    (tmp_path / "ci.yml").write_text(_STEPS, encoding="utf-8")
+    item = {"message": message, "filepath": "ci.yml", "line": line, "kind": kind}
+    found = actionlint.finding(item)
+    assert actionlint.on_a_parallel_step(found, tmp_path) is dropped
+
+
+@pytest.mark.parametrize(("key", "rc"), [("background", 0), ("backgroud", 1)])
+def test_run_passes_a_parallel_step_key(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, key: str, rc: int
+) -> None:
+    workflows = tmp_path / ".github" / "workflows"
+    workflows.mkdir(parents=True)
+    (workflows / "ci.yml").write_text(_STEPS, encoding="utf-8")
+    message = f'unexpected key "{key}" for step to run shell command'
+    item = {**_EXPR, "message": message, "kind": "syntax-check"}
+    monkeypatch.setattr(actionlint, "ci_binary", lambda _name: "/usr/bin/actionlint")
+    result = SimpleNamespace(stdout=json.dumps([item]), returncode=1)
+    monkeypatch.setattr(fdg, "run_cmd", lambda *a, **k: result)
+    config = CIConfig(_raw={"quality": {"actionlint": "blocking"}})
+    assert actionlint.run(config, root=tmp_path) == rc
+
+
 @pytest.mark.parametrize(("ci", "rc"), [(True, 0), (False, 0)])
 def test_a_missing_binary_at_warn_never_fails(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ci: bool, rc: int

@@ -12,7 +12,8 @@ error-severity findings fail ``blocking`` mode: ShellCheck's info and style
 findings are surfaced as notices.
 
 actionlint's built-in list of runner labels lags GitHub's images, so the newer
-ones and every label in the org runner map are passed as known.
+ones and every label in the org runner map are passed as known. It also lags the
+step syntax, so its findings on GitHub's parallel-step keys are dropped.
 """
 
 import re
@@ -39,6 +40,10 @@ _HOSTED_LABELS = (
     "xcode-27",
     "xcode-27-xlarge",
 )
+#: Step keys that stand in for `run` or `uses`, which the pinned actionlint asks
+#: for. Drop them and :func:`on_a_parallel_step` once
+#: https://github.com/rhysd/actionlint/pull/694 ships.
+_BODY_KEYS = frozenset({"cancel", "parallel", "wait", "wait-all"})
 _SHELLCHECK = re.compile(r"\b(SC\d+):(error|warning|info|style):")
 
 
@@ -71,6 +76,41 @@ def finding(item: dict) -> fdg.Finding:
         message=message,
         url=url,
     )
+
+
+def _step_keys(text: str, line: int) -> set[str]:
+    """Return the keys of the outermost mapping that opens on the 1-based ``line``."""
+    try:
+        document = yaml.compose(text, Loader=yaml.SafeLoader)
+    except yaml.YAMLError:
+        return set()
+    pending: list[yaml.Node | None] = [document]
+    # An anchored node can hold itself, so each is visited once.
+    seen: set[int] = set()
+    for node in pending:
+        if node is None or id(node) in seen:
+            continue
+        seen.add(id(node))
+        if isinstance(node, yaml.MappingNode):
+            mark = node.start_mark
+            if mark is not None and mark.line == line - 1:
+                return {str(key.value) for key, _value in node.value}
+            pending.extend(value for _key, value in node.value)
+        elif isinstance(node, yaml.SequenceNode):
+            pending.extend(node.value)
+    return set()
+
+
+def on_a_parallel_step(found: fdg.Finding, root: Path) -> bool:
+    """Say whether a finding is only actionlint not knowing the parallel-step keys."""
+    if found.rule != "syntax-check":
+        return False
+    if found.message.startswith('unexpected key "background" for step '):
+        return True
+    if not found.message.startswith("step must run script") or not found.line:
+        return False
+    text = (root / found.path).read_text(encoding="utf-8", errors="replace")
+    return bool(_step_keys(text, found.line) & _BODY_KEYS)
 
 
 def parse(stdout: str) -> list[fdg.Finding] | None:
@@ -158,6 +198,7 @@ def run(
     if isinstance(found, int):
         return found
 
+    found = [f for f in found if not on_a_parallel_step(f, base)]
     fdg.report("actionlint", found, mode, sarif_path=sarif_path)
     errors = sum(1 for f in found if f.level == "error")
     ok = f"{len(found)} finding(s), none error-severity" if found else "passed"

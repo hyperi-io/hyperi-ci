@@ -693,6 +693,16 @@ jobs:
             echo "::notice::$hostport is unreachable from this runner, so tests pull from Docker Hub"
           fi
 
+      - name: Keep a test record off the runner
+        # A hosted runner that GitHub loses takes the job's whole log with it. The
+        # memory watch writes this record, and the watch runs on Linux only.
+        if: runner.environment == 'github-hosted' && runner.os == 'Linux'
+        background: true
+        continue-on-error: true
+        uses: hyperi-io/hyperi-ci/.github/actions/runner-record@main
+        with:
+          name: runner-record-rust-${{ job.check_run_id }}
+
       - name: Run tests
         # --tier full only on a full run: a CLI without the flag fails loudly rather
         # than running core under a full name. A core run passes nothing, so the
@@ -715,6 +725,15 @@ jobs:
           GITHUB_TOKEN: ${{ inputs.test-github-token == 'org' && steps.org-read-token.outputs.token || github.token }}
           HYPERCI_CLIPPY_IN_TEST: ${{ runner.os != 'Linux' && 'true' || '' }}
         run: ${{ env.HYPERCI_INSTALL }} run test ${{ needs.plan.outputs.test-tier == 'full' && '--tier full' || '' }}
+
+      - name: Stop the test record
+        # A background step holds the job open until it ends.
+        if: always() && runner.environment == 'github-hosted' && runner.os == 'Linux'
+        # A failed stop costs time, never the tests' verdict, and project-dir is
+        # missing when the checkout failed.
+        continue-on-error: true
+        working-directory: ${{ runner.temp }}
+        run: touch hyperci-test-record.stop
 
       - name: Save sccache dir
         if: ${{ runner.environment != 'self-hosted' && github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/beta') }}

@@ -61,3 +61,22 @@ def test_the_beats_cover_the_first_hour() -> None:
     assert {s["uses"] for s in steps} == {_BEAT}
     assert all(s["with"] == {"name": "${{ inputs.name }}"} for s in steps)
     assert len(steps) * 4 == 60
+
+
+def test_the_rust_tests_run_beside_the_record_and_always_end_it() -> None:
+    """A step that never ends the record holds the job open for the hour."""
+    path = _ACTIONS.parent / "workflows" / "rust-ci.yml"
+    jobs = yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"]
+    steps = jobs["test"]["steps"]
+    names = [s.get("name") for s in steps]
+    record = steps[names.index("Keep a test record off the runner")]
+    stop = steps[names.index("Stop the test record")]
+    assert record["background"] is True
+    assert record["continue-on-error"] is True
+    assert "job.check_run_id" in record["with"]["name"]
+    assert stop["if"] == f"always() && {record['if']}"
+    assert stop["continue-on-error"] is True
+    assert stop["working-directory"] == "${{ runner.temp }}"
+    assert stop["run"] == "touch hyperci-test-record.stop"
+    ran = [i for i, n in enumerate(names) if n and n.startswith("Run tests")]
+    assert steps.index(record) < min(ran) < max(ran) < steps.index(stop)
