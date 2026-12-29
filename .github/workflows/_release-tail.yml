@@ -877,7 +877,7 @@ jobs:
             head=$(git rev-parse "HEAD^{commit}")
             if [ "$existing" != "$head" ]
             then
-              echo "::error::Predicted ${predicted} already exists at ${existing} but HEAD is ${head} -- likely an orphaned tag from a past history rewrite (semantic-release is blind to tags not reachable from HEAD, so it re-predicted a taken version). Refusing to auto-tag: that would rewrite release history (issue #37). To ship past it, force an explicit version from HEAD: 'hyperi-ci publish --bump patch' (next free patch) or 'hyperi-ci publish --version X.Y.Z'. Both bypass this guard and tag HEAD directly."
+              echo "::error::Predicted ${predicted} already exists at ${existing} but HEAD is ${head} -- likely an orphaned tag from a past history rewrite (semantic-release is blind to tags not reachable from HEAD, so it re-predicted a taken version). Refusing to auto-tag: that would rewrite release history (issue #37). To ship past it, force an explicit version from HEAD: 'hyperi-ci release --bump patch' (next free patch) or 'hyperi-ci release --version X.Y.Z'. Both bypass this guard and tag HEAD directly."
               exit 1
             fi
             echo "${predicted} already exists at HEAD -- nothing to tag."

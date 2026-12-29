@@ -399,7 +399,7 @@ runs:
         tags_all=$(git tag --list 'v[0-9]*')
         tags_reachable=$(git tag --list 'v[0-9]*' --merged HEAD)
         if [[ -n "$tags_all" && -z "$tags_reachable" ]]; then
-          echo "::error::v* tags exist but none are reachable from HEAD -- orphaned by a past history rewrite (issue #37). semantic-release is blind to them and predicted v${version}, which would collide or regress. Recover the tags with scripts/recover-tags.py, or ship past them with 'hyperi-ci publish --version X.Y.Z'."
+          echo "::error::v* tags exist but none are reachable from HEAD -- orphaned by a past history rewrite (issue #37). semantic-release is blind to them and predicted v${version}, which would collide or regress. Recover the tags with scripts/recover-tags.py, or ship past them with 'hyperi-ci release --version X.Y.Z'."
           exit 1
         fi
 
@@ -422,7 +422,7 @@ runs:
           existing=$(git rev-parse "refs/tags/v${version}^{commit}")
           head_sha=$(git rev-parse "HEAD^{commit}")
           if [[ "$existing" != "$head_sha" ]]; then
-            echo "::error::Predicted v${version} already exists at ${existing} (HEAD is ${head_sha}) -- refusing to re-release it (issue #37). Ship past it with 'hyperi-ci publish --version X.Y.Z' (or --bump patch), or recover orphaned tags with scripts/recover-tags.py."
+            echo "::error::Predicted v${version} already exists at ${existing} (HEAD is ${head_sha}) -- refusing to re-release it (issue #37). Ship past it with 'hyperi-ci release --version X.Y.Z' (or --bump patch), or recover orphaned tags with scripts/recover-tags.py."
             exit 1
           fi
         fi
