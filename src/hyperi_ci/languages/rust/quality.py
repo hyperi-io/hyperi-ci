@@ -4,7 +4,7 @@
 #
 # License:   BUSL-1.1 - HYPERI PTY LIMITED
 # Copyright: (c) 2026 HYPERI PTY LIMITED
-"""Rust quality checks: fmt, clippy, audit, osv-scanner, deny, the feature matrix, package.
+"""Rust quality checks: fmt, clippy, audit, deny, the feature matrix, package, API.
 
 In a root-package workspace the package-scoped commands take ``--workspace``;
 cargo fmt and cargo audit cover the whole workspace already.
@@ -36,7 +36,7 @@ from hyperi_ci.languages.quality_common import (
     resolve_tool_mode,
     run_gate_tool,
 )
-from hyperi_ci.languages.rust import beta_clippy, licenses
+from hyperi_ci.languages.rust import beta_clippy, licenses, semver_checks
 from hyperi_ci.languages.rust import release as rust_release
 from hyperi_ci.languages.rust._manifest import (
     feature_resolver,
@@ -304,6 +304,7 @@ def run(config: CIConfig, extra_env: dict[str, str] | None = None) -> int:
     had_failure |= not _run_rustdoc(config, workspace=workspace)
 
     had_failure |= not run_package_check(config)
+    had_failure |= semver_checks.run_strict(config) != 0
 
     # Rustflags this repo declares but cannot ship (issue #178).
     if cargo_flags.run(config) != 0:

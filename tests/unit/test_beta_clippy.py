@@ -131,8 +131,13 @@ def test_the_beta_pass_warns_and_never_fails_the_stage(
         monkeypatch.setattr(rust_quality, check, lambda *_a, **_k: True)
     monkeypatch.setattr(rust_quality.osv_scanner, "run", lambda *_a, **_k: True)
     monkeypatch.setattr(rust_quality.licenses, "run_gate", lambda *_a: True)
+    api_checks = iter([1, 0])
+    monkeypatch.setattr(
+        rust_quality.semver_checks, "run_strict", lambda _c: next(api_checks)
+    )
 
     config = _config(clippy_beta="warn", package="disabled", cargo_lock="disabled")
+    assert rust_quality.run(config) == 1, "an API break fails the stage"
     assert rust_quality.run(config) == 0
     stable, mode = seen["clippy src (all)"]
     assert (stable[:2], mode) == (["cargo", "clippy"], "blocking")
