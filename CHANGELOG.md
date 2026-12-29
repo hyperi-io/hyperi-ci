@@ -3,6 +3,15 @@
 Rendered by CI and committed back at the end of a release -- do not edit by
 hand. Release notes also appear on the GitHub Releases page, one per tag.
 
+## [2.17.86](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.85...v2.17.86) (2026-12-29)
+
+### Bug Fixes
+
+* **deps:** update actions/setup-node action to v7.2.0 ([32f605e](https://github.com/hyperi-io/hyperi-ci/commit/32f605eb5556ad020651e89cf4338fbbd8ba223d))
+* **release:** name release commands in messages ([a63f49d](https://github.com/hyperi-io/hyperi-ci/commit/a63f49de4e576b9fdd37dd76619d2f481598225e))
+* **rust:** add an action that uploads the test record ([f9eeaeb](https://github.com/hyperi-io/hyperi-ci/commit/f9eeaebb8621068130f80117ee1feedd5ac21c13)), references [#1294](https://github.com/hyperi-io/hyperi-ci/issues/1294)
+* **rust:** name the running tests in the memory watch ([ed96fcd](https://github.com/hyperi-io/hyperi-ci/commit/ed96fcd0c3a5263a4de3a6b27ee597f129241cbe)), references [#1294](https://github.com/hyperi-io/hyperi-ci/issues/1294)
+
 ## [2.17.85](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.84...v2.17.85) (2026-12-28)
 
 ### Bug Fixes
