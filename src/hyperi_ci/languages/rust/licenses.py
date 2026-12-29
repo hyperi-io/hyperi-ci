@@ -23,6 +23,7 @@ from hyperi_ci.build_targets import ci_targets
 from hyperi_ci.common import error, info, run_cmd, warn
 from hyperi_ci.config import CIConfig
 from hyperi_ci.languages.quality_common import emit_tool_output, resolve_tool_mode
+from hyperi_ci.languages.rust.targets import cargo_metadata
 from hyperi_ci.quality.dep_licenses import (
     Finding,
     Mode,
@@ -30,14 +31,16 @@ from hyperi_ci.quality.dep_licenses import (
     Override,
     Policy,
     PolicyError,
+    blocking,
     fail,
     find_override,
     judge,
     load_settings,
+    notices_text,
     project_path,
     quote,
 )
-from hyperi_ci.quality.vendored_licenses import finish_with_copied_in
+from hyperi_ci.quality.vendored_licenses import finish_with_copied_in, scan
 from hyperi_ci.repo_path import checkout_root, is_inside
 
 # Every feature, so a crate only a release build turns on is judged too.
@@ -55,6 +58,22 @@ _SLASH = re.compile(r"\s*/\s*")
 
 _LICENCE_PREFIXES = ("LICENSE", "LICENCE", "COPYING", "UNLICENSE")
 _NOTICE_PREFIXES = ("NOTICE",)
+
+
+class CratesUnreadError(Exception):
+    """cargo could not say which crates a build links."""
+
+
+def _for_manifest(cmd: Sequence[str], manifest: Path | None) -> list[str]:
+    """Point a cargo call at ``manifest``, ``--locked`` only if it has its own lock.
+
+    maturin builds a binding with no lock too, and cargo writes one then.
+    """
+    if manifest is None:
+        return list(cmd)
+    locked = manifest.with_name("Cargo.lock").is_file()
+    kept = [arg for arg in cmd if locked or arg != "--locked"]
+    return [*kept, "--manifest-path", str(manifest)]
 
 
 def tree_command(target: str) -> list[str]:
@@ -258,6 +277,80 @@ def notice_entries(
     return entries
 
 
+def linked_crates(
+    targets: Sequence[str], manifest: Path | None = None
+) -> list[Mapping[str, Any]]:
+    """Return the third-party crates a build for any of ``targets`` links.
+
+    Args:
+        targets: Rust target triples.
+        manifest: The Cargo.toml to read, default the current directory's.
+
+    Returns:
+        Their ``cargo metadata`` packages, in id order.
+
+    Raises:
+        CratesUnreadError: cargo is not installed, or one of its calls failed.
+
+    """
+    # The no-deps metadata in targets.py has no dependency graph.
+    try:
+        result = run_cmd(_for_manifest(_METADATA, manifest), check=False, capture=True)
+    except OSError as exc:
+        raise CratesUnreadError("cargo is not installed, nothing checked") from exc
+    if result.returncode != 0:
+        emit_tool_output("cargo metadata", result.stderr)
+        raise CratesUnreadError("cargo metadata failed, nothing checked")
+    linked: set[tuple[str, str]] = set()
+    for target in targets:
+        cmd = _for_manifest(tree_command(target), manifest)
+        tree = run_cmd(cmd, check=False, capture=True)
+        if tree.returncode != 0:
+            emit_tool_output("cargo tree", tree.stderr)
+            raise CratesUnreadError(f"cargo tree for {target} failed")
+        linked |= tree_packages(tree.stdout)
+    info(f"  dep licences: crates linked for {', '.join(targets)}")
+    return shipped_packages(json.loads(result.stdout), linked)
+
+
+def binding_notices(
+    config: CIConfig, manifest: Path, targets: Sequence[str]
+) -> str | None:
+    """Return THIRD-PARTY-NOTICES for a Python binding's wheels.
+
+    A binding is usually its own cargo workspace, which the gate's read of the
+    repo root never sees. A held licence is a warning here, as it is for the
+    binaries' notices.
+
+    Args:
+        config: Merged CI configuration.
+        manifest: The binding's Cargo.toml.
+        targets: Every Rust target its wheels are built for.
+
+    Returns:
+        The text, or None when the crates or the repo's settings were not read.
+
+    """
+    try:
+        policy, overrides = load_settings(config)
+        packages = linked_crates(targets, manifest)
+        _copied, copied_entries, problems = scan(config, policy)
+    except (PolicyError, CratesUnreadError) as exc:
+        error(f"  dep licences: {exc}")
+        return None
+    if problems:
+        error(f"  dep licences: {'; '.join(problems)}")
+        return None
+    # The repo's own crates are path dependencies of the binding's workspace.
+    ours = {p["manifest_path"] for p in (cargo_metadata() or {}).get("packages", [])}
+    packages = [p for p in packages if p["manifest_path"] not in ours]
+    findings = findings_for(packages, policy, overrides)
+    for finding in blocking(findings):
+        warn(f"  {finding.line()}")
+    entries = notice_entries(packages, findings)
+    return notices_text([*entries, *copied_entries], overrides)
+
+
 def run_gate(config: CIConfig, mode: str | None = None) -> bool:
     """Run the dependency-licence gate for a Rust project.
 
@@ -280,24 +373,11 @@ def run_gate(config: CIConfig, mode: str | None = None) -> bool:
         error(f"  dep licences: {exc}")
         return False
 
-    # The no-deps metadata in targets.py has no dependency graph.
-    try:
-        result = run_cmd(_METADATA, check=False, capture=True)
-    except OSError:
-        return fail("  dep licences: cargo is not installed, nothing checked", mode)
-    if result.returncode != 0:
-        emit_tool_output("cargo metadata", result.stderr)
-        return fail("  dep licences: cargo metadata failed, nothing checked", mode)
     targets = ci_targets(config._raw)
-    linked: set[tuple[str, str]] = set()
-    for target in targets:
-        tree = run_cmd(tree_command(target), check=False, capture=True)
-        if tree.returncode != 0:
-            emit_tool_output("cargo tree", tree.stderr)
-            return fail(f"  dep licences: cargo tree for {target} failed", mode)
-        linked |= tree_packages(tree.stdout)
-    info(f"  dep licences: crates linked for {', '.join(targets)}")
-    packages = shipped_packages(json.loads(result.stdout), linked)
+    try:
+        packages = linked_crates(targets)
+    except CratesUnreadError as exc:
+        return fail(f"  dep licences: {exc}", mode)
     findings = findings_for(packages, policy, overrides)
     tools = {"cargo metadata": "format-version 1", "cargo tree": ",".join(targets)}
     entries = notice_entries(packages, findings)

@@ -21,10 +21,12 @@ import os
 import re
 import tempfile
 import tomllib
-from collections.abc import Sequence
+from collections.abc import Generator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
+import tomlkit
 from packaging.version import InvalidVersion, Version
 
 from hyperi_ci.common import (
@@ -40,9 +42,10 @@ from hyperi_ci.common import (
 from hyperi_ci.config import CIConfig
 from hyperi_ci.crate_shape import maturin_pyproject
 from hyperi_ci.languages.python.parallel import parallel_args
-from hyperi_ci.languages.rust import cpu_floor
+from hyperi_ci.languages.rust import cpu_floor, licenses
 from hyperi_ci.languages.rust._manifest import stamp_path_pins
 from hyperi_ci.memwatch import MemoryWatch, WatchSettings, record_file
+from hyperi_ci.quality.dep_licenses import NOTICES_OUTPUT
 from hyperi_ci.stamp import (
     STAMPED_ENV,
     StampError,
@@ -60,6 +63,10 @@ TEST_PYTHONS_KEY = "build.python_bindings.test_pythons"
 TEST_GROUP = "test"
 
 WHEEL_DIR = Path("dist") / "wheels"
+
+# What maturin ships as licence files when pyproject.toml names none. Setting
+# `license-files` turns these off.
+_DEFAULT_LICENSE_FILES = ("LICEN[CS]E*", "COPYING*", "NOTICE*", "AUTHORS*")
 
 MANYLINUX = "manylinux_2_28"
 MUSLLINUX = "musllinux_1_2"
@@ -302,6 +309,41 @@ def _restore(lock: Path, before: bytes) -> None:
         error(f"could not restore {lock}: {exc}")
 
 
+@contextmanager
+def shipping_notices(binding: Binding, text: str) -> Generator[None]:
+    """Have maturin ship ``text`` in each wheel's ``licenses/`` while this holds.
+
+    maturin takes licence files only from ``[project] license-files``, relative
+    to the pyproject. Both files are put back on the way out.
+
+    Raises:
+        ValueError: The pyproject has no ``[project]`` table to name them in.
+
+    """
+    pyproject = binding.path / "pyproject.toml"
+    notices = binding.path / NOTICES_OUTPUT.name
+    document = tomlkit.parse(pyproject.read_text(encoding="utf-8"))
+    project = document.get("project")
+    if not isinstance(project, dict):
+        raise ValueError(
+            f"{binding.path.name}/pyproject.toml has no [project] table, so its "
+            f"wheels can't carry {notices.name}"
+        )
+    named = project.get("license-files", _DEFAULT_LICENSE_FILES)
+    project["license-files"] = [*named, notices.name]
+    before = {p: p.read_bytes() if p.is_file() else None for p in (pyproject, notices)}
+    try:
+        notices.write_text(text, encoding="utf-8", newline="\n")
+        pyproject.write_text(tomlkit.dumps(document), encoding="utf-8", newline="\n")
+        yield
+    finally:
+        for path, content in before.items():
+            if content is None:
+                path.unlink(missing_ok=True)
+            else:
+                path.write_bytes(content)
+
+
 def build_wheels(config: CIConfig, targets: Sequence[str], root: Path) -> int:
     """Build every binding's release wheels for the leg's targets into dist/wheels/.
 
@@ -327,17 +369,38 @@ def build_wheels(config: CIConfig, targets: Sequence[str], root: Path) -> int:
         rc = refresh_stamped_lock(binding, root)
         if rc != 0:
             return rc
+    specs = [(target, spec) for target in targets for spec in wheel_specs(target)]
     for binding in bindings:
-        for target in targets:
-            for spec in wheel_specs(target):
-                label = f"{binding.path.name} {spec.target} {spec.compatibility}"
-                with group(f"Python wheel: {label.strip()}"):
-                    rc = _build_one(binding, spec, out, root, host=target)
-                    if rc != 0:
-                        error(f"maturin build failed: {label.strip()}")
-                        return rc
+        manifest = binding.path / "Cargo.toml"
+        triples = sorted({spec.target for _, spec in specs})
+        notices = licenses.binding_notices(config, manifest, triples)
+        if notices is None:
+            error(f"{NOTICES_OUTPUT.name} not written for {binding.path.name}")
+            return 1
+        try:
+            with shipping_notices(binding, notices):
+                rc = _build_all(binding, specs, out, root)
+        except ValueError as exc:
+            error(str(exc))
+            return 1
+        if rc != 0:
+            return rc
     built = sorted(p.name for p in out.glob("*.whl"))
     success(f"Built {len(built)} wheel(s): {', '.join(built)}")
+    return 0
+
+
+def _build_all(
+    binding: Binding, specs: Sequence[tuple[str, WheelSpec]], out: Path, root: Path
+) -> int:
+    """Build each wheel of one binding, stopping at the first that fails."""
+    for host, spec in specs:
+        label = f"{binding.path.name} {spec.target} {spec.compatibility}".strip()
+        with group(f"Python wheel: {label}"):
+            rc = _build_one(binding, spec, out, root, host=host)
+            if rc != 0:
+                error(f"maturin build failed: {label}")
+                return rc
     return 0
 
 

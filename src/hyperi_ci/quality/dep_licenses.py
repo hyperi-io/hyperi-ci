@@ -554,6 +554,11 @@ def _with_licence_files(
     return filled
 
 
+def notices_text(entries: Sequence[NoticeEntry], overrides: Sequence[Override]) -> str:
+    """Return THIRD-PARTY-NOTICES with each override's ``licence_file`` filled in."""
+    return render_notices(_with_licence_files(entries, overrides))
+
+
 def finish(
     findings: Sequence[Finding],
     entries: Sequence[NoticeEntry],
@@ -577,7 +582,7 @@ def finish(
         encoding="utf-8",
         newline="\n",
     )
-    notices = render_notices(_with_licence_files(entries, overrides))
+    notices = notices_text(entries, overrides)
     NOTICES_OUTPUT.write_text(notices, encoding="utf-8", newline="\n")
     info(
         f"  dep licences: {len(findings)} shipped dependencies judged, see {REPORT_PATH}"

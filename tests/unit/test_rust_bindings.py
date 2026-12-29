@@ -5,9 +5,11 @@
 # License:   BUSL-1.1 - HYPERI PTY LIMITED
 # Copyright: (c) 2026 HYPERI PTY LIMITED
 
+import os
 import re
 import shutil
 import subprocess
+import tomllib
 from pathlib import Path
 from typing import Any
 
@@ -22,6 +24,7 @@ from hyperi_ci.stamp import STAMPED_ENV, StampError
 from hyperi_ci.versions import tool_version
 
 MATURIN = '[build-system]\nbuild-backend = "maturin"\n'
+_NOTICES = "THIRD-PARTY-NOTICES"
 BINDING_CARGO = '[package]\nname = "x-py"\nversion = "0.1.0"\n\n[workspace]\n'
 
 
@@ -496,6 +499,101 @@ class TestWheels:
 
         assert named[named.index("--interpreter") + 1] == "/py/3.15/bin/python"
         assert "--interpreter" not in unnamed
+
+    @pytest.mark.parametrize(
+        ("setting", "expected"),
+        [
+            (
+                "",
+                ["LICEN[CS]E*", "COPYING*", "NOTICE*", "AUTHORS*", _NOTICES],
+            ),
+            ('license-files = ["LICENSES/*"]\n', ["LICENSES/*", _NOTICES]),
+        ],
+        ids=["unset", "set"],
+    )
+    @pytest.mark.parametrize("committed", [None, b"an old copy\n"])
+    def test_the_notices_are_named_for_the_build_and_put_back(
+        self, tmp_path: Path, setting: str, expected: list[str], committed: bytes | None
+    ) -> None:
+        text = f'{MATURIN}\n[project]\nname = "x"  # kept\n{setting}'
+        binding = bindings.Binding(_binding(tmp_path, "x-py", text), "")
+        pyproject = binding.path / "pyproject.toml"
+        notices = binding.path / _NOTICES
+        if committed:
+            notices.write_bytes(committed)
+
+        with (
+            pytest.raises(RuntimeError, match="maturin"),
+            bindings.shipping_notices(binding, "crate licences\n"),
+        ):
+            project = tomllib.loads(pyproject.read_text(encoding="utf-8"))["project"]
+            assert project["license-files"] == expected
+            assert notices.read_text(encoding="utf-8") == "crate licences\n"
+            raise RuntimeError("maturin")
+
+        assert pyproject.read_text(encoding="utf-8") == text
+        assert (notices.read_bytes() if notices.is_file() else None) == committed
+
+    @pytest.mark.skipif(shutil.which("cargo") is None, reason="needs cargo")
+    @pytest.mark.parametrize("own_lock", [True, False], ids=["lock", "no-lock"])
+    @pytest.mark.parametrize(
+        ("project", "rc"),
+        [('\n[project]\nname = "x"\n', 0), ("", 1)],
+        ids=["project", "no-project"],
+    )
+    def test_a_wheel_ships_the_licences_of_the_crates_it_links(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        own_lock: bool,
+        project: str,
+        rc: int,
+    ) -> None:
+        root = tmp_path / "repo"
+        third = tmp_path / "third"
+        _path_crates(root)
+        (third / "src").mkdir(parents=True)
+        (third / "src" / "lib.rs").write_text("", encoding="utf-8")
+        manifest = _CRATE.format("third", "2.0.0", 'license = "MIT"\n')
+        (third / "Cargo.toml").write_text(manifest, encoding="utf-8")
+        (third / "LICENSE").write_text("Copyright Third\n", encoding="utf-8")
+        cargo = root / "x-py" / "Cargo.toml"
+        text = cargo.read_text(encoding="utf-8")
+        linked = 'third = { path = "../../third" }\n\n[workspace]'
+        cargo.write_text(text.replace("[workspace]", linked), encoding="utf-8")
+        lock = cargo.with_name("Cargo.lock")
+        if own_lock:
+            subprocess.run(
+                ["cargo", "metadata", "--offline", "--format-version", "1"],
+                check=True,
+                capture_output=True,
+                cwd=cargo.parent,
+            )
+        else:
+            lock.unlink()
+        (root / "x-py" / "pyproject.toml").write_text(
+            MATURIN + project, encoding="utf-8"
+        )
+        # Stands in for maturin, which compiles for minutes: keeps what it was given.
+        stub = tmp_path / "bin" / "uvx"
+        stub.parent.mkdir()
+        stub.write_text(
+            f"#!/bin/sh\ncp x-py/{_NOTICES} dist/wheels/\n", encoding="utf-8"
+        )
+        stub.chmod(0o755)
+        monkeypatch.setenv("PATH", str(stub.parent), prepend=os.pathsep)
+        monkeypatch.setenv("CARGO_NET_OFFLINE", "true")
+        monkeypatch.chdir(root)
+
+        assert bindings.build_wheels(_config(), ["aarch64-apple-darwin"], root) == rc
+
+        shipped = root / "dist" / "wheels" / _NOTICES
+        assert shipped.is_file() is (rc == 0)
+        if rc == 0:
+            notices = shipped.read_text(encoding="utf-8")
+            assert "third 2.0.0 (MIT)" in notices
+            assert "Copyright Third" in notices
+            assert "core 0.1.0" not in notices
 
     def test_no_bindings_builds_nothing(self, tmp_path: Path) -> None:
         rc = bindings.build_wheels(_config(), ["x86_64-unknown-linux-gnu"], tmp_path)
