@@ -10,7 +10,7 @@ Wraps git push with:
 
 - Pre-push validation (``hyperi-ci check``)
 - Auto-rebase to sync semantic-release commits
-- ``--publish`` (alias ``--release``): amend HEAD with the ``Release: true``
+- ``--release`` (old spelling ``--publish``): amend HEAD with the ``Release: true``
   git trailer before pushing, so the one CI run produces the tag + registry
   uploads
 - ``--no-ci``: amend last commit with ``[skip ci]`` marker, on main or a
@@ -93,7 +93,7 @@ def push(
         no_ci: Amend last commit with ``[skip ci]`` and push.
         bump: ``"patch"`` or ``"minor"``. Adds a release-worthy marker commit
             on top of HEAD when the actual commits are no-bump (e.g. ``docs:``
-            only). Implies ``--publish``. Major is excluded: it
+            only). Implies ``--release``. Major is excluded: it
             ships as ``hyperi-ci release --version X.0.0``.
         dry_run: Show what would happen without executing.
         force: Skip hyperi-ci check step.
@@ -104,7 +104,7 @@ def push(
 
     """
     if publish and no_ci:
-        error("--publish and --no-ci are mutually exclusive")
+        error("--release and --no-ci are mutually exclusive")
         return 1
     if bump and no_ci:
         error("--bump-* and --no-ci are mutually exclusive")
@@ -190,7 +190,7 @@ def _publish_push(
     branch = get_current_branch(cwd=cwd)
     if branch != "main" and branch not in FLEET_PRERELEASE_BRANCHES:
         error(
-            "--publish only works from main or a prerelease branch: "
+            "--release only works from main or a prerelease branch: "
             f"{', '.join(FLEET_PRERELEASE_BRANCHES)}"
         )
         return 1
@@ -309,7 +309,7 @@ def tag_head(*, bump: str, dry_run: bool = False, cwd: str | None = None) -> int
     """CI-internal: create the tag at HEAD for a forced release (issue #35).
 
     ``bump`` is ``patch`` / ``minor`` (``last-tag + bump``) or an explicit
-    ``X.Y.Z`` (the ``hyperi-ci publish --version`` override, used verbatim to
+    ``X.Y.Z`` (the ``hyperi-ci release --version`` override, used verbatim to
     skip a taken or orphaned tag, as in issue #37). An ``X.Y.Z-rc.N`` the plan
     resolved for a release candidate is used verbatim too.
 
@@ -828,7 +828,7 @@ def _bump_gate(*, cwd: str | None, forced_bump: str | None) -> int:
             info(f"    ... and {len(reasons) - 10} more")
     info(
         f"  If this bump IS intended, re-run with {env_flag}=1 set: "
-        f"`{env_flag}=1 hyperi-ci push --publish`"
+        f"`{env_flag}=1 hyperi-ci push --release`"
     )
     return 1
 

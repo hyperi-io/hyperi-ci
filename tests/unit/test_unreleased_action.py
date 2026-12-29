@@ -73,7 +73,7 @@ class TestTheGateContract:
         assert result.stdout == (
             "::warning::2 releasable commits sit unreleased since v2.12.3, tagged "
             "30 days ago (2 patch). This run validated them and published nothing. "
-            "Ship them with 'hyperi-ci push --publish', or re-run this workflow "
+            "Ship them with 'hyperi-ci push --release', or re-run this workflow "
             "with from-head=true.\n"
         )
         assert "release.unreleased_warn_days=7 from defaults.yaml" in result.stderr

@@ -599,5 +599,5 @@ def _unreleased_message(tag: str, releasable: list[tuple[str, str]]) -> str:
     return (
         f"{len(releasable)} releasable {verb} unreleased since {tag}{tagged} "
         f"({mix}). This run validated them and published nothing. Ship them with "
-        f"'hyperi-ci push --publish', or re-run this workflow with from-head=true."
+        f"'hyperi-ci push --release', or re-run this workflow with from-head=true."
     )

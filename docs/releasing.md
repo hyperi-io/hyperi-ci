@@ -36,7 +36,7 @@ flowchart LR
 
 The plan job resolves the version on a dispatch too: semantic-release for `auto`, last + bump for a forced bump. So the build stamps the same version Tag & Release tags. `GITHUB_TOKEN` cuts the tag, and the CLI and the UI button run the same operation.
 
-`push --publish` and `hyperi-ci publish` are old spellings. They still work and warn.
+`push --publish` and `hyperi-ci publish` are old spellings that still work. `hyperi-ci publish` warns.
 
 ### Which ref a from-head dispatch releases from
 

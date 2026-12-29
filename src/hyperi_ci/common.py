@@ -185,7 +185,7 @@ def explicit_version(value: str | None) -> str | None:
     """Bare ``X.Y.Z`` if ``value`` is an explicit version, else None.
 
     The from-head ``bump`` input doubles as an override
-    (``hyperi-ci publish --version X.Y.Z``): ``auto``/``patch``/``minor`` are
+    (``hyperi-ci release --version X.Y.Z``): ``auto``/``patch``/``minor`` are
     bump levels, and a bare semver is tagged at HEAD verbatim. A leading ``v``
     is tolerated. Only plain ``X.Y.Z`` is accepted, as the tag is ``v${version}``.
     """

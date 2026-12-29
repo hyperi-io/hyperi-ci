@@ -312,8 +312,9 @@ warns. An earlier notice deprecated `release` for removal; that was the wrong
 way round and is withdrawn -- `release` is the name that stays.
 
 Every old spelling keeps working: the `Publish: true` trailer, a `publish:`
-config block, `push --publish`, and `hyperi-ci publish`. Each warns and names
-its replacement. No project has to change anything to keep building.
+config block, `push --publish`, and `hyperi-ci publish`. The config block and
+`hyperi-ci publish` warn and name their replacement, the other two don't. No
+project has to change anything to keep building.
 
 ## How It Works
 
