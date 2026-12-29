@@ -135,7 +135,7 @@ class TestOnlyOneExitCodeIsAVerdict:
         assert (
             semver_checks.run(_config("blocking"), ["lib"], project_root=lib_crate) == 1
         )
-        assert any("could not reach a verdict" in line for line in said)
+        assert any("check of lib could not reach a verdict" in line for line in said)
         assert not any("no longer matches" in line for line in said)
 
     def test_warn_mode_never_fails_locally_whatever_the_code(

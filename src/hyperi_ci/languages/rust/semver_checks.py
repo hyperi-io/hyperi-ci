@@ -209,10 +209,10 @@ def _compare(
         for line in (result.stdout or "").strip().splitlines():
             info(f"    {line}")
         return _report_break(mode, accepted, baseline)
-    return _report_no_verdict(mode, result.returncode, combined)
+    return _report_no_verdict(mode, crate, result.returncode, combined)
 
 
-def _report_no_verdict(mode: str, code: int, output: str) -> int:
+def _report_no_verdict(mode: str, crate: str, code: int, output: str) -> int:
     """Print the end of ``output`` and return 1 in CI or blocking mode, else 0."""
     lines = output.strip().splitlines()
     tail = lines[-_TAIL:]
@@ -227,7 +227,7 @@ def _report_no_verdict(mode: str, code: int, output: str) -> int:
         info(f"    {line}")
 
     message = (
-        f"the check could not reach a verdict (exit {code}). "
+        f"the check of {crate} could not reach a verdict (exit {code}). "
         f"A failed rustdoc build or a registry error lands here, and the "
         f"public API was NOT compared. Fix the error above and re-run."
     )
