@@ -1,0 +1,55 @@
+# Project:   HyperI CI
+# File:      .github/actions/runner-record/action.yml
+# Purpose:   Upload the test record while the tests run, so a lost runner leaves it
+#
+# License:   BUSL-1.1 -- HYPERI PTY LIMITED
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+#
+# GitHub drops a lost runner's whole job log. Run this with `background: true`
+# before the test step, and create $RUNNER_TEMP/hyperci-test-record.stop after
+# it. `cancel` would put an exit code 137 error on every passing job.
+#
+# A composite cannot loop, so each beat is a line: 15 beats of 4 minutes cover
+# the first hour.
+
+name: Runner record
+description: Upload the test record every two minutes for the first hour of a job
+
+inputs:
+  name:
+    description: Artifact name, unique in the run
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - uses: hyperi-io/hyperi-ci/.github/actions/runner-record-beat@main
+      with: { name: "${{ inputs.name }}" }
+    - uses: hyperi-io/hyperi-ci/.github/actions/runner-record-beat@main
+      with: { name: "${{ inputs.name }}" }
+    - uses: hyperi-io/hyperi-ci/.github/actions/runner-record-beat@main
+      with: { name: "${{ inputs.name }}" }
+    - uses: hyperi-io/hyperi-ci/.github/actions/runner-record-beat@main
+      with: { name: "${{ inputs.name }}" }
+    - uses: hyperi-io/hyperi-ci/.github/actions/runner-record-beat@main
+      with: { name: "${{ inputs.name }}" }
+    - uses: hyperi-io/hyperi-ci/.github/actions/runner-record-beat@main
+      with: { name: "${{ inputs.name }}" }
+    - uses: hyperi-io/hyperi-ci/.github/actions/runner-record-beat@main
+      with: { name: "${{ inputs.name }}" }
+    - uses: hyperi-io/hyperi-ci/.github/actions/runner-record-beat@main
+      with: { name: "${{ inputs.name }}" }
+    - uses: hyperi-io/hyperi-ci/.github/actions/runner-record-beat@main
+      with: { name: "${{ inputs.name }}" }
+    - uses: hyperi-io/hyperi-ci/.github/actions/runner-record-beat@main
+      with: { name: "${{ inputs.name }}" }
+    - uses: hyperi-io/hyperi-ci/.github/actions/runner-record-beat@main
+      with: { name: "${{ inputs.name }}" }
+    - uses: hyperi-io/hyperi-ci/.github/actions/runner-record-beat@main
+      with: { name: "${{ inputs.name }}" }
+    - uses: hyperi-io/hyperi-ci/.github/actions/runner-record-beat@main
+      with: { name: "${{ inputs.name }}" }
+    - uses: hyperi-io/hyperi-ci/.github/actions/runner-record-beat@main
+      with: { name: "${{ inputs.name }}" }
+    - uses: hyperi-io/hyperi-ci/.github/actions/runner-record-beat@main
+      with: { name: "${{ inputs.name }}" }
