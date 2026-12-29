@@ -162,17 +162,20 @@ class TestRustUpload:
         self, crate: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         recorder = _Recorder()
-        checked: list[bool] = []
+        checked: list[list[str]] = []
         monkeypatch.setattr(rust_release, "run_cmd", recorder)
         monkeypatch.setattr(
-            rust_release.semver_checks, "run", lambda _c: checked.append(True) or 0
+            rust_release.semver_checks,
+            "run",
+            lambda _c, names: checked.append(names) or 0,
         )
 
         rc, facts = rust_release.prepare(_rust_config(crate), tmp_path / "out")
 
         assert (rc, facts) == (0, {"crate": True})
-        assert checked == [True]
+        assert checked == [["c"]]
         assert [c[0][:2] for c in recorder.calls] == [
+            ["cargo", "metadata"],
             ["cargo", "metadata"],
             ["cargo", "package"],
         ]
@@ -183,11 +186,17 @@ class TestRustUpload:
     ) -> None:
         recorder = _Recorder(members=["c-macros"])
         monkeypatch.setattr(rust_release, "run_cmd", recorder)
-        monkeypatch.setattr(rust_release.semver_checks, "run", lambda _c: 0)
+        compared: list[str] = []
+        monkeypatch.setattr(
+            rust_release.semver_checks,
+            "run",
+            lambda _c, names: compared.extend(names) or 0,
+        )
         monkeypatch.setattr(rust_release, "_on_crates_io", lambda _n, _v: False)
 
         rc, _facts = rust_release.prepare(_rust_config(crate), tmp_path / "out")
         assert rc == 0
+        assert compared == ["c", "c-macros"]
         assert recorder.calls[-1][0][:2] == ["cargo", "package"]
         assert "--workspace" in recorder.calls[-1][0]
 

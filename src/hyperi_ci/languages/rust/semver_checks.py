@@ -30,6 +30,7 @@ import json
 import shutil
 import urllib.error
 import urllib.request
+from collections.abc import Sequence
 from pathlib import Path
 
 from packaging.version import InvalidVersion, Version
@@ -58,7 +59,7 @@ _TOOL = "cargo-semver-checks"
 _BREAKING = 100
 
 # Upstream's wording for an unpublished crate; a reworded message fails loudly.
-_NO_BASELINE = "not found in registry"
+_NO_BASELINE = "{crate} not found in registry"
 
 _TAIL = 20
 
@@ -177,28 +178,30 @@ def _compare(
     root: Path,
     mode: str,
     accepted: IgnoreEntry | None,
+    crate: str,
     *,
-    crate: str = "",
     published: str = "",
 ) -> int:
-    """Run the tool, on ``crate`` against ``published`` where they are named."""
+    """Run the tool on ``crate``, against ``published`` where that is named."""
     # On stable, not the project's rust-toolchain.toml: the tool needs a newer
     # rustc than an MSRV pin may give, and the API it compares does not change.
     cmd = ["cargo", "+stable", "semver-checks", "check-release", "--color", "never"]
-    if crate:
-        cmd += ["--package", crate, "--baseline-version", published]
+    # Named, because the tool stops the whole run at a crate it can't find.
+    cmd += ["--package", crate]
+    if published:
+        cmd += ["--baseline-version", published]
         # Not left to the tree's version: read as a major bump, it skips every
         # check and passes. A patch would report a new deprecation as a break.
         cmd += ["--release-type", "minor"]
     result = run_cmd(cmd, cwd=root, capture=True, check=False)
-    baseline = f"{crate} {published}" if crate else "version"
+    baseline = f"{crate} {published}".rstrip()
     if result.returncode == 0:
         success(f"  {_TOOL}: public API is compatible with the published {baseline}")
         return 0
 
     combined = (result.stdout or "") + (result.stderr or "")
-    if not crate and _NO_BASELINE in combined:
-        info(f"  {_TOOL}: not published yet -- no baseline to compare against")
+    if not published and _NO_BASELINE.format(crate=crate) in combined:
+        info(f"  {_TOOL}: {crate} is not published yet -- no baseline to compare with")
         return 0
 
     if result.returncode == _BREAKING:
@@ -243,13 +246,19 @@ def _report_no_verdict(mode: str, code: int, output: str) -> int:
     return 0
 
 
-def run(config: CIConfig, *, project_root: Path | None = None) -> int:
-    """Check the stamped crate's public API against the last published version.
+def run(
+    config: CIConfig,
+    crates: Sequence[str],
+    *,
+    project_root: Path | None = None,
+) -> int:
+    """Check each stamped crate's public API against its last published version.
 
     This must run AFTER `stamp-version`; see the module docstring.
 
     Args:
         config: Merged CI configuration.
+        crates: The library crates this release publishes.
         project_root: Crate root; defaults to the working directory.
 
     Returns:
@@ -263,16 +272,15 @@ def run(config: CIConfig, *, project_root: Path | None = None) -> int:
         info(f"  {_TOOL}: disabled")
         return 0
 
-    # A module-scope import would be circular with quality.py.
-    from hyperi_ci.languages.rust.quality import _has_lib_target
-
-    root = project_root or Path.cwd()
-    if not _has_lib_target(root):
-        info(f"  {_TOOL}: no library target -- no public API to break")
+    if not crates:
+        info(f"  {_TOOL}: no library crate -- no public API to break")
         return 0
     if shutil.which(_TOOL) is None:
         return _not_installed(mode)
-    return _compare(root, mode, _accepted_break(config))
+    root = project_root or Path.cwd()
+    accepted = _accepted_break(config)
+    codes = [_compare(root, mode, accepted, crate) for crate in crates]
+    return int(any(codes))
 
 
 def run_strict(config: CIConfig, *, project_root: Path | None = None) -> int:
@@ -334,7 +342,7 @@ def run_strict(config: CIConfig, *, project_root: Path | None = None) -> int:
     # workspace whose crates version apart.
     accepted = _accepted_ahead(config, max(published.values(), key=Version))
     codes = [
-        _compare(root, mode, accepted, crate=crate, published=version)
+        _compare(root, mode, accepted, crate, published=version)
         for crate, version in published.items()
     ]
     return int(any(codes))
