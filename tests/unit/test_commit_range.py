@@ -407,7 +407,7 @@ class TestUnreleasedWarning:
         assert "3 releasable commits sit unreleased since v1.2.3" in message
         assert "1 minor, 2 patch" in message
         assert "26 days ago" in message
-        assert "hyperi-ci push --publish" in message
+        assert "hyperi-ci push --release" in message
 
     def test_nothing_releasable_stays_quiet(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -523,7 +523,7 @@ class TestUnreleasedAge:
     PINNED = (
         "2 releasable commits sit unreleased since v1.2.3, tagged 26 days ago "
         "(1 minor, 1 patch). This run validated them and published nothing. "
-        "Ship them with 'hyperi-ci push --publish', or re-run this workflow "
+        "Ship them with 'hyperi-ci push --release', or re-run this workflow "
         "with from-head=true."
     )
 

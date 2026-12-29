@@ -206,7 +206,7 @@ def _first_release(root: Path, type_bump: dict[str, str]) -> tuple[str, str]:
             "v* tags exist but none is on HEAD's first-parent history: either "
             "orphaned by a past history rewrite (issue #37) or brought in only "
             "by a merge from upstream. Mark the fork's own baseline with "
-            "'hyperi-ci publish --version X.Y.Z', or recover orphaned tags with "
+            "'hyperi-ci release --version X.Y.Z', or recover orphaned tags with "
             "scripts/recover-tags.py."
         )
     commits = _first_parent_commits("HEAD", root)
@@ -284,5 +284,5 @@ def _refuse_taken_tag(version: str, root: Path) -> None:
         raise ForkVersionError(
             f"Predicted v{version} already exists at {existing} (HEAD is {head}) "
             "-- refusing to re-release it (issue #37). Ship past it with "
-            "'hyperi-ci publish --version X.Y.Z' (or --bump patch)."
+            "'hyperi-ci release --version X.Y.Z' (or --bump patch)."
         )

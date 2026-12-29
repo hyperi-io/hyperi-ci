@@ -459,8 +459,8 @@ def _open_failure_issue(repo: str, version: str, run_url: str) -> int | None:
         f"- Run: {run_url or 'see the Actions tab'}\n"
         f"- The tag and the registry artefact may disagree -- check both before "
         f"re-running.\n\n"
-        f"Retry with `hyperi-ci publish --version {version}` once the cause is "
-        f"fixed, or `hyperi-ci publish --bump patch` to ship past it."
+        f"Retry with `hyperi-ci release --version {version}` once the cause is "
+        f"fixed, or `hyperi-ci release --bump patch` to ship past it."
     )
     created = _api(
         ["-X", "POST", f"repos/{repo}/issues"],

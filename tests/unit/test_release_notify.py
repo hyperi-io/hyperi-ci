@@ -370,7 +370,7 @@ class TestNotifyFailure:
         ) as api:
             notify_failure(version="1.2.3", run_url="http://run")
         body = api.call_args_list[-1].kwargs["body"]["body"]
-        assert "hyperi-ci publish --version 1.2.3" in body
+        assert "hyperi-ci release --version 1.2.3" in body
 
     def test_an_api_failure_still_returns_zero(self) -> None:
         """The release already failed; do not fail it twice."""
