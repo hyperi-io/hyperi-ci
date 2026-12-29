@@ -1,0 +1,66 @@
+# Project:   HyperI CI
+# File:      .github/actions/runner-record-beat/action.yml
+# Purpose:   Upload the test record twice, two minutes apart
+#
+# License:   BUSL-1.1 -- HYPERI PTY LIMITED
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+#
+# The two uploads take turns at two names: `overwrite` deletes the old artifact
+# before it uploads, so a runner lost in between still leaves the other one.
+
+name: Runner record beat
+description: Upload the test record twice, two minutes apart, until the stop file exists
+
+inputs:
+  name:
+    description: Artifact name, before the -a or -b suffix
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Wait
+      id: wait-a
+      shell: bash
+      run: |
+        for _ in $(seq 24); do
+          [ -e "$RUNNER_TEMP/hyperci-test-record.stop" ] && break
+          sleep 5
+        done
+        if [ -e "$RUNNER_TEMP/hyperci-test-record.stop" ]; then
+          echo "stopped=true" >> "$GITHUB_OUTPUT"
+        fi
+
+    - name: Upload the record (a)
+      if: steps.wait-a.outputs.stopped != 'true'
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      continue-on-error: true
+      with:
+        name: ${{ inputs.name }}-a
+        path: ${{ runner.temp }}/hyperci-test-record.txt
+        if-no-files-found: ignore
+        overwrite: true
+        retention-days: 3
+
+    - name: Wait
+      id: wait-b
+      shell: bash
+      run: |
+        for _ in $(seq 24); do
+          [ -e "$RUNNER_TEMP/hyperci-test-record.stop" ] && break
+          sleep 5
+        done
+        if [ -e "$RUNNER_TEMP/hyperci-test-record.stop" ]; then
+          echo "stopped=true" >> "$GITHUB_OUTPUT"
+        fi
+
+    - name: Upload the record (b)
+      if: steps.wait-b.outputs.stopped != 'true'
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      continue-on-error: true
+      with:
+        name: ${{ inputs.name }}-b
+        path: ${{ runner.temp }}/hyperci-test-record.txt
+        if-no-files-found: ignore
+        overwrite: true
+        retention-days: 3

@@ -168,6 +168,7 @@ Multi-arch uses **native runners per arch** (the map's `linux-x64` and `linux-ar
                setup-osv-scanner, setup-go-tools, setup-rust-tools,
                setup-nextest                                          (pinned tool installs)
                release-branch-guard                                   (stop a release whose branch moved)
+               runner-record, runner-record-beat                      (test record that outlives a lost runner)
 src/hyperi_ci/
   cli.py, dispatch.py, detect.py, config.py, common.py, stamp.py, init.py
   config/      defaults, org, versions, deprecated-files, toolchains/, native-deps/
