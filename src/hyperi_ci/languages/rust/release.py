@@ -261,8 +261,13 @@ def _stamp_and_check(config: CIConfig) -> int:
         warn(
             "No release version resolved -- publishing with existing Cargo.toml version"
         )
+    try:
+        crates = library_crates(config, Path.cwd())
+    except CargoMetadataError as exc:
+        error(f"cargo metadata failed, so the crates cannot be listed: {exc}")
+        return 1
     with group("Public API compatibility"):
-        return semver_checks.run(config)
+        return semver_checks.run(config, crates)
 
 
 def prepare(config: CIConfig, out_dir: Path) -> tuple[int, dict[str, Any]]:

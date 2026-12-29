@@ -37,20 +37,18 @@ def _config(mode: str = "warn") -> CIConfig:
 
 class TestItSkipsWhatItCannotCheck:
     def test_disabled_does_not_run(self, tmp_path: Path) -> None:
-        assert semver_checks.run(_config("disabled"), project_root=tmp_path) == 0
-
-    def test_a_binary_only_crate_is_skipped(self, tmp_path: Path) -> None:
-        """No lib target means no public API -- and that must not read as a pass."""
-        (tmp_path / "Cargo.toml").write_text(
-            '[package]\nname = "app"\nversion = "0.1.0"\n', encoding="utf-8"
+        assert (
+            semver_checks.run(_config("disabled"), ["lib"], project_root=tmp_path) == 0
         )
-        src = tmp_path / "src"
-        src.mkdir()
-        (src / "main.rs").write_text("fn main() {}\n", encoding="utf-8")
-        assert semver_checks.run(_config(), project_root=tmp_path) == 0
 
-    def test_no_manifest_is_skipped(self, tmp_path: Path) -> None:
-        assert semver_checks.run(_config(), project_root=tmp_path) == 0
+    def test_a_project_with_no_library_crate_is_skipped(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """No public API to break, and that must not read as a pass."""
+        said = _fake_tool(monkeypatch, 101, ci=True)
+
+        assert semver_checks.run(_config(), [], project_root=tmp_path) == 0
+        assert any("no library crate" in line for line in said)
 
 
 @pytest.fixture
@@ -105,7 +103,7 @@ def test_it_runs_on_stable_not_the_project_pin(
         return subprocess.CompletedProcess(args=cmd, returncode=0, stdout="", stderr="")
 
     monkeypatch.setattr(semver_checks, "run_cmd", record)
-    semver_checks.run(_config("warn"), project_root=lib_crate)
+    semver_checks.run(_config("warn"), ["lib"], project_root=lib_crate)
     assert calls[0][:3] == ["cargo", "+stable", "semver-checks"]
 
 
@@ -116,13 +114,17 @@ class TestOnlyOneExitCodeIsAVerdict:
         self, lib_crate: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         _fake_tool(monkeypatch, 0)
-        assert semver_checks.run(_config("blocking"), project_root=lib_crate) == 0
+        assert (
+            semver_checks.run(_config("blocking"), ["lib"], project_root=lib_crate) == 0
+        )
 
     def test_a_hundred_blocks_and_says_what_to_do(
         self, lib_crate: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         said = _fake_tool(monkeypatch, 100, "semver requires new major version")
-        assert semver_checks.run(_config("blocking"), project_root=lib_crate) == 1
+        assert (
+            semver_checks.run(_config("blocking"), ["lib"], project_root=lib_crate) == 1
+        )
         assert any("no longer matches" in line for line in said)
 
     def test_an_unreached_verdict_does_not_read_as_a_break(
@@ -130,8 +132,10 @@ class TestOnlyOneExitCodeIsAVerdict:
     ) -> None:
         """101 blocks too -- but never claims the API changed."""
         said = _fake_tool(monkeypatch, 101, "error: failed to build rustdoc")
-        assert semver_checks.run(_config("blocking"), project_root=lib_crate) == 1
-        assert any("could not reach a verdict" in line for line in said)
+        assert (
+            semver_checks.run(_config("blocking"), ["lib"], project_root=lib_crate) == 1
+        )
+        assert any("check of lib could not reach a verdict" in line for line in said)
         assert not any("no longer matches" in line for line in said)
 
     def test_warn_mode_never_fails_locally_whatever_the_code(
@@ -139,7 +143,7 @@ class TestOnlyOneExitCodeIsAVerdict:
     ) -> None:
         for code in (100, 101):
             _fake_tool(monkeypatch, code, "x")
-            assert semver_checks.run(_config(), project_root=lib_crate) == 0
+            assert semver_checks.run(_config(), ["lib"], project_root=lib_crate) == 0
 
 
 class TestNoVerdictFailsInCI:
@@ -149,7 +153,7 @@ class TestNoVerdictFailsInCI:
         self, lib_crate: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         said = _fake_tool(monkeypatch, 101, _rustdoc_failure(noise=0), ci=True)
-        assert semver_checks.run(_config(), project_root=lib_crate) == 1
+        assert semver_checks.run(_config(), ["lib"], project_root=lib_crate) == 1
         verdict = [line for line in said if "could not reach a verdict" in line]
         assert len(verdict) == 1
         assert "NOT compared" in verdict[0]
@@ -160,34 +164,36 @@ class TestNoVerdictFailsInCI:
         self, lib_crate: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         said = _fake_tool(monkeypatch, 101, "error: failed to build rustdoc")
-        assert semver_checks.run(_config(), project_root=lib_crate) == 0
+        assert semver_checks.run(_config(), ["lib"], project_root=lib_crate) == 0
         assert any("could not reach a verdict" in line for line in said)
 
     def test_disabled_skips_in_ci(
         self, lib_crate: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         said = _fake_tool(monkeypatch, 101, "error: x", ci=True)
-        assert semver_checks.run(_config("disabled"), project_root=lib_crate) == 0
+        assert (
+            semver_checks.run(_config("disabled"), ["lib"], project_root=lib_crate) == 0
+        )
         assert not any("could not reach a verdict" in line for line in said)
 
     def test_a_break_still_only_warns_in_ci(
         self, lib_crate: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         said = _fake_tool(monkeypatch, 100, "major needed", ci=True)
-        assert semver_checks.run(_config(), project_root=lib_crate) == 0
+        assert semver_checks.run(_config(), ["lib"], project_root=lib_crate) == 0
         assert any("no longer matches" in line for line in said)
 
     def test_compatible_passes_in_ci(
         self, lib_crate: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         _fake_tool(monkeypatch, 0, ci=True)
-        assert semver_checks.run(_config(), project_root=lib_crate) == 0
+        assert semver_checks.run(_config(), ["lib"], project_root=lib_crate) == 0
 
     def test_no_baseline_still_passes_in_ci(
         self, lib_crate: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         _fake_tool(monkeypatch, 101, "lib not found in registry (crates.io)", ci=True)
-        assert semver_checks.run(_config(), project_root=lib_crate) == 0
+        assert semver_checks.run(_config(), ["lib"], project_root=lib_crate) == 0
 
 
 def _rustdoc_failure(noise: int) -> str:
@@ -211,7 +217,7 @@ class TestAnUnreachedVerdictNamesItsCause:
         self, lib_crate: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         said = _fake_tool(monkeypatch, 101, _rustdoc_failure(noise=40))
-        assert semver_checks.run(_config(), project_root=lib_crate) == 0
+        assert semver_checks.run(_config(), ["lib"], project_root=lib_crate) == 0
         verdict = [line for line in said if "could not reach a verdict" in line]
         assert len(verdict) == 1
         assert "First error: error: linker `cc` not found" in verdict[0]
@@ -220,14 +226,14 @@ class TestAnUnreachedVerdictNamesItsCause:
         self, lib_crate: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         said = _fake_tool(monkeypatch, 101, _rustdoc_failure(noise=40))
-        semver_checks.run(_config(), project_root=lib_crate)
+        semver_checks.run(_config(), ["lib"], project_root=lib_crate)
         assert any(line.strip() == "error: linker `cc` not found" for line in said)
 
     def test_an_error_already_in_the_tail_is_not_repeated(
         self, lib_crate: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         said = _fake_tool(monkeypatch, 101, _rustdoc_failure(noise=0))
-        semver_checks.run(_config(), project_root=lib_crate)
+        semver_checks.run(_config(), ["lib"], project_root=lib_crate)
         assert "    first errors:" not in said
         linker = [
             line for line in said if line.strip() == "error: linker `cc` not found"
@@ -238,14 +244,14 @@ class TestAnUnreachedVerdictNamesItsCause:
         self, lib_crate: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         said = _fake_tool(monkeypatch, 101, "registry timed out")
-        semver_checks.run(_config(), project_root=lib_crate)
+        semver_checks.run(_config(), ["lib"], project_root=lib_crate)
         assert not any("First error" in line for line in said)
 
     def test_a_break_verdict_does_not_carry_a_first_error(
         self, lib_crate: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         said = _fake_tool(monkeypatch, 100, "error[E0001]: nonsense\nmajor needed")
-        semver_checks.run(_config(), project_root=lib_crate)
+        semver_checks.run(_config(), ["lib"], project_root=lib_crate)
         assert not any("First error" in line for line in said)
 
 
@@ -276,7 +282,7 @@ class TestMissingToolAnnotates:
         monkeypatch.setattr(semver_checks.shutil, "which", lambda _: None)
         monkeypatch.setattr(semver_checks, "is_ci", lambda: True)
         monkeypatch.setattr("hyperi_ci.common.is_github_actions", lambda: True)
-        assert semver_checks.run(_config(), project_root=lib_crate) == 0
+        assert semver_checks.run(_config(), ["lib"], project_root=lib_crate) == 0
         assert capsys.readouterr().out == (
             "::warning title=hyperi-ci semver-checks skipped::"
             "cargo-semver-checks is not installed on this runner, so the public "
@@ -291,8 +297,16 @@ class TestAFirstReleaseHasNothingToBreak:
     ) -> None:
         """Blocking must not stop a crate's first release over a missing baseline."""
         said = _fake_tool(monkeypatch, 101, "lib not found in registry (crates.io)")
-        assert semver_checks.run(_config("blocking"), project_root=lib_crate) == 0
+        assert (
+            semver_checks.run(_config("blocking"), ["lib"], project_root=lib_crate) == 0
+        )
         assert any("no baseline" in line for line in said)
+
+    def test_another_crate_missing_from_the_registry_is_no_first_release(
+        self, lib_crate: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _fake_tool(monkeypatch, 101, "dep not found in registry (crates.io)", ci=True)
+        assert semver_checks.run(_config(), ["lib"], project_root=lib_crate) == 1
 
     # The live path belongs to the fixture fleet: the tool resolves its
     # baseline from crates.io, so driving it here is a network wait.
@@ -340,9 +354,36 @@ class TestAReviewedBreakIsAcceptedForOneRelease:
                 }
             }
         )
-        assert semver_checks.run(config, project_root=lib_crate) == rc
+        assert semver_checks.run(config, ["lib"], project_root=lib_crate) == rc
         assert any("accepted for" in line for line in said) is accepted
         assert any("no longer matches" in line for line in said) is not accepted
+
+
+def test_a_new_crate_does_not_stop_the_others_being_compared(
+    lib_crate: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The tool stops at the first unpublished crate, so each gets its own call."""
+    said = _fake_tool(monkeypatch, 0)
+    answers = {
+        "new": (101, "new not found in registry (crates.io)"),
+        "old": (100, ""),
+        "same": (0, ""),
+    }
+    compared: list[str] = []
+
+    def tool(cmd: list[str], **_kw: Any) -> subprocess.CompletedProcess:
+        assert "--baseline-version" not in cmd
+        compared.append(cmd[cmd.index("--package") + 1])
+        code, output = answers[compared[-1]]
+        return subprocess.CompletedProcess(cmd, code, stdout=output, stderr="")
+
+    monkeypatch.setattr(semver_checks, "run_cmd", tool)
+
+    config = _config("blocking")
+    assert semver_checks.run(config, list(answers), project_root=lib_crate) == 1
+    assert compared == ["new", "old", "same"]
+    assert any("new is not published yet" in line for line in said)
+    assert any("matches the published old, so" in line for line in said)
 
 
 class _Strict:
