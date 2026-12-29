@@ -907,7 +907,10 @@ class TestCompileBoundary:
         from hyperi_ci.memwatch import WatchSettings
 
         class Watch:
-            def __init__(self, _settings: WatchSettings) -> None:
+            def __init__(
+                self, _settings: WatchSettings, *, record: Path | None
+            ) -> None:
+                assert record == Path("record")
                 self.aborted = aborted
 
             def __call__(self, _elapsed: float, _pid: int) -> None:
@@ -922,6 +925,7 @@ class TestCompileBoundary:
         monkeypatch.setattr(rust_test, "_mark_peak", lambda _p: None)
         monkeypatch.setattr(rust_test, "announce_tier", lambda *_a: None)
         monkeypatch.setattr(rust_test, "MemoryWatch", Watch)
+        monkeypatch.setattr(rust_test, "record_file", lambda: Path("record"))
         monkeypatch.setattr(rust_test, "stream_cmd", stream)
         rc = rust_test._run_tests(
             ["cargo"], rust_test.SuiteTier.CORE, watch=WatchSettings(50, 4)

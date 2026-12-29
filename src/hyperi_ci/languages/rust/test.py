@@ -53,7 +53,7 @@ from hyperi_ci.languages.tiering import (
     announce_tier,
     handler_tier,
 )
-from hyperi_ci.memwatch import MemoryWatch, WatchSettings
+from hyperi_ci.memwatch import MemoryWatch, WatchSettings, record_file
 from hyperi_ci.versions import tool_version
 
 _RESULTS_DIR = Path("test-results")
@@ -376,7 +376,7 @@ def _run_tests(
     kept = KeptLines(_KEEP)
     suffix = f" ({what})" if what else ""
     boundary = _CompileBoundary(kept, f"test-compile{suffix}")
-    watcher = MemoryWatch(watch) if watch is not None else None
+    watcher = MemoryWatch(watch, record=record_file()) if watch is not None else None
     rc, _tail = stream_cmd(
         cmd, on_line=boundary, on_chunk=echo_chunk, on_heartbeat=watcher, env=env
     )

@@ -242,8 +242,10 @@ class TestBindingPytestWorkers:
         class _Stopped:
             aborted = True
 
-            def __init__(self, _settings: WatchSettings) -> None:
-                pass
+            def __init__(
+                self, _settings: WatchSettings, *, record: Path | None
+            ) -> None:
+                assert record == Path("record")
 
             def __call__(self, _elapsed: float, _pid: int) -> None:
                 pass
@@ -254,6 +256,7 @@ class TestBindingPytestWorkers:
             return 0, ""
 
         monkeypatch.setattr(bindings, "MemoryWatch", _Stopped)
+        monkeypatch.setattr(bindings, "record_file", lambda: Path("record"))
         monkeypatch.setattr(bindings, "stream_cmd", fake_stream)
 
         rc = bindings.test_bindings(

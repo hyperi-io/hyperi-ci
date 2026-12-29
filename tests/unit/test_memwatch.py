@@ -15,8 +15,15 @@ import pytest
 from hyperi_ci import memwatch
 from hyperi_ci.config import CIConfig
 from hyperi_ci.memory import Refaults
-from hyperi_ci.memwatch import MemoryWatch, WatchSettings, processes, tree
-from hyperi_ci.swap import MODE_ENV
+from hyperi_ci.memwatch import (
+    MemoryWatch,
+    WatchSettings,
+    processes,
+    record_file,
+    running_tests,
+    tree,
+)
+from hyperi_ci.swap import HOST_ENV, MODE_ENV
 
 _HEARTBEAT = 30.0
 
@@ -130,7 +137,7 @@ class TestProcesses:
     def test_reads_names_parents_and_rss(self, tmp_path: Path) -> None:
         proc = _proc(
             tmp_path,
-            [(10, 1, "cargo", 2048), (11, 10, "odd ) name", None), (12, 11, "t", 0)],
+            [(10, 1, "cargo", 2048), (11, 10, "odd )\n name", None), (12, 11, "t", 0)],
         )
         (proc / "self").mkdir()
         (proc / "13").mkdir()  # exited between the listing and the read
@@ -156,6 +163,138 @@ class TestProcesses:
         procs = processes(_proc(tmp_path, rows))
         assert sorted(tree(10, procs)) == [10, 11, 12]
         assert tree(99, procs) == [99]
+
+
+def _start(proc: Path, pid: int, ppid: int, start: int, *argv: str) -> None:
+    """Give a fake process a start time and a command line."""
+    # Fields 5-21 sit between ppid and starttime (field 22).
+    stat = f"{pid} (t) S {ppid}" + " 0" * 17 + f" {start} 0"
+    (proc / str(pid) / "stat").write_text(stat, encoding="utf-8")
+    cmdline = "".join(f"{arg}\0" for arg in argv)
+    (proc / str(pid) / "cmdline").write_text(cmdline, encoding="utf-8")
+
+
+def test_only_the_tests_nextest_started_are_named(tmp_path: Path) -> None:
+    rows: list[tuple[int, int, str, int | None]] = [
+        (10, 1, "cargo", 1),
+        (11, 10, "cargo-nextest", 1),
+        *((pid, 11, "t", 1) for pid in range(12, 17)),
+        (20, 12, "helper", 1),
+        (30, 1, "cargo-nextest", 1),
+        (31, 30, "t", 1),
+    ]
+    proc = _proc(tmp_path, rows)
+    _start(proc, 12, 11, 900, "deps/a", "--exact", "newer", "--nocapture")
+    _start(proc, 13, 11, 100, "deps/a", "--exact", "older", "--nocapture", "--ignored")
+    _start(proc, 14, 11, 300, "deps/a", "--list", "--format", "terse")
+    _start(proc, 15, 11, 300, "deps/a", "--exact", "no-more")
+    _start(proc, 16, 11, 950, "deps/a", "--exact", "odd\n::error::name", "--nocapture")
+    # A test's own helper, and a nextest outside the watched command.
+    _start(proc, 20, 12, 400, "helper", "--exact", "hunter2", "--nocapture")
+    _start(proc, 31, 30, 50, "deps/b", "--exact", "elsewhere", "--nocapture")
+    found = running_tests(10, processes(proc), proc)
+    assert found == ["older", "newer", "odd ::error::name"]
+
+
+class TestRecord:
+    @pytest.mark.parametrize(
+        ("temp", "host", "kept"),
+        [
+            ("/srv/runner", "github-hosted", True),
+            ("/srv/runner", "self-hosted", False),
+            ("/srv/runner", None, False),
+            (None, "github-hosted", False),
+        ],
+    )
+    def test_is_kept_on_a_hosted_runner_only(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        temp: str | None,
+        host: str | None,
+        kept: bool,
+    ) -> None:
+        for name, value in (("RUNNER_TEMP", temp), (HOST_ENV, host)):
+            monkeypatch.delenv(name, raising=False)
+            if value is not None:
+                monkeypatch.setenv(name, value)
+        expected = Path("/srv/runner") / memwatch.RECORD_FILE if kept else None
+        assert record_file() == expected
+
+    @pytest.mark.parametrize("writable", [True, False])
+    def test_holds_each_line_and_never_fails_the_run(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, writable: bool
+    ) -> None:
+        said, warned, record = self._beats(tmp_path, monkeypatch, writable, [0, 0])
+        running = "memory watch 30s: running t11, t12, t13, t14, t15, t16, t17, t18"
+        assert said[1] == f"  {running} and 2 more"
+        assert len(said) == 4
+        if not writable:
+            assert len(warned) == 1
+            return
+        kept = record.read_text(encoding="utf-8").splitlines()
+        assert [line.partition(" ")[2] for line in kept] == [s.strip() for s in said]
+        assert all(line[10] == "T" and line[19:21] == "Z " for line in kept)
+        assert warned == []
+
+    def test_a_stalled_beat_reads_no_command_lines(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        said, _warned, _record = self._beats(tmp_path, monkeypatch, True, [49, 50])
+        assert [": running " in line for line in said] == [False, True, False]
+
+    def test_says_when_the_watch_stopped_the_tests(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(memwatch, "error", lambda _line: None)
+        _said, _warned, record = self._beats(tmp_path, monkeypatch, True, [100] * 4)
+        last = record.read_text(encoding="utf-8").splitlines()[-1]
+        assert last.endswith("Z memory watch 120s: stopping the test command")
+
+    def test_a_write_that_works_again_carries_on(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        warned: list[str] = []
+        monkeypatch.setattr(memwatch, "warn", warned.append)
+        record = tmp_path / "late" / "record.txt"
+        watch = MemoryWatch(WatchSettings(0, 1), proc=tmp_path / "none", record=record)
+        watch(30.0, 10)
+        watch(60.0, 10)
+        record.parent.mkdir()
+        watch(90.0, 10)
+        assert len(warned) == 1
+        assert " memory watch 90s: " in record.read_text(encoding="utf-8")
+
+    @staticmethod
+    def _beats(
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        writable: bool,
+        shares: list[float | None],
+    ) -> tuple[list[str], list[str], Path]:
+        """Run a beat per stall share with ten tests under nextest."""
+        tests = range(11, 21)
+        rows: list[tuple[int, int, str, int | None]] = [(10, 1, "cargo-nextest", 1)]
+        rows += [(pid, 10, "t", 1) for pid in tests]
+        (tmp_path / "proc").mkdir()
+        proc = _proc(tmp_path / "proc", rows)
+        for pid in tests:
+            _start(proc, pid, 10, pid, "deps/a", "--exact", f"t{pid}", "--nocapture")
+        said: list[str] = []
+        warned: list[str] = []
+        monkeypatch.setattr(memwatch, "info", said.append)
+        monkeypatch.setattr(memwatch, "warn", warned.append)
+        record = tmp_path / ("" if writable else "absent") / "record.txt"
+        watch = MemoryWatch(
+            WatchSettings(50, 4, 100),
+            proc=proc,
+            read_stall=_Feed(shares),
+            read_refaults=lambda: None,
+            record=record,
+            kill=lambda _pid, _signum: None,
+        )
+        for n in range(len(shares)):
+            watch((n + 1) * _HEARTBEAT, 10)
+        return said, warned, record
 
 
 class _Feed:
@@ -212,6 +351,7 @@ def _run(
         read_swap=lambda: None,
         read_total=lambda: total,
         read_refaults=(lambda: None) if refaults is None else _Refaults(refaults),
+        read_disk=lambda: 9 * 1024**3,
         kill=lambda pid, signum: kills.append((pid, signum)),
     )
     for n in range(len(shares)):
@@ -344,10 +484,12 @@ class TestWatch:
         )
         assert said == [
             "  memory watch 30s: 2.0 GiB available, swap unknown used, full stall"
-            " 25%, refaults 12 anon, 3400 file; largest: nextest 4.0 GiB,"
+            " 25%, refaults 12 anon, 3400 file, disk 9.0 GiB free; largest:"
+            " nextest 4.0 GiB,"
             " cargo 0.0 GiB",
             "  memory watch 60s: 2.0 GiB available, swap unknown used, no PSI,"
-            " refaults unknown; largest: nextest 4.0 GiB, cargo 0.0 GiB",
+            " refaults unknown, disk 9.0 GiB free; largest: nextest 4.0 GiB,"
+            " cargo 0.0 GiB",
         ]
 
     @pytest.mark.parametrize(

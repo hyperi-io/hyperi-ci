@@ -42,7 +42,7 @@ from hyperi_ci.crate_shape import maturin_pyproject
 from hyperi_ci.languages.python.parallel import parallel_args
 from hyperi_ci.languages.rust import cpu_floor
 from hyperi_ci.languages.rust._manifest import stamp_path_pins
-from hyperi_ci.memwatch import MemoryWatch, WatchSettings
+from hyperi_ci.memwatch import MemoryWatch, WatchSettings, record_file
 from hyperi_ci.stamp import (
     STAMPED_ENV,
     StampError,
@@ -484,7 +484,7 @@ def _interpreter(python: str) -> str | None:
 
 def _watched(argv: list[str], root: Path, watch: WatchSettings | None) -> int:
     """Run ``argv`` in ``root`` under the memory watch, 1 when the watch stopped it."""
-    watcher = MemoryWatch(watch) if watch is not None else None
+    watcher = MemoryWatch(watch, record=record_file()) if watch is not None else None
     rc, _tail = stream_cmd(
         argv, on_line=None, on_chunk=echo_chunk, on_heartbeat=watcher, cwd=root
     )
