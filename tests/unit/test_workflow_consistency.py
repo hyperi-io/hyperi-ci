@@ -1926,7 +1926,7 @@ class TestFirstReleaseAndOrphanGuards:
         assert '-n "$tags_all" && -z "$tags_reachable"' in run, (
             "orphan guard polarity: fire when tags exist but none reachable"
         )
-        assert "recover-tags.py" in run and "publish --version" in run, (
+        assert "recover-tags.py" in run and "release --version" in run, (
             "orphan-guard error must name the escape hatches"
         )
 
