@@ -3,6 +3,15 @@
 Rendered by CI and committed back at the end of a release -- do not edit by
 hand. Release notes also appear on the GitHub Releases page, one per tag.
 
+## [2.17.87](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.86...v2.17.87) (2026-12-29)
+
+### Bug Fixes
+
+* **release:** name `hyperi-ci release` in the version guards ([6dc8038](https://github.com/hyperi-io/hyperi-ci/commit/6dc8038386096ef206b9016ff1c49f9d8bbbbbe4))
+* **rust:** keep the test record when a runner is lost ([8ce6064](https://github.com/hyperi-io/hyperi-ci/commit/8ce6064a998c4f666920502a8d2621c4c50c682f)), closes [#1294](https://github.com/hyperi-io/hyperi-ci/issues/1294), references [rhysd/actionlint#694](https://github.com/rhysd/actionlint/issues/694)
+* **rust:** ship crate licences in a binding's wheels ([5982049](https://github.com/hyperi-io/hyperi-ci/commit/5982049aa4ece4aa0dd5ca6212aa18ef611a9e1a))
+* **rust:** update Kani to 0.69.0 ([931651d](https://github.com/hyperi-io/hyperi-ci/commit/931651d34e8e2faec801fd2390e9b5c8e79793b8))
+
 ## [2.17.86](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.85...v2.17.86) (2026-12-29)
 
 ### Bug Fixes
