@@ -64,6 +64,14 @@ _REGISTRY: dict[str, ToolInfo] = {
         ),
         url="https://alint.org",
     ),
+    "cargo-semver-checks": ToolInfo(
+        purpose="comparing a crate's public API with the published one",
+        install=(
+            "cargo binstall cargo-semver-checks",
+            "cargo install cargo-semver-checks --locked  # from source, slow",
+        ),
+        url="https://github.com/obi1kenobi/cargo-semver-checks#installation",
+    ),
     "gitleaks": ToolInfo(
         purpose="secret scanning",
         # Never `go install ...@latest`: unpinned and built from source.

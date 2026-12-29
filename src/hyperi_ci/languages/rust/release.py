@@ -50,6 +50,10 @@ from hyperi_ci.languages.rust.build import binary_targets, stamp_manifest
 CRATE_FACT = "crate"
 
 
+# Every target kind cargo-semver-checks can compare.
+_LIBRARY_KINDS = {"lib", "rlib", "dylib", "cdylib", "staticlib", "proc-macro"}
+
+
 class CargoMetadataError(Exception):
     """``cargo metadata`` failed, so whether there is a crate is unknown."""
 
@@ -85,9 +89,12 @@ def _metadata(root: Path) -> dict[str, Any]:
         CargoMetadataError: cargo could not answer.
 
     """
-    result = _cargo_away(
-        root, ["metadata", "--no-deps", "--format-version=1"], capture=True
-    )
+    try:
+        result = _cargo_away(
+            root, ["metadata", "--no-deps", "--format-version=1"], capture=True
+        )
+    except OSError as exc:
+        raise CargoMetadataError(f"cargo could not run: {exc}") from exc
     if result.returncode != 0:
         raise CargoMetadataError((result.stderr or "").strip()[-500:])
     try:
@@ -220,6 +227,23 @@ def package_cmd(config: CIConfig, root: Path) -> list[str] | None:
         return None
     # --no-verify matches the upload, which builds nothing and runs no build script.
     return ["cargo", "package", "--allow-dirty", "--no-verify", *_selection(meta)]
+
+
+def library_crates(config: CIConfig, root: Path) -> list[str]:
+    """Return the names of the library crates this project publishes.
+
+    Raises:
+        CargoMetadataError: See :func:`_metadata`.
+
+    """
+    meta = _metadata(root)
+    if not _publishes_crate(config, meta):
+        return []
+    return [
+        package["name"]
+        for package in registry_crates(meta)
+        if any(_LIBRARY_KINDS & set(t["kind"]) for t in package["targets"])
+    ]
 
 
 def _stamp_and_check(config: CIConfig) -> int:

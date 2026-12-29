@@ -80,6 +80,8 @@ A `bench:` gungraun package that the workspace's `default-members` leaves out ge
 
 `quality.rust.semver_checks` is the exception. When cargo-semver-checks reaches no verdict (exit 101, typically a failed rustdoc build), the release fails in CI even at `warn`, because the public API was never compared. Locally it warns. A `100` break still follows the mode. To release without the check, set `semver_checks: {mode: disabled, reason: "..."}`. It is not a security gate, so the reason is not enforced, but it prints on every run.
 
+`hyperi-ci check --strict` runs the same check for each library crate a repo publishes, so a break shows before the merge. It compares the tree with the crate's newest stable version on crates.io. It reports only a change that can break a consumer's build, so a new deprecation passes. An accepted entry (below) covers a break when its version is newer than every stable version the project has published. No CI Quality job runs it, because it builds the docs of both versions.
+
 A `100` break the owner has reviewed is accepted for one release by a `quality.ignore` entry with `tool: cargo-semver-checks` and the release version as its `id`. That release logs `accepted for <version>: <reason>` and passes in either mode, and the next release reports a break again.
 
 Set per project in `.hyperi-ci.yaml` under `quality.<lang>.<tool>` (or

@@ -235,8 +235,8 @@ quality:
     # Every tracked Cargo.lock resolves under `cargo metadata --locked`. Ships
     # `warn` per the ratchet, and goes blocking once the fleet is clean.
     cargo_lock: warn
-    # Public-API break detector for library crates, on the release path only
-    # (issue #186). `warn` first per the ratchet; promote at zero violations.
+    # Public-API break detector for library crates, at release and under
+    # `check --strict` (issue #186).
     # `warn` covers a break only: a run that reaches no verdict fails in CI
     # whatever the mode (issue #678).
     semver_checks: warn
