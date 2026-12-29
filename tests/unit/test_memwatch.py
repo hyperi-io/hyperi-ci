@@ -242,6 +242,28 @@ class TestRecord:
         said, _warned, _record = self._beats(tmp_path, monkeypatch, True, [49, 50])
         assert [": running " in line for line in said] == [False, True, False]
 
+    def test_says_when_the_watch_stopped_the_tests(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(memwatch, "error", lambda _line: None)
+        _said, _warned, record = self._beats(tmp_path, monkeypatch, True, [100] * 4)
+        last = record.read_text(encoding="utf-8").splitlines()[-1]
+        assert last.endswith("Z memory watch 120s: stopping the test command")
+
+    def test_a_write_that_works_again_carries_on(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        warned: list[str] = []
+        monkeypatch.setattr(memwatch, "warn", warned.append)
+        record = tmp_path / "late" / "record.txt"
+        watch = MemoryWatch(WatchSettings(0, 1), proc=tmp_path / "none", record=record)
+        watch(30.0, 10)
+        watch(60.0, 10)
+        record.parent.mkdir()
+        watch(90.0, 10)
+        assert len(warned) == 1
+        assert " memory watch 90s: " in record.read_text(encoding="utf-8")
+
     @staticmethod
     def _beats(
         tmp_path: Path,
@@ -263,7 +285,12 @@ class TestRecord:
         monkeypatch.setattr(memwatch, "warn", warned.append)
         record = tmp_path / ("" if writable else "absent") / "record.txt"
         watch = MemoryWatch(
-            WatchSettings(50, 4), proc=proc, read_stall=_Feed(shares), record=record
+            WatchSettings(50, 4, 100),
+            proc=proc,
+            read_stall=_Feed(shares),
+            read_refaults=lambda: None,
+            record=record,
+            kill=lambda _pid, _signum: None,
         )
         for n in range(len(shares)):
             watch((n + 1) * _HEARTBEAT, 10)

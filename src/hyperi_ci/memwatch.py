@@ -286,6 +286,7 @@ class MemoryWatch:
         self._read_refaults = read_refaults
         self._read_disk = read_disk
         self._record = record
+        self._write_failed = False
         self._kill = kill
         self._last_elapsed = 0.0
         self._last_stall = read_stall()
@@ -347,6 +348,7 @@ class MemoryWatch:
             f" memory or concurrency, or raise {_KEY}.abort_stall_percent"
             " (0 never stops)."
         )
+        self._keep(f"memory watch {elapsed:.0f}s: stopping the test command")
         self.aborted = True
         self._signal(pid, procs, signal.SIGTERM)
 
@@ -358,8 +360,11 @@ class MemoryWatch:
             self._say(f"memory watch {elapsed:.0f}s: running {named}{rest}")
 
     def _say(self, line: str) -> None:
-        """Log a line and add it to the record, which ends at its first failed write."""
         info(f"  {line}")
+        self._keep(line)
+
+    def _keep(self, line: str) -> None:
+        """Add a line to the record, warning at the first failed write only."""
         if self._record is None:
             return
         now = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -367,8 +372,9 @@ class MemoryWatch:
             with self._record.open("a", encoding="utf-8", newline="\n") as record:
                 record.write(f"{now} {line}\n")
         except OSError as exc:
-            warn(f"  memory watch: {self._record} not written: {exc}")
-            self._record = None
+            if not self._write_failed:
+                warn(f"  memory watch: {self._record} not written: {exc}")
+            self._write_failed = True
 
     def _short_of_memory(self, available: int | None) -> bool:
         """Say whether available memory is under the scarcity share, or unknown."""
