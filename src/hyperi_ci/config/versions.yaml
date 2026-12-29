@@ -288,12 +288,12 @@ tools:
   # verifier bundle comes from the release, checked against these digests,
   # which are GitHub's own asset sha256 values.
   kani-verifier:
-    version: "0.68.0"
+    version: "0.69.0"
     repo: model-checking/kani
     tag_prefix: kani-
     sha256:
-      amd64: 32e2b484d73ede0bbf64a2cf0879c4259422497d8aec4ee67d448de9ae7843d3
-      arm64: 0042d2688bf1550270def4a79c96aaeea138631818cb4ab5480120f2d51a942c
+      amd64: 1e1085ea784c153027bc0160b37fc530efbebad31751158f2a8063684de23e35
+      arm64: dbf9545e7a4d9c0daeb0e66ac095c3d9dd42aeb89acb976ccf942d41ea6925ec
   # The quality stage's feature matrix (`cargo hack --each-feature`). Source-
   # built by `cargo install --locked --version` on first use, and reinstalled
   # when the copy found differs. Same spelling as cargo-pgo: the bare version

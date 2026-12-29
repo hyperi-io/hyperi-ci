@@ -210,6 +210,14 @@ A repo with Kani harnesses gets a `Kani` job on every push to main and every rel
 
 The job runs `hyperi-ci run kani`. It installs the pinned `kani-verifier` (versions.yaml), checks the verifier bundle's sha256, and runs `cargo kani`, with `--workspace` in a root-package workspace. A failed harness blocks the release. `quality.rust.kani: warn` reports it and passes, and `disabled` skips the job's work.
 
+Kani reads its features and options from Cargo.toml, so a harness behind a feature needs no hyperi-ci setting. It reads the Cargo.toml the job runs in, so a workspace sets `[workspace.metadata.kani]` in the root one:
+
+```toml
+[package.metadata.kani]
+flags = { features = "spool,transport-udp" }
+unstable = { stubbing = true }
+```
+
 ## References
 
 - [`rust-tier2.md`](rust-tier2.md) - the Tier 2 opt-in, workload script contract, skipping it for one run, and opting out
