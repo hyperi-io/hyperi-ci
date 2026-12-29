@@ -44,7 +44,7 @@ licence: pypi pysigma-backend-clickhouse 1.1.1 unknown import -> ask (rule undec
 
 Every run also writes `.hyperi-ci/THIRD-PARTY-NOTICES`: every shipped dependency with its licence file, else the bundled SPDX standard text, and any NOTICE file it ships. LGPL dependencies add the LGPL and GPL texts once. It is a release artefact, never a PR gate.
 
-The Build copies it to `dist/THIRD-PARTY-NOTICES` for a Rust project, whose binaries link every crate, and for a Python project that builds an image. A Dockerfile ships it with `COPY dist/THIRD-PARTY-NOTICES`. A wheel or npm package redistributes no dependency, so it gets none.
+The Build copies it to `dist/THIRD-PARTY-NOTICES` for a Rust project, whose binaries link every crate, and for a Python project that builds an image. A Dockerfile ships it with `COPY dist/THIRD-PARTY-NOTICES`. A [Rust binding's wheel](languages/rust-python-bindings.md) links crates too, so it carries its own copy. A pure Python wheel or npm package redistributes no dependency, so it gets none.
 
 ## Answering an ask
 
