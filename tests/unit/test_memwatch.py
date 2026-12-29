@@ -15,7 +15,14 @@ import pytest
 from hyperi_ci import memwatch
 from hyperi_ci.config import CIConfig
 from hyperi_ci.memory import Refaults
-from hyperi_ci.memwatch import MemoryWatch, WatchSettings, processes, tree
+from hyperi_ci.memwatch import (
+    MemoryWatch,
+    WatchSettings,
+    processes,
+    record_file,
+    running_tests,
+    tree,
+)
 from hyperi_ci.swap import MODE_ENV
 
 _HEARTBEAT = 30.0
@@ -158,6 +165,77 @@ class TestProcesses:
         assert tree(99, procs) == [99]
 
 
+def _start(proc: Path, pid: int, ppid: int, start: int, *argv: str) -> None:
+    """Give a fake process a start time and a command line."""
+    # Fields 5-21 sit between ppid and starttime (field 22).
+    stat = f"{pid} (t) S {ppid}" + " 0" * 17 + f" {start} 0"
+    (proc / str(pid) / "stat").write_text(stat, encoding="utf-8")
+    cmdline = "".join(f"{arg}\0" for arg in argv)
+    (proc / str(pid) / "cmdline").write_text(cmdline, encoding="utf-8")
+
+
+def test_running_tests_are_nextest_children_longest_running_first(
+    tmp_path: Path,
+) -> None:
+    rows: list[tuple[int, int, str, int | None]] = [
+        (10, 1, "cargo-nextest", 1),
+        *((pid, 10, "t", 1) for pid in range(11, 17)),
+        (30, 1, "t", 1),
+    ]
+    proc = _proc(tmp_path, rows)
+    _start(proc, 11, 10, 900, "deps/a", "--exact", "newer", "--nocapture")
+    _start(proc, 12, 10, 100, "deps/a", "--exact", "older", "--nocapture")
+    _start(proc, 13, 12, 200, "deps/a", "--exact", "older", "--nocapture")
+    _start(proc, 14, 10, 300, "deps/a", "--list", "--format", "terse")
+    _start(proc, 15, 10, 300, "deps/a", "--exact")
+    _start(proc, 16, 10, 950, "deps/a", "--exact", "odd\n::error::name")
+    _start(proc, 30, 1, 50, "deps/b", "--exact", "not-ours")
+    found = running_tests(10, processes(proc), proc)
+    assert found == ["older", "newer", "odd ::error::name"]
+
+
+class TestRecord:
+    @pytest.mark.parametrize("temp", ["/srv/runner", "", None])
+    def test_sits_in_the_runner_temp(
+        self, monkeypatch: pytest.MonkeyPatch, temp: str | None
+    ) -> None:
+        monkeypatch.delenv("RUNNER_TEMP", raising=False)
+        if temp is not None:
+            monkeypatch.setenv("RUNNER_TEMP", temp)
+        expected = Path(temp) / memwatch.RECORD_FILE if temp else None
+        assert record_file() == expected
+
+    @pytest.mark.parametrize("writable", [True, False])
+    def test_keeps_each_line_and_never_fails_the_run(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, writable: bool
+    ) -> None:
+        tests = range(11, 21)
+        rows: list[tuple[int, int, str, int | None]] = [(10, 1, "cargo", 1)]
+        rows += [(pid, 10, "t", 1) for pid in tests]
+        (tmp_path / "proc").mkdir()
+        proc = _proc(tmp_path / "proc", rows)
+        for pid in tests:
+            _start(proc, pid, 10, pid, "deps/a", "--exact", f"t{pid}")
+        said: list[str] = []
+        warned: list[str] = []
+        monkeypatch.setattr(memwatch, "info", said.append)
+        monkeypatch.setattr(memwatch, "warn", warned.append)
+        record = tmp_path / ("" if writable else "absent") / "record.txt"
+        watch = MemoryWatch(WatchSettings(0, 1), proc=proc, record=record)
+        watch(30.0, 10)
+        watch(60.0, 10)
+        assert len(said) == 2
+        assert said[0].endswith(
+            "; running: t11, t12, t13, t14, t15, t16, t17, t18 and 2 more"
+        )
+        if not writable:
+            assert len(warned) == 1
+            return
+        kept = record.read_text(encoding="utf-8").splitlines()
+        assert [line.partition(" ")[2] for line in kept] == [s.strip() for s in said]
+        assert warned == []
+
+
 class _Feed:
     """Cumulative stall seconds that give each heartbeat the share listed."""
 
@@ -212,6 +290,7 @@ def _run(
         read_swap=lambda: None,
         read_total=lambda: total,
         read_refaults=(lambda: None) if refaults is None else _Refaults(refaults),
+        read_disk=lambda: 9 * 1024**3,
         kill=lambda pid, signum: kills.append((pid, signum)),
     )
     for n in range(len(shares)):
@@ -344,10 +423,12 @@ class TestWatch:
         )
         assert said == [
             "  memory watch 30s: 2.0 GiB available, swap unknown used, full stall"
-            " 25%, refaults 12 anon, 3400 file; largest: nextest 4.0 GiB,"
+            " 25%, refaults 12 anon, 3400 file, disk 9.0 GiB free; largest:"
+            " nextest 4.0 GiB,"
             " cargo 0.0 GiB",
             "  memory watch 60s: 2.0 GiB available, swap unknown used, no PSI,"
-            " refaults unknown; largest: nextest 4.0 GiB, cargo 0.0 GiB",
+            " refaults unknown, disk 9.0 GiB free; largest: nextest 4.0 GiB,"
+            " cargo 0.0 GiB",
         ]
 
     @pytest.mark.parametrize(

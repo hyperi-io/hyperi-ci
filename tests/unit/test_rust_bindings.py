@@ -242,7 +242,7 @@ class TestBindingPytestWorkers:
         class _Stopped:
             aborted = True
 
-            def __init__(self, _settings: WatchSettings) -> None:
+            def __init__(self, _settings: WatchSettings, **_kwargs: object) -> None:
                 pass
 
             def __call__(self, _elapsed: float, _pid: int) -> None:

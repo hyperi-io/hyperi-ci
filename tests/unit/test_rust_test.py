@@ -907,7 +907,7 @@ class TestCompileBoundary:
         from hyperi_ci.memwatch import WatchSettings
 
         class Watch:
-            def __init__(self, _settings: WatchSettings) -> None:
+            def __init__(self, _settings: WatchSettings, **_kwargs: object) -> None:
                 self.aborted = aborted
 
             def __call__(self, _elapsed: float, _pid: int) -> None:
