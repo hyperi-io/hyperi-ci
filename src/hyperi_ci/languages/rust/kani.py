@@ -11,6 +11,9 @@ versions.yaml pin. Its verifier bundle is downloaded and checked against the
 pinned sha256 before ``cargo kani setup --use-local-bundle`` unpacks it, so
 setup never fetches anything unchecked. The mode is
 ``quality.rust.kani``.
+
+``HYPERCI_KANI_COMPILE_ONLY`` compiles the harnesses and proves nothing, which
+the workflow sets on a pull request and in a merge queue.
 """
 
 import subprocess
@@ -19,16 +22,17 @@ import tempfile
 from pathlib import Path
 
 from hyperi_ci.ci_env import machine_arch
-from hyperi_ci.common import error, info, run_cmd, success, warn
+from hyperi_ci.common import env_true, error, info, run_cmd, success, warn
 from hyperi_ci.config import CIConfig
-from hyperi_ci.crate_shape import uses_kani
+from hyperi_ci.crate_shape import kani_in_tests, uses_kani
 from hyperi_ci.languages.quality_common import resolve_tool_mode
-from hyperi_ci.languages.rust._manifest import is_root_package_workspace
+from hyperi_ci.languages.rust._manifest import is_workspace
 from hyperi_ci.native_tools import fetch_verified
 from hyperi_ci.tools import matches_pin
 from hyperi_ci.versions import tool_sha256, tool_version
 
 _TOOL = "kani-verifier"
+_COMPILE_ONLY = "HYPERCI_KANI_COMPILE_ONLY"
 _TRIPLES = {"amd64": "x86_64-unknown-linux-gnu", "arm64": "aarch64-unknown-linux-gnu"}
 
 
@@ -86,7 +90,7 @@ def _setup_bundle(pinned: str) -> bool:
 
 
 def run(config: CIConfig, extra_env: dict[str, str] | None = None) -> int:
-    """Prove the repo's Kani harnesses.
+    """Prove the repo's Kani harnesses, or only compile them.
 
     Args:
         config: Merged CI configuration.
@@ -109,15 +113,27 @@ def run(config: CIConfig, extra_env: dict[str, str] | None = None) -> int:
         return 1
 
     cmd = ["cargo", "kani"]
-    if is_root_package_workspace():
+    # cargo kani exits 0 over a harness it skipped, so name every place one can
+    # be: a crate outside `default-members`, and a crate's `tests/`.
+    if is_workspace():
         cmd.append("--workspace")
+    if kani_in_tests(Path.cwd()):
+        cmd.append("--tests")
+    compile_only = env_true(_COMPILE_ONLY)
+    if compile_only:
+        cmd.append("--only-codegen")
     info(f"  Running {' '.join(cmd)}")
     rc = run_cmd(cmd, check=False).returncode
     if rc == 0:
-        success("Kani: every harness proved")
+        success(
+            "Kani: every harness compiles, main and releases prove them"
+            if compile_only
+            else "Kani: every harness proved"
+        )
         return 0
+    failed = "a harness doesn't compile" if compile_only else "a harness failed"
     if mode == "warn":
-        warn(f"Kani: a harness failed (exit {rc}), allowed by quality.rust.kani: warn")
+        warn(f"Kani: {failed} (exit {rc}), allowed by quality.rust.kani: warn")
         return 0
-    error(f"Kani: a harness failed (exit {rc})")
+    error(f"Kani: {failed} (exit {rc})")
     return rc
