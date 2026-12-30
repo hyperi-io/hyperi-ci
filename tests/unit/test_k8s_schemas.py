@@ -13,6 +13,7 @@ import subprocess
 import time
 from dataclasses import dataclass
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -88,7 +89,11 @@ def catalogue(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> _Catalogue:
     monkeypatch.setattr(k8s_schemas, "tool_version", lambda _name: pin)
     monkeypatch.setattr(k8s_schemas, "CACHE_DIR", found.cache)
     monkeypatch.setattr(k8s_schemas, "limit", limits.__getitem__)
-    monkeypatch.setattr(k8s_schemas.time, "sleep", found.waits.append)
+    # Its own clock: subprocess sleeps on the shared one while git exits.
+    clock = SimpleNamespace(
+        monotonic=time.monotonic, time=time.time, sleep=found.waits.append
+    )
+    monkeypatch.setattr(k8s_schemas, "time", clock)
     return found
 
 
