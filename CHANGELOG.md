@@ -3,6 +3,15 @@
 Rendered by CI and committed back at the end of a release -- do not edit by
 hand. Release notes also appear on the GitHub Releases page, one per tag.
 
+## [2.17.88](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.87...v2.17.88) (2026-12-30)
+
+### Bug Fixes
+
+* **licenses:** keep the licence and NOTICE a repo has when migrating ([c6b4dc0](https://github.com/hyperi-io/hyperi-ci/commit/c6b4dc014c6d279c955f523622014320c02adefc))
+* **quality:** ship dependency licence texts ([f27f34c](https://github.com/hyperi-io/hyperi-ci/commit/f27f34c1a94bc3192e294e0597c85b7cbc1107b0))
+* **rust:** check a crate's public API under `check --strict` ([6f40242](https://github.com/hyperi-io/hyperi-ci/commit/6f402423c0a21749e1ff293e58ffdc701aceb3c2))
+* **rust:** compare every crate when a release adds one ([50d19c0](https://github.com/hyperi-io/hyperi-ci/commit/50d19c02cedc7d1b505b8a0d1ff6d4257daaa561)), closes [#1302](https://github.com/hyperi-io/hyperi-ci/issues/1302)
+
 ## [2.17.87](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.86...v2.17.87) (2026-12-29)
 
 ### Bug Fixes
