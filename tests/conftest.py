@@ -295,10 +295,23 @@ def run_as_our_repo(monkeypatch: pytest.MonkeyPatch) -> None:
     """Give every test this repo's name, whoever's fork or clone runs the suite.
 
     A contributor's Actions set their own account here, and code that reads the
-    owner would answer for theirs.
+    owner would answer for theirs. An exported GITHUB_ORG names another org.
     """
+    monkeypatch.delenv("GITHUB_ORG", raising=False)
     monkeypatch.setenv("GITHUB_REPOSITORY", "hyperi-io/hyperi-ci")
     monkeypatch.setenv("GITHUB_REPOSITORY_OWNER", "hyperi-io")
+
+
+@pytest.fixture(autouse=True)
+def no_shell_startup_files(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Stop a test's `bash -c` reading the machine's start-up files.
+
+    BASH_ENV names one for every script. Ubuntu's bash also reads ~/.bashrc in
+    the first shell under ssh, and one that prepends to PATH there hides the
+    test's fake tools.
+    """
+    for name in ("BASH_ENV", "SSH_CLIENT", "SSH2_CLIENT"):
+        monkeypatch.delenv(name, raising=False)
 
 
 @pytest.fixture(autouse=True)

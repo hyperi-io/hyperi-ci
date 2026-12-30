@@ -67,9 +67,8 @@ def test_an_unusable_map_fails_loudly(org: str, override: str, error: str) -> No
     [("", False), ("hyperi-io", False), ("HyperI-IO", False), ("acme", True)],
 )
 def test_only_a_known_other_account_is_outside_our_org(
-    monkeypatch: pytest.MonkeyPatch, owner: str, outside: bool
+    owner: str, outside: bool
 ) -> None:
-    monkeypatch.delenv("GITHUB_ORG", raising=False)
     assert load_org_config(reload=True).github_org == HOME_ORG
     assert outside_org(owner) is outside
 
