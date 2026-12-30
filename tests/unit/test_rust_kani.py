@@ -43,23 +43,19 @@ def cargo(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> _Cargo:
     monkeypatch.setattr(f"{MODULE}.uses_kani", lambda _root: True)
     monkeypatch.setattr(f"{MODULE}._install_driver", lambda _pin: True)
     monkeypatch.setattr(f"{MODULE}._setup_bundle", lambda _pin: True)
-    monkeypatch.setattr(f"{MODULE}.is_root_package_workspace", lambda: False)
+    monkeypatch.delenv("HYPERCI_KANI_COMPILE_ONLY", raising=False)
+    (tmp_path / "Cargo.toml").write_text("[package]\n", encoding="utf-8")
     return fake
 
 
 @pytest.mark.parametrize(
-    ("mode", "harness", "cargo_rc", "workspace", "rc", "ran"),
+    ("mode", "harness", "cargo_rc", "rc", "ran"),
     [
-        pytest.param(None, True, 0, False, 0, [["cargo", "kani"]], id="proved"),
-        pytest.param(
-            None, True, 0, True, 0, [["cargo", "kani", "--workspace"]], id="workspace"
-        ),
-        pytest.param(
-            None, True, 10, False, 10, [["cargo", "kani"]], id="blocking-fail"
-        ),
-        pytest.param("warn", True, 10, False, 0, [["cargo", "kani"]], id="warn-fail"),
-        pytest.param("disabled", True, 0, False, 0, [], id="disabled"),
-        pytest.param(None, False, 0, False, 0, [], id="no-harness"),
+        pytest.param(None, True, 0, 0, [["cargo", "kani"]], id="proved"),
+        pytest.param(None, True, 10, 10, [["cargo", "kani"]], id="blocking-fail"),
+        pytest.param("warn", True, 10, 0, [["cargo", "kani"]], id="warn-fail"),
+        pytest.param("disabled", True, 0, 0, [], id="disabled"),
+        pytest.param(None, False, 0, 0, [], id="no-harness"),
     ],
 )
 def test_what_the_stage_runs_and_returns(
@@ -68,15 +64,44 @@ def test_what_the_stage_runs_and_returns(
     mode: str | None,
     harness: bool,
     cargo_rc: int,
-    workspace: bool,
     rc: int,
     ran: list[list[str]],
 ) -> None:
     cargo.rc = cargo_rc
     monkeypatch.setattr(f"{MODULE}.uses_kani", lambda _root: harness)
-    monkeypatch.setattr(f"{MODULE}.is_root_package_workspace", lambda: workspace)
     assert kani.run(_config(mode)) == rc
     assert cargo.ran == ran
+
+
+_MEMBER = {"a/Cargo.toml": "[package]\n"}
+
+
+@pytest.mark.parametrize(
+    ("files", "args"),
+    [
+        ({"src/lib.rs": "#[kani::proof]"}, []),
+        ({"tests/k.rs": "#[kani::proof]"}, ["--tests"]),
+        ({"tests/i.rs": "#[test]"}, []),
+        ({"Cargo.toml": "[package]\n[workspace]\n"}, ["--workspace"]),
+        (
+            {
+                "Cargo.toml": '[workspace]\nmembers = ["a", "b"]\ndefault-members = ["b"]\n',
+                "b/Cargo.toml": "[package]\n",
+                "a/tests/k.rs": "#[kani::proof]",
+                **_MEMBER,
+            },
+            ["--workspace", "--tests"],
+        ),
+    ],
+)
+def test_the_command_reaches_every_harness(
+    cargo: _Cargo, tmp_path: Path, files: dict[str, str], args: list[str]
+) -> None:
+    for name, text in files.items():
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text(text, encoding="utf-8")
+    assert kani.run(_config()) == 0
+    assert cargo.ran == [["cargo", "kani", *args]]
 
 
 @pytest.mark.parametrize(

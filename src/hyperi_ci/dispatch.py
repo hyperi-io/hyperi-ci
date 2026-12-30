@@ -643,13 +643,14 @@ def stage_release(language: str, config: CIConfig) -> int:
 
 
 def stage_kani(language: str, config: CIConfig) -> int:
-    """Prove Kani harnesses -- Rust only."""
+    """Prove or compile Kani harnesses -- Rust only."""
     if language != "rust":
         error(f"The kani stage runs on Rust projects, and this is {language}")
         return 1
     from hyperi_ci.languages.rust.kani import run as kani_run
 
-    return kani_run(config)
+    with capped_cargo_jobs(config):
+        return kani_run(config)
 
 
 def stage_container(language: str, config: CIConfig) -> int:

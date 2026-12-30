@@ -175,16 +175,38 @@ def _has_kani_metadata(manifest: dict[str, Any]) -> bool:
     return False
 
 
-def _rs_mentions_kani(crate: Path) -> bool:
-    for top in ("src", "tests"):
-        for path in (crate / top).rglob("*.rs"):
-            try:
-                text = path.read_text(encoding="utf-8", errors="replace")
-            except OSError:
-                continue
-            if any(marker in text for marker in _KANI_MARKERS):
-                return True
+def _rs_mentions_kani(folder: Path) -> bool:
+    for path in folder.rglob("*.rs"):
+        try:
+            text = path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        if any(marker in text for marker in _KANI_MARKERS):
+            return True
     return False
+
+
+def _kani_crates(root: Path, manifest: dict[str, Any]) -> list[Path]:
+    try:
+        return _crate_dirs(root, manifest)
+    except (ValueError, NotImplementedError):
+        return [root]
+
+
+def kani_in_tests(root: Path) -> bool:
+    """Return True when a crate has a Kani harness under ``tests/``.
+
+    ``cargo kani`` skips those and exits 0 unless it's given ``--tests``.
+
+    Args:
+        root: Directory holding the top ``Cargo.toml``.
+
+    """
+    top = root / "Cargo.toml"
+    manifest = _load_toml(top) if top.is_file() else None
+    if manifest is None:
+        return False
+    return any(_rs_mentions_kani(x / "tests") for x in _kani_crates(root, manifest))
 
 
 def uses_kani(root: Path) -> bool:
@@ -207,15 +229,11 @@ def uses_kani(root: Path) -> bool:
         return False
     if _has_kani_metadata(manifest):
         return True
-    try:
-        crates = _crate_dirs(root, manifest)
-    except (ValueError, NotImplementedError):
-        crates = [root]
-    for crate in crates:
+    for crate in _kani_crates(root, manifest):
         crate_manifest = manifest if crate == root else _load_toml(crate / "Cargo.toml")
         if crate_manifest is not None and _has_kani_metadata(crate_manifest):
             return True
-        if _rs_mentions_kani(crate):
+        if any(_rs_mentions_kani(crate / top) for top in ("src", "tests")):
             return True
     return False
 
