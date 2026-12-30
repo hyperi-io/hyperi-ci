@@ -18,15 +18,17 @@ copied-in directory (``quality.dep_licenses.vendored``) never is.
 
 import json
 import re
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from fnmatch import fnmatch
 from pathlib import Path
 from typing import Any
 
 import tomlkit
 
 from hyperi_ci.common import run_cmd
+from hyperi_ci.licenses import licence_in
 
 # A header block is the top of the file.
 _HEADER_LINES = 15
@@ -138,14 +140,34 @@ def _fields_for(
     return wanted
 
 
+def _with_other_texts(
+    bundle: Sequence[str], current: Sequence[str], notice: bool
+) -> list[str]:
+    """Return the bundle's licence files, and every other file the repo lists.
+
+    A file of the bundle the repo is leaving goes, as BUSL's COMMERCIAL.md does.
+    """
+    kept = [name for name in current if not _BUNDLE_FILE.fullmatch(name)]
+    if notice and not any(fnmatch("NOTICE", name) for name in kept):
+        kept.insert(0, "NOTICE")
+    files = list(dict.fromkeys([*bundle, *kept]))
+    return list(current) if set(files) == set(current) else files
+
+
 def rewrite_manifest(
-    name: str, text: str, fields: Mapping[str, str]
+    name: str, text: str, fields: Mapping[str, str], *, notice: bool = False
 ) -> tuple[str, list[tuple[str, str]]]:
     """Return a root manifest with ``fields`` set, comments and layout kept.
 
     Only tables the manifest already has are touched. Setting one of cargo's
     ``license`` and ``license-file`` drops the other beside it, so only the
     licence just set is left.
+
+    Args:
+        name: The manifest's file name.
+        text: Its text.
+        fields: The outbound entry's manifest values.
+        notice: Whether the repo has a root NOTICE, which its package must ship.
 
     Returns:
         The new text, and each ``(before, after)`` value changed.
@@ -173,6 +195,9 @@ def rewrite_manifest(
             changed.append((str(table[other]), "(removed)"))
             del table[other]
         current = table.get(key)
+        if isinstance(value, list):
+            listed = current.unwrap() if isinstance(current, list) else []
+            value = _with_other_texts(value, listed, notice)
         if current is None or current.unwrap() != value:
             changed.append((str(current), str(value)))
             table[key] = value
@@ -394,13 +419,22 @@ def plan(
         The migration. Nothing is written.
 
     Raises:
-        MigrateError: The classification has no licence to migrate to.
+        MigrateError: The classification has no licence to migrate to, or it
+            accepts the one the repo has.
 
     """
     licences = list(entry.get("licences") or ())
     if not licences or licences[0] == "inherit":
         raise MigrateError(
             "a fork keeps its upstream licence, so there is nothing to do"
+        )
+    licence_file = root / "LICENSE"
+    text = _read(licence_file, None) if licence_file.is_file() else None
+    current = licence_in(text or "")
+    if current in licences[1:]:
+        raise MigrateError(
+            f"LICENSE is {current}, which this classification accepts, so there is "
+            "nothing to do"
         )
     migration = Migration(licences[0])
     ours = frozenset(own)
@@ -422,10 +456,12 @@ def plan(
                     [("differs" if current else "missing", "bundle copy")],
                 )
 
+    notice = "NOTICE" in names
     for name in ("Cargo.toml", "pyproject.toml", "package.json"):
         text = _read(root / name, None) if (root / name).is_file() else None
         if text is not None:
-            new, changed = rewrite_manifest(name, text, entry.get("manifest") or {})
+            fields = entry.get("manifest") or {}
+            new, changed = rewrite_manifest(name, text, fields, notice=notice)
             if changed:
                 record(name, new.encode("utf-8"), changed)
 

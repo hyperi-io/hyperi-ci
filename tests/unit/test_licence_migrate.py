@@ -6,6 +6,9 @@
 # Copyright: (c) 2026 HYPERI PTY LIMITED
 """Bringing a repo to the licence its classification ships under."""
 
+import json
+import tomllib
+
 import pytest
 
 from hyperi_ci import licenses
@@ -118,6 +121,50 @@ def test_rewrite_manifest(name, text, expected, changed):
     new, got = rewrite_manifest(name, text, _FIELDS)
     assert got == changed
     assert new == (expected if expected is not None else text)
+
+
+_BUSL = ["LICENSE", "COMMERCIAL.md", "AI-TRAINING-POLICY.md"]
+
+
+@pytest.mark.parametrize(
+    ("classification", "listed", "notice", "expected"),
+    [
+        ("general-oss", ["LICENSE", "NOTICE"], True, None),
+        ("general-oss", ["NOTICE", "LICENSE"], True, None),
+        ("general-oss", ["LICENSE", "NOTICE*"], True, None),
+        ("general-oss", ["LICENSE"], True, ["LICENSE", "NOTICE"]),
+        ("general-oss", [], True, ["LICENSE", "NOTICE"]),
+        ("general-oss", [], False, ["LICENSE"]),
+        # The terms of the licence the repo is leaving do not ship with the new one.
+        ("general-oss", [*_BUSL, "NOTICE"], True, ["LICENSE", "NOTICE"]),
+        (
+            "product",
+            ["LICENSE", "LICENSES/*", "third_party/*/LICENSE"],
+            False,
+            [*_BUSL, "LICENSES/*", "third_party/*/LICENSE"],
+        ),
+    ],
+)
+def test_migrate_keeps_the_other_licence_files_a_package_ships(
+    tmp_path, classification, listed, notice, expected
+):
+    entry = licenses.outbound(classification)
+    licence = entry["manifest"]["project.license"]
+    line = f"license-files = {json.dumps(listed)}\n" if listed else ""
+    project = f'[project]\nname = "x"\nlicense = "{licence}"\n{line}'
+    files = _repo(
+        tmp_path,
+        {
+            "pyproject.toml": project,
+            **({"NOTICE": "third parties\n"} if notice else {}),
+        },
+    )
+    migration = plan(tmp_path, files, entry, OWN, fetch=lambda source: {})
+    if expected is None:
+        assert migration.changes == []
+    else:
+        written = tomllib.loads(migration.writes["pyproject.toml"].decode())
+        assert written["project"]["license-files"] == expected
 
 
 _BUNDLE = {
@@ -249,6 +296,17 @@ def test_a_missing_bundle_file_gets_this_year(tmp_path):
 def test_a_fork_has_nothing_to_migrate(tmp_path):
     with pytest.raises(MigrateError, match="upstream"):
         plan(tmp_path, [], licenses.outbound("fork"), OWN)
+
+
+def test_an_accepted_licence_the_repo_has_stays(tmp_path):
+    mit = "MIT License\n\nCopyright (c) 2026 HYPERI PTY LIMITED\n"
+    files = _repo(tmp_path, {"LICENSE": mit, "package.json": '{"license": "MIT"}'})
+    with pytest.raises(MigrateError, match="LICENSE is MIT, which"):
+        plan(tmp_path, files, licenses.outbound("general-oss"), OWN)
+    # A product ships under BUSL alone, so its MIT licence is replaced.
+    product = licenses.outbound("product")
+    migration = plan(tmp_path, files, product, OWN, fetch=lambda source: _BUNDLE)
+    assert "LICENSE" in migration.writes
 
 
 def test_general_oss_writes_the_apache_licence_and_manifest(tmp_path):

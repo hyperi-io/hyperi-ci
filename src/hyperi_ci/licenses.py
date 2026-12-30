@@ -59,3 +59,11 @@ LICENSE_MARKERS: dict[str, tuple[str, ...]] = {
     "Zlib": ("zlib License",),
     "AGPL-3.0": ("GNU AFFERO GENERAL PUBLIC LICENSE",),
 }
+
+
+def licence_in(text: str) -> str | None:
+    """Return the licence whose marker wording appears in ``text``, else None."""
+    for licence, markers in LICENSE_MARKERS.items():
+        if any(marker in text for marker in markers):
+            return licence
+    return None
