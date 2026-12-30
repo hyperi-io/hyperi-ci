@@ -214,9 +214,10 @@ jobs:
       os-build-matrix: ${{ steps.predict.outputs.os-build-matrix }}
       os-test-include: ${{ steps.predict.outputs.os-test-include }}
       has-os-legs: ${{ steps.predict.outputs.has-os-legs }}
-      # Kani, for a repo with proof harnesses, on a push to main or a release run.
-      # Not on PRs: a proof run takes tens of minutes and over 4 GB.
-      run-kani: ${{ steps.predict.outputs.has-kani == 'true' && steps.predict.outputs.run-checks == 'true' && ((github.event_name == 'push' && github.ref == 'refs/heads/main') || steps.predict.outputs.will-release == 'true') }}
+      # Kani, for a repo with proof harnesses. A push to main and a release run
+      # prove them. A PR only compiles them, because a proof run takes tens of
+      # minutes and over 4 GB.
+      run-kani: ${{ steps.predict.outputs.has-kani == 'true' && steps.predict.outputs.run-checks == 'true' && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main') || steps.predict.outputs.will-release == 'true') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -798,8 +799,10 @@ jobs:
         with:
           toolchain: ${{ inputs.rust-toolchain }}
 
-      # Installs the pinned cargo-kani and its sha256-checked bundle, then proves.
+      # Installs the pinned cargo-kani and its sha256-checked bundle first.
       - name: Run Kani
+        env:
+          HYPERCI_KANI_COMPILE_ONLY: ${{ github.event_name == 'pull_request' }}
         run: ${{ env.HYPERCI_INSTALL }} run kani
 
   build:

@@ -79,6 +79,18 @@ def test_what_the_stage_runs_and_returns(
     assert cargo.ran == ran
 
 
+@pytest.mark.parametrize(
+    ("value", "compiles"), [("true", True), ("false", False), ("", False)]
+)
+def test_a_pull_request_compiles_the_harnesses_and_proves_none(
+    monkeypatch: pytest.MonkeyPatch, cargo: _Cargo, value: str, compiles: bool
+) -> None:
+    monkeypatch.setenv("HYPERCI_KANI_COMPILE_ONLY", value)
+    cargo.rc = 101
+    assert kani.run(_config()) == 101
+    assert cargo.ran == [["cargo", "kani", *(["--only-codegen"] if compiles else [])]]
+
+
 @pytest.mark.parametrize("step", ["_install_driver", "_setup_bundle"])
 def test_a_failed_install_fails_before_proving(
     monkeypatch: pytest.MonkeyPatch, cargo: _Cargo, step: str
