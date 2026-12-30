@@ -42,7 +42,7 @@ Every finding goes to `.hyperi-ci/licenses.json` with the table's sha256, the to
 licence: pypi pysigma-backend-clickhouse 1.1.1 unknown import -> ask (rule undeclared, source license-file)
 ```
 
-Every run also writes `.hyperi-ci/THIRD-PARTY-NOTICES`: every shipped dependency with its licence file, else the bundled SPDX standard text, and any NOTICE file it ships. LGPL dependencies add the LGPL and GPL texts once. It is a release artefact, never a PR gate.
+Every run also writes `.hyperi-ci/THIRD-PARTY-NOTICES`: every shipped dependency with its licence file, else the bundled SPDX standard text, and any NOTICE file it ships. The texts a package keeps in a `LICENSES` folder, or deeper in a wheel's `licenses` folder, cover code it copied in, and each is listed under its path. A file there named after the package's SPDX id is its own licence when it ships no other. Code, a file over 10 MiB, one that isn't text and one that links outside the package are left out, each but the code with a warning. A Rust binary or binding lists the texts of the repo's own crates too. LGPL dependencies add the LGPL and GPL texts once. It is a release artefact, never a PR gate.
 
 The Build copies it to `dist/THIRD-PARTY-NOTICES` for a Rust project, whose binaries link every crate, and for a Python project that builds an image. A Dockerfile ships it with `COPY dist/THIRD-PARTY-NOTICES`. A [Rust binding's wheel](languages/rust-python-bindings.md) links crates too, so it carries its own copy. A pure Python wheel or npm package redistributes no dependency, so it gets none.
 

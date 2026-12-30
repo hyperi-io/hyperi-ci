@@ -26,6 +26,12 @@ from packaging.licenses import InvalidLicenseExpression, canonicalize_license_ex
 from hyperi_ci import __version__
 from hyperi_ci.common import error, info, warn
 from hyperi_ci.config import CIConfig
+from hyperi_ci.quality.licence_files import (
+    LICENCE_PREFIXES,
+    PackageFiles,
+    named_texts,
+    read_texts,
+)
 from hyperi_ci.repo_path import RepoPathError, checkout_root, confine
 
 _CONFIG_DIR = Path(__file__).resolve().parents[1] / "config"
@@ -432,21 +438,57 @@ class NoticeEntry:
     finding: Finding
     licence_text: str | None
     notice_text: str | None
+    other_texts: str | None = None
+
+
+def own_and_copied(
+    files: PackageFiles, spdx: str | None
+) -> tuple[Sequence[Path], list[Path]]:
+    """Return a package's own licence files, and the texts of code it copied in.
+
+    A package with no licence file of its own may keep it in the folder under
+    its SPDX id, as REUSE does.
+    """
+    own = files.licences
+    if not _shipped(read_texts(own)):
+        own = files.named_by(spdx_ids(spdx))
+    # REUSE also keeps a copy of a root licence in the folder.
+    texts = {read_texts([path]) for path in own}
+    return own, [path for path in files.folder if read_texts([path]) not in texts]
+
+
+def notice_entry(finding: Finding, files: PackageFiles) -> NoticeEntry:
+    """Return one dependency's attribution, its ``LICENSES`` folder included.
+
+    A path heads each text bar a lone LICENSE or COPYING.
+    """
+    own, copied = own_and_copied(files, finding.spdx)
+    licence = named_texts(own, files.root)
+    if len(own) == 1 and own[0].stem.upper() in LICENCE_PREFIXES:
+        licence = read_texts(own)
+    return NoticeEntry(
+        finding, licence, read_texts(files.notices), named_texts(copied, files.root)
+    )
 
 
 def _shipped(text: str | None) -> bool:
     return bool(text) and str(text).strip().upper() not in _UNDECLARED
 
 
-def standard_text(expression: str | None) -> str | None:
-    """Return the bundled SPDX text of every licence ``expression`` names, else None."""
+def spdx_ids(expression: str | None) -> list[str]:
+    """Return each licence id ``expression`` names, once and in order."""
     words = re.split(r"[\s()]+", expression or "")
     ids = [
         word
         for i, word in enumerate(words)
         if word and word not in ("AND", "OR", "WITH") and words[i - 1] != "WITH"
     ]
-    paths = [_TEXTS / "spdx" / f"{spdx}.txt" for spdx in dict.fromkeys(ids)]
+    return list(dict.fromkeys(ids))
+
+
+def standard_text(expression: str | None) -> str | None:
+    """Return the bundled SPDX text of every licence ``expression`` names, else None."""
+    paths = [_TEXTS / "spdx" / f"{spdx}.txt" for spdx in spdx_ids(expression)]
     if not paths or not all(path.is_file() for path in paths):
         return None
     texts = [path.read_text(encoding="utf-8").strip() for path in paths]
@@ -471,8 +513,9 @@ def render_notices(entries: Iterable[NoticeEntry]) -> str:
     """Return THIRD-PARTY-NOTICES text, byte-identical for the same lock.
 
     Every shipped dependency is listed with its licence text, else the SPDX
-    standard text, and any NOTICE file it ships. An MPL dependency says where
-    its source is. The GNU texts the LGPL dependencies need follow once.
+    standard text, any NOTICE file it ships and the texts of code it copied in.
+    An MPL dependency says where its source is. The GNU texts the LGPL
+    dependencies need follow once.
     """
     rule = "-" * 78
     listed = sorted(
@@ -492,6 +535,8 @@ def render_notices(entries: Iterable[NoticeEntry]) -> str:
             parts += ["", f"Source: {source}"]
         if _shipped(entry.notice_text):
             parts += ["", "NOTICE:", "", str(entry.notice_text).strip()]
+        if entry.other_texts:
+            parts += ["", "Also in the package:", "", entry.other_texts]
     for name in _gnu_texts(entry.finding for entry in listed):
         text = (_TEXTS / f"{name}.txt").read_text(encoding="utf-8")
         heading = f"{name}, for the LGPL dependencies above"

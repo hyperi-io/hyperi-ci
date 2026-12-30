@@ -10,6 +10,7 @@ import hashlib
 import json
 import subprocess
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -19,12 +20,13 @@ from hyperi_ci.languages.python import licenses
 from hyperi_ci.languages.python.licenses import (
     declared_licence,
     findings_for,
+    installed_files,
     notice_entries,
     runtime_packages,
 )
 from hyperi_ci.languages.rust import licenses as rust_licenses
 from hyperi_ci.languages.typescript import licenses as npm_licenses
-from hyperi_ci.quality import vendored_licenses
+from hyperi_ci.quality import licence_files, vendored_licenses
 from hyperi_ci.quality.dep_licenses import (
     NOTICES_OUTPUT,
     POLICY_PATH,
@@ -44,19 +46,18 @@ from hyperi_ci.quality.dep_licenses import (
     report,
 )
 
-# The first lines of pysigma-backend-clickhouse 1.1.1's wheel licence file, as
-# pip-licenses 5.5.5 returns them. Its PyPI license and license_expression are null.
+# pysigma-backend-clickhouse 1.1.1, whose PyPI license and license_expression are null.
 _GOLDEN_LGPL = {
     "Name": "pysigma-backend-clickhouse",
     "Version": "1.1.1",
     "License": "UNKNOWN",
-    "NoticeText": "UNKNOWN",
-    "LicenseFile": ".venv/lib/python3.14/site-packages/"
-    "pysigma_backend_clickhouse-1.1.1.dist-info/licenses/LICENSE.md",
-    "LicenseText": "                   GNU LESSER GENERAL PUBLIC LICENSE\n"
-    "                       Version 3, 29 June 2007\n\n"
-    " Copyright (C) 2007 Free Software Foundation, Inc. <https://fsf.org/>\n",
 }
+# The first lines of its wheel's licence file.
+_GOLDEN_TEXT = """                   GNU LESSER GENERAL PUBLIC LICENSE
+                       Version 3, 29 June 2007
+
+ Copyright (C) 2007 Free Software Foundation, Inc. <https://fsf.org/>
+"""
 
 OK = Verdict.OBLIGATIONS
 ASK = Verdict.ASK
@@ -65,6 +66,23 @@ N = ("notice",)
 LGPL = ("notice", "lgpl-texts", "replaceable")
 IMPORT = Mode.IMPORT
 STATIC = Mode.STATIC
+
+
+def _write(directory, files):
+    """Write each ``path: text`` of ``files`` under ``directory``."""
+    for file_name, content in files.items():
+        path = directory / file_name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding="utf-8")
+
+
+def _install(site, name, files, *, recorded=True):
+    """Install a wheel whose ``files`` are keyed by their path in ``site``."""
+    info = f"{name}-1.0.dist-info"
+    _write(site, {f"{info}/METADATA": f"Name: {name}\nVersion: 1.0\n", **files})
+    if recorded:
+        rows = "".join(f"{file},,\n" for file in files)
+        _write(site, {f"{info}/RECORD": rows})
 
 
 @pytest.fixture(scope="module")
@@ -351,7 +369,7 @@ def test_a_crate_quotes_only_its_own_source(
         "license_file": declared,
         "manifest_path": str(crate / "Cargo.toml"),
     }
-    assert bool(rust_licenses.licence_files(package)) is quoted
+    assert bool(rust_licenses.crate_files(package).licences) is quoted
 
 
 @pytest.mark.parametrize("word", ["license", "licence"])
@@ -363,17 +381,20 @@ def test_both_spellings_of_an_answer_read(word):
     assert copied.licence == "MIT"
 
 
-def test_golden_lgpl_with_no_metadata_asks_and_quotes_the_licence_file(policy):
-    findings = findings_for(
-        [_GOLDEN_LGPL], {"pysigma-backend-clickhouse": "1.1.1"}, policy, []
-    )
+def test_golden_lgpl_with_no_metadata_asks_and_quotes_the_licence_file(
+    policy, tmp_path, monkeypatch
+):
+    monkeypatch.chdir(tmp_path)
+    runtime = {"pysigma-backend-clickhouse": "1.1.1"}
+    licence = "pysigma_backend_clickhouse-1.0.dist-info/licenses/LICENSE.md"
+    _install(tmp_path / "site", "pysigma_backend_clickhouse", {licence: _GOLDEN_TEXT})
+    files = installed_files([str(tmp_path / "site")], runtime)
+    findings = findings_for([_GOLDEN_LGPL], runtime, policy, [], files)
     (finding,) = findings
     assert finding.verdict is ASK
     assert finding.source == "license-file"
     assert finding.evidence.startswith(
-        ".venv/lib/python3.14/site-packages/"
-        "pysigma_backend_clickhouse-1.1.1.dist-info/licenses/LICENSE.md: "
-        "GNU LESSER GENERAL PUBLIC LICENSE / Version 3"
+        f"site/{licence}: GNU LESSER GENERAL PUBLIC LICENSE / Version 3"
     )
     assert blocking(findings) == findings
 
@@ -646,36 +667,19 @@ def test_report_line_and_json_are_citable(policy):
 
 
 _NOTICE_PACKAGES = [
-    {
-        "Name": "zlib-ish",
-        "Version": "1",
-        "License": "MIT",
-        "LicenseText": "MIT text",
-        "NoticeText": "UNKNOWN",
-    },
-    {
-        "Name": "Apache-Thing",
-        "Version": "2",
-        "License": "Apache-2.0",
-        "LicenseText": "Apache text",
-        "NoticeText": "Apache NOTICE",
-    },
-    {
-        "Name": "mit-no-file",
-        "Version": "3",
-        "License": "MIT",
-        "LicenseText": "UNKNOWN",
-        "NoticeText": "a NOTICE beside an MIT licence",
-    },
-    {
-        "Name": "certifi",
-        "Version": "4",
-        "License": "MPL-2.0",
-        "LicenseText": "MPL text",
-        "NoticeText": "UNKNOWN",
-    },
+    {"Name": "zlib-ish", "Version": "1", "License": "MIT"},
+    {"Name": "Apache-Thing", "Version": "2", "License": "Apache-2.0"},
+    {"Name": "mit-no-file", "Version": "3", "License": "MIT"},
+    {"Name": "certifi", "Version": "4", "License": "MPL-2.0"},
     _GOLDEN_LGPL,
 ]
+_NOTICE_TEXTS = {
+    "zlib_ish": {"LICENSE": "MIT text"},
+    "Apache_Thing": {"LICENSE": "Apache text", "NOTICE": "Apache NOTICE"},
+    "mit_no_file": {"NOTICE": "a NOTICE beside an MIT licence"},
+    "certifi": {"licenses/LICENSE": "MPL text"},
+    "pysigma_backend_clickhouse": {"licenses/LICENSE.md": _GOLDEN_TEXT},
+}
 _NOTICE_RUNTIME = {
     "zlib-ish": "1",
     "apache-thing": "2",
@@ -685,13 +689,20 @@ _NOTICE_RUNTIME = {
 }
 
 
-def _entries(policy):
-    findings = findings_for(_NOTICE_PACKAGES, _NOTICE_RUNTIME, policy, [])
-    return findings, notice_entries(_NOTICE_PACKAGES, findings)
+@pytest.fixture
+def judged(policy, tmp_path):
+    """Return the findings and notice entries of the ``_NOTICE_PACKAGES``."""
+    site = tmp_path / "site"
+    for name, texts in _NOTICE_TEXTS.items():
+        info = f"{name}-1.0.dist-info"
+        _install(site, name, {f"{info}/{file}": text for file, text in texts.items()})
+    files = installed_files([str(site)], _NOTICE_RUNTIME)
+    findings = findings_for(_NOTICE_PACKAGES, _NOTICE_RUNTIME, policy, [], files)
+    return findings, notice_entries(files, findings)
 
 
-def test_notices_list_every_shipped_dependency(policy):
-    text = render_notices(_entries(policy)[1])
+def test_notices_list_every_shipped_dependency(judged):
+    text = render_notices(judged[1])
     names = [line for line in text.splitlines() if line.endswith(")")]
     # An unanswered ask still ships its licence text, so it is listed too.
     assert names == [
@@ -710,8 +721,8 @@ def test_notices_list_every_shipped_dependency(policy):
     assert "Permission is hereby granted, free of charge" in text
 
 
-def test_notices_are_byte_identical_whatever_the_input_order(policy):
-    entries = _entries(policy)[1]
+def test_notices_are_byte_identical_whatever_the_input_order(judged):
+    entries = judged[1]
     assert render_notices(entries) == render_notices(list(reversed(entries)))
 
 
@@ -739,12 +750,12 @@ _GNU_TEXTS = [
 )
 def test_lgpl_dependencies_bring_their_gnu_texts_once(policy, licences, texts):
     packages = [
-        {"Name": f"dep{i}", "Version": "1", "License": lic, "LicenseText": "text"}
+        {"Name": f"dep{i}", "Version": "1", "License": lic}
         for i, lic in enumerate(licences)
     ]
     runtime = {f"dep{i}": "1" for i in range(len(licences))}
     findings = findings_for(packages, runtime, policy, [])
-    notices = render_notices(notice_entries(packages, findings))
+    notices = render_notices(notice_entries({}, findings))
     headings = {
         n: notices.count(f"\n{n}, for the LGPL dependencies") for n in _GNU_TEXTS
     }
@@ -773,13 +784,13 @@ def test_bundled_gnu_texts_are_the_published_ones():
 
 @pytest.mark.parametrize(("mode", "passes"), [("blocking", False), ("warn", True)])
 def test_finish_writes_the_report_and_notices_and_holds_each_ask(
-    policy, tmp_path, monkeypatch, mode, passes
+    policy, judged, tmp_path, monkeypatch, mode, passes
 ):
     monkeypatch.chdir(tmp_path)
     # mit-no-file ships no licence file, so the repo supplies one.
     (tmp_path / "mit.txt").write_text("MIT text from the repo", encoding="utf-8")
     overrides = [Override("mit-no-file", "MIT", "upstream", None, "mit.txt")]
-    findings, entries = _entries(policy)
+    findings, entries = judged
     assert finish(findings, entries, policy, {}, mode, overrides) is passes
     notices = NOTICES_OUTPUT.read_text(encoding="utf-8")
     assert "MIT text from the repo" in notices
@@ -791,9 +802,9 @@ def test_finish_writes_the_report_and_notices_and_holds_each_ask(
 
 def test_finish_passes_when_everything_is_ok(policy, tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
-    package = {"Name": "x", "Version": "1", "License": "MIT", "LicenseText": "t"}
+    package = {"Name": "x", "Version": "1", "License": "MIT"}
     findings = findings_for([package], {"x": "1"}, policy, [])
-    entries = notice_entries([package], findings)
+    entries = notice_entries({}, findings)
     assert finish(findings, entries, policy, {}, "blocking") is True
 
 
@@ -802,8 +813,7 @@ def _crate(root, name, licence, *, kinds=("lib",), files=None, license_file=None
     crate_dir = root / f"{name}-1.0.0"
     crate_dir.mkdir()
     (crate_dir / "Cargo.toml").write_text("", encoding="utf-8")
-    for file_name, text in (files or {}).items():
-        (crate_dir / file_name).write_text(text, encoding="utf-8")
+    _write(crate_dir, files or {})
     return {
         "id": f"{name}-id",
         "name": name,
@@ -854,7 +864,7 @@ tokio v1.0.0 (*)
 
 def _shipped(metadata, tree=_TREE):
     linked = rust_licenses.tree_packages(tree)
-    return rust_licenses.shipped_packages(metadata, linked)
+    return rust_licenses.shipped_packages(metadata, linked)[0]
 
 
 def test_rust_ships_what_cargo_tree_links_and_nothing_else(rust_metadata):
@@ -980,6 +990,299 @@ def test_rust_notices_carry_crate_licence_and_notice_files(policy, rust_metadata
     assert "MIT text" in text and "tokio MIT" in text
     # ring is still an ask, and its licence text ships all the same.
     assert "ring licence text" in text
+
+
+_COPIED_IN = {
+    "LICENSES/gitleaks-MIT.txt": "gitleaks MIT",
+    "LICENSES/patterns-NOTICE": "patterns NOTICE",
+    "LICENSES/deep/LICENSES/MIT.txt": "zlib-ish MIT",
+    "LICENSES/index.js": "module.exports = 1",
+    "LICENSES/logo.ico": "icon\0bytes",
+}
+
+
+@pytest.mark.parametrize(
+    ("files", "licence"),
+    [
+        ({"LICENSE": "own text"}, "own text"),
+        # REUSE keeps a package's own licence in the folder, by its SPDX id.
+        ({"LICENSES/MIT.txt": "own text"}, "LICENSES/MIT.txt:\n\nown text"),
+        ({"LICENSE": "own text", "LICENSES/MIT.txt": "own text"}, "own text"),
+        (
+            {"LICENSE-APACHE": "Apache text", "LICENSE-MIT": "own text"},
+            "LICENSE-APACHE:\n\nApache text\n\nLICENSE-MIT:\n\nown text",
+        ),
+        ({"LICENSE-3RD-PARTY": "bundled"}, "LICENSE-3RD-PARTY:\n\nbundled"),
+        ({"LICENSE": "own text", "LICENSE.pdf": "pdf\0bytes"}, "own text"),
+        ({}, "SPDX standard text for MIT"),
+    ],
+    ids=["root", "reuse", "both", "two", "third", "binary", "none"],
+)
+@pytest.mark.parametrize("ecosystem", ["crates", "npm", "vendored"])
+def test_a_licenses_folder_is_attributed(
+    policy, tmp_path, tmp_path_factory, monkeypatch, ecosystem, files, licence
+):
+    monkeypatch.chdir(tmp_path)
+    warned = []
+    monkeypatch.setattr(licence_files, "warn", warned.append)
+    crate = _crate(tmp_path, "grippo", "MIT", files={**files, **_COPIED_IN})
+    package_dir = Path(crate["manifest_path"]).parent
+    secret = tmp_path_factory.mktemp("elsewhere") / "token"
+    secret.write_text("a secret", encoding="utf-8")
+    (package_dir / "LICENSES" / "token.txt").symlink_to(secret)
+    (package_dir / "LICENSES" / "linked").symlink_to("deep")
+    if ecosystem == "crates":
+        findings = rust_licenses.findings_for([crate], policy, [])
+        entries = rust_licenses.notice_entries([crate], findings)
+    elif ecosystem == "npm":
+        records = {"grippo@1.0.0": {"licenses": "MIT", "path": str(package_dir)}}
+        findings = npm_licenses.findings_for(records, policy, [])
+        entries = npm_licenses.notice_entries(records, findings)
+    else:
+        # The one file with an answer names the licence of the whole directory.
+        lint = {
+            "files": [
+                {"path": "a.c", "spdx_expressions": []},
+                {"path": "b.c", "spdx_expressions": [{"value": "MIT"}]},
+            ]
+        }
+        entries = _copied_in(policy, tmp_path, monkeypatch, package_dir, lint)
+
+    text = render_notices(entries)
+
+    own_text, _, others = text.partition("Also in the package:")
+    assert licence in own_text
+    assert "gitleaks" not in own_text and "zlib-ish" not in own_text
+    assert "LICENSES/gitleaks-MIT.txt:\n\ngitleaks MIT" in others
+    assert "LICENSES/patterns-NOTICE:\n\npatterns NOTICE" in others
+    assert "LICENSES/deep/LICENSES/MIT.txt:\n\nzlib-ish MIT" in others
+    assert "own text" not in others
+    assert "module.exports" not in text
+    assert "a secret" not in text and "bytes" not in text
+    for left_out in ("token.txt, outside", "linked is a linked", "logo.ico is not"):
+        assert sum(left_out in line for line in warned) == 1, warned
+
+
+def _copied_in(policy, root, monkeypatch, package_dir, lint):
+    """Return the notice entries of a copied-in directory reuse reports ``lint`` for."""
+    monkeypatch.setattr(vendored_licenses, "checkout_root", lambda: root)
+    said = SimpleNamespace(stdout=json.dumps(lint))
+    monkeypatch.setattr(vendored_licenses, "run_cmd", lambda *_a, **_k: said)
+    settings = {"vendored": [{"path": package_dir.name}]}
+    config = CIConfig(_raw={"quality": {"dep_licenses": settings}})
+    _found, entries, problems = vendored_licenses.scan(config, policy)
+    assert problems == []
+    return entries
+
+
+def test_an_unanswered_copied_in_directory_still_ships_its_texts(
+    policy, tmp_path, monkeypatch
+):
+    monkeypatch.chdir(tmp_path)
+    _write(tmp_path / "vendor", {"LICENSE": "their terms", **_COPIED_IN})
+    lint = {"files": [{"path": "a.c", "spdx_expressions": []}]}
+    entries = _copied_in(policy, tmp_path, monkeypatch, tmp_path / "vendor", lint)
+    text = render_notices(entries)
+    assert "their terms" in text and "gitleaks MIT" in text
+
+
+def test_our_own_crates_and_root_bring_only_the_texts_they_copied_in(
+    policy, tmp_path, monkeypatch
+):
+    monkeypatch.chdir(tmp_path)
+    _write(
+        tmp_path,
+        {
+            ".git/HEAD": "",
+            "LICENSES/zlib-Zlib.txt": "zlib text",
+            "LICENSES/LicenseRef-HyperI-Proprietary.txt": "our terms",
+        },
+    )
+    # Our own licence kept the REUSE way is not a third party's.
+    files = {"LICENSES/MPL-2.0.txt": "our MPL", **_COPIED_IN}
+    grippo = _crate(tmp_path, "grippo", "MPL-2.0", files=files)
+    # This MIT text is not the crate's own, which it keeps in LICENSE.
+    mit = {"LICENSE": "ours", "LICENSES/MIT.txt": "Copyright Third"}
+    app = _crate(tmp_path, "app", "MIT", files=mit)
+    plain = _crate(tmp_path, "plain", None, files={"LICENSE": "our terms"})
+
+    text = render_notices(rust_licenses.own_entries([plain, grippo, app], policy))
+
+    of_app, _, of_grippo = text.partition("grippo 1.0.0")
+    assert "Third-party texts in this source:\n\nLICENSES/MIT.txt" in of_app
+    assert "../LICENSES/zlib-Zlib.txt:\n\nzlib text" in of_app
+    assert "gitleaks MIT" in of_grippo and "zlib-ish MIT" in of_grippo
+    assert text.count("zlib text") == 1
+    assert "our MPL" not in text and "our terms" not in text
+    assert "Source: " not in text
+    assert "plain" not in text and "standard text" not in text
+
+
+def test_the_rust_gate_lists_our_own_crates_texts(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    _write(tmp_path, {"Cargo.lock": ""})
+    tokio = _crate(tmp_path, "tokio", "MIT", files={"LICENSE": "tokio MIT"})
+    ours = _crate(tmp_path, "ours", "BUSL-1.1", files=_COPIED_IN)
+    metadata = {"packages": [tokio, ours], "workspace_members": ["ours-id"]}
+
+    def run(cmd, **_):
+        tree = "ours v1.0.0 (/src)\ntokio v1.0.0\n"
+        said = json.dumps(metadata) if cmd[1] == "metadata" else tree
+        return subprocess.CompletedProcess(cmd, 0, said, "")
+
+    monkeypatch.setattr(rust_licenses, "run_cmd", run)
+    # Our own BUSL crate is never judged as a dependency.
+    assert rust_licenses.run_gate(load_config(reload=True), "blocking") is True
+    text = NOTICES_OUTPUT.read_text(encoding="utf-8")
+    assert "tokio MIT" in text and "gitleaks MIT" in text
+
+
+_INFO = "x-1.0.dist-info"
+
+
+@pytest.mark.parametrize(
+    ("files", "recorded", "own", "others"),
+    [
+        (
+            # numpy ships 16 licence files, and pip-licenses returns one of them.
+            {
+                f"{_INFO}/licenses/LICENSE.txt": "own",
+                f"{_INFO}/licenses/numpy/ma/LICENSE": "ma",
+            },
+            True,
+            "own",
+            "licenses/numpy/ma/LICENSE:\n\nma",
+        ),
+        ({f"{_INFO}/LICENSE": "own"}, False, "own", None),
+        (
+            {f"{_INFO}/LICENSE": "own", f"{_INFO}/LICENSE-3RD.csv": "bundled"},
+            True,
+            "LICENSE:\n\nown\n\nLICENSE-3RD.csv:\n\nbundled",
+            None,
+        ),
+        ({f"{_INFO}/license_files/LICENSE": "own"}, True, "own", None),
+        (
+            {f"{_INFO}/licenses/LICENSES/MIT.txt": "own"},
+            True,
+            "licenses/LICENSES/MIT.txt:\n\nown",
+            None,
+        ),
+        (
+            {
+                f"{_INFO}/licenses/AUTHORS": "people",
+                f"{_INFO}/licenses/v/y-1.0.dist-info/LICENSE": "y",
+            },
+            True,
+            None,
+            "licenses/AUTHORS:\n\npeople\n\nlicenses/v/y-1.0.dist-info/LICENSE:\n\ny",
+        ),
+        ({"x/LICENSE": "own", "x/license.py": "code"}, True, "own", None),
+        (
+            {"x/LICENSE": "own", f"{_INFO}/licenses/AUTHORS": "people"},
+            True,
+            "own",
+            "licenses/AUTHORS:\n\npeople",
+        ),
+        # An older wheel, whose metadata names the files it keeps.
+        (
+            {
+                f"{_INFO}/METADATA": "Name: x\nLicense-File: LICENSE\nLicense-File: AUTHORS\n",
+                f"{_INFO}/LICENSE": "own",
+                f"{_INFO}/AUTHORS": "people",
+            },
+            True,
+            "own",
+            "AUTHORS:\n\npeople",
+        ),
+        # Files outside the site, and one two wheels can both write.
+        (
+            {"../bin/LICENSE": "secret", "../LICENSE": "secret", "LICENSE": "whose"},
+            True,
+            None,
+            None,
+        ),
+        ({}, True, None, None),
+    ],
+    ids=[
+        "numpy",
+        "no-record",
+        "two",
+        "hatchling",
+        "reuse",
+        "nested",
+        "beside",
+        "beside-and-folder",
+        "flat",
+        "crafted",
+        "bare",
+    ],
+)
+def test_a_wheels_own_texts_are_all_read(
+    policy, tmp_path, files, recorded, own, others
+):
+    site = tmp_path / "site"
+    _install(site, "x", files, recorded=recorded)
+    _install(site, "unshipped", {"unshipped-1.0.dist-info/LICENSE": "dev only"})
+    # An upgrade that left the old version's dist-info behind.
+    old = {"METADATA": "Name: x\n", "LICENSE": "old terms"}
+    _write(site, {f"x-0.9.dist-info/{file}": text for file, text in old.items()})
+    # A path the interpreter lists twice, or that is not there, changes nothing.
+    sites = [str(site), str(tmp_path / "python315.zip"), str(site)]
+
+    shipped = installed_files(sites, {"x": "1.0"})
+    package = {"Name": "X", "Version": "1.0", "License": "MIT"}
+    findings = findings_for([package], {"x": "1.0"}, policy, [], shipped)
+    (entry,) = notice_entries(shipped, findings)
+
+    assert list(shipped) == ["x"]
+    assert (entry.licence_text, entry.other_texts) == (own, others)
+
+
+def test_a_wheel_ships_a_notice_kept_beside_its_code(policy, tmp_path):
+    files = {f"{_INFO}/LICENSE": "own", "x/NOTICE": "their notice"}
+    _install(tmp_path, "x", files)
+    shipped = installed_files([str(tmp_path)], {"x": ""})
+    package = {"Name": "x", "Version": "1.0", "License": "Apache-2.0"}
+    findings = findings_for([package], {"x": ""}, policy, [], shipped)
+    assert notice_entries(shipped, findings)[0].notice_text == "their notice"
+
+
+def test_a_package_with_no_dist_info_is_named(tmp_path, monkeypatch):
+    warned = []
+    monkeypatch.setattr(licenses, "warn", warned.append)
+    (tmp_path / "x-1.0.egg-info").mkdir()
+    (tmp_path / "x-0.9.dist-info").mkdir()
+    assert installed_files([str(tmp_path)], {"x": "1.0"}) == {}
+    assert len(warned) == 1 and "no dist-info for x" in warned[0]
+
+
+def test_the_python_gate_reads_every_place_the_interpreter_does(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    _write(tmp_path, {"uv.lock": "version = 1\n"})
+    system = tmp_path / "usr" / "dist-packages"
+    _install(tmp_path / "site", "certifi", {"certifi-1.0.dist-info/LICENSE": "MPL"})
+    _install(system, "numpy", {"numpy-1.0.dist-info/licenses/LICENSE": "numpy BSD"})
+    # The fields pip-licenses 6.0.2 returns, bar the ones no one reads.
+    records = [
+        {"Name": "certifi", "Version": "1.0", "License-Metadata": "MPL-2.0"},
+        {"Name": "numpy", "Version": "1.0", "License-Expression": "BSD-3-Clause"},
+    ]
+
+    def run(cmd, **_):
+        said = "certifi==1.0\nnumpy==1.0\n"
+        if "--output-file" in cmd:
+            output = Path(cmd[cmd.index("--output-file") + 1])
+            output.write_text(json.dumps(records), encoding="utf-8")
+        elif "-c" in cmd:
+            said = f"/venv/bin/python\n3.15.1\n{tmp_path / 'site'}\n{system}\n"
+        return subprocess.CompletedProcess(cmd, 0, said, "")
+
+    monkeypatch.setattr(licenses, "run_cmd", run)
+    monkeypatch.setattr(licenses.shutil, "which", lambda name: name)
+    assert licenses.run_gate(load_config(reload=True), "blocking") is True
+    text = NOTICES_OUTPUT.read_text(encoding="utf-8")
+    assert "MPL\n" in text and "numpy BSD" in text
+    assert "SPDX standard text" not in text
 
 
 @pytest.fixture

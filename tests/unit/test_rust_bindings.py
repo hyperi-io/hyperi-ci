@@ -557,6 +557,9 @@ class TestWheels:
         manifest = _CRATE.format("third", "2.0.0", 'license = "MIT"\n')
         (third / "Cargo.toml").write_text(manifest, encoding="utf-8")
         (third / "LICENSE").write_text("Copyright Third\n", encoding="utf-8")
+        # The binding links our own core crate, which copied code in.
+        (root / "LICENSES").mkdir()
+        (root / "LICENSES" / "zlib-Zlib.txt").write_text("zlib text", encoding="utf-8")
         cargo = root / "x-py" / "Cargo.toml"
         text = cargo.read_text(encoding="utf-8")
         linked = 'third = { path = "../../third" }\n\n[workspace]'
@@ -593,7 +596,9 @@ class TestWheels:
             notices = shipped.read_text(encoding="utf-8")
             assert "third 2.0.0 (MIT)" in notices
             assert "Copyright Third" in notices
-            assert "core 0.1.0" not in notices
+            _, _, ours = notices.partition("core 0.1.0")
+            assert "LICENSES/zlib-Zlib.txt:\n\nzlib text" in ours
+            assert "standard text" not in ours
 
     def test_no_bindings_builds_nothing(self, tmp_path: Path) -> None:
         rc = bindings.build_wheels(_config(), ["x86_64-unknown-linux-gnu"], tmp_path)

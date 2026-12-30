@@ -33,15 +33,14 @@ from hyperi_ci.quality.dep_licenses import (
     find_override,
     judge,
     load_settings,
+    notice_entry,
     project_path,
     quote,
 )
+from hyperi_ci.quality.licence_files import PackageFiles, package_files, read_texts
 from hyperi_ci.quality.vendored_licenses import finish_with_copied_in
+from hyperi_ci.repo_path import checkout_root
 from hyperi_ci.versions import tool_version
-
-# license-checker falls back to a README when a package has no licence file.
-_LICENCE_PREFIXES = ("LICENSE", "LICENCE", "COPYING", "UNLICENSE")
-_NOTICE_PREFIXES = ("NOTICE",)
 
 # license-checker marks a licence it guessed from file text with a trailing `*`.
 _GUESSED = "*"
@@ -57,20 +56,12 @@ def _split_key(key: str) -> tuple[str, str]:
     return name, version
 
 
-def _licence_file(record: Mapping[str, Any]) -> Path | None:
-    raw = record.get("licenseFile")
-    if not raw:
-        return None
-    path = Path(str(raw))
-    if not path.name.upper().startswith(_LICENCE_PREFIXES) or not path.is_file():
-        return None
-    return path
-
-
-def _read(path: Path | None) -> str | None:
-    if path is None:
-        return None
-    return path.read_text(encoding="utf-8", errors="replace").strip() or None
+def _package_files(record: Mapping[str, Any], name: str) -> PackageFiles:
+    if not record.get("path"):
+        return PackageFiles(Path())
+    root = Path(str(record["path"]))
+    # A workspace package can link to a text in the repo root.
+    return package_files(root, name, [root, checkout_root()])
 
 
 def _licence_expression(record: Mapping[str, Any]) -> str | None:
@@ -110,10 +101,11 @@ def findings_for(
         spdx, verdict, obligations, rule = judge(
             raw, Mode.IMPORT, policy, override=override is not None
         )
-        licence_file = _licence_file(record)
-        if rule == "undeclared" and licence_file is not None:
-            source = "license-file"
-            evidence = f"{project_path(licence_file)}: {quote(_read(licence_file))}"
+        if rule == "undeclared":
+            files = _package_files(record, name).licences
+            if files:
+                source = "license-file"
+                evidence = f"{project_path(files[0])}: {quote(read_texts(files))}"
         findings.append(
             Finding(
                 "npm",
@@ -134,23 +126,11 @@ def findings_for(
 def notice_entries(
     records: Mapping[str, Mapping[str, Any]], findings: Sequence[Finding]
 ) -> list[NoticeEntry]:
-    """Pair each finding with the licence and NOTICE text in its package dir."""
+    """Pair each finding with the licence and notice texts in its package dir."""
     entries = []
     for finding in findings:
-        record = records.get(f"{finding.name}@{finding.version}", {})
-        package_dir = Path(str(record.get("path", "")))
-        notices = (
-            sorted(
-                p
-                for p in package_dir.iterdir()
-                if p.is_file() and p.name.upper().startswith(_NOTICE_PREFIXES)
-            )
-            if record.get("path") and package_dir.is_dir()
-            else []
-        )
-        notice = "\n\n".join(filter(None, (_read(p) for p in notices))) or None
-        licence = _read(_licence_file(record))
-        entries.append(NoticeEntry(finding, licence, notice))
+        record = records[f"{finding.name}@{finding.version}"]
+        entries.append(notice_entry(finding, _package_files(record, finding.name)))
     return entries
 
 
