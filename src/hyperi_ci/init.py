@@ -116,14 +116,6 @@ def _read_head(path: Path, size: int) -> str:
         return ""
 
 
-def _licence_in(text: str) -> str | None:
-    """The licence whose marker text appears in ``text``, if any."""
-    for license_id, markers in licenses.LICENSE_MARKERS.items():
-        if any(m in text for m in markers):
-            return license_id
-    return None
-
-
 def detect_license(project_dir: Path) -> str:
     """Return the licence the project's classification ships under.
 
@@ -149,13 +141,13 @@ def detect_license(project_dir: Path) -> str:
     if is_ours(project_dir) and outbound and outbound[0] != licenses.INHERIT:
         return str(outbound[0])
 
-    found = _licence_in(_read_head(project_dir / "LICENSE", 2000))
+    found = licenses.licence_in(_read_head(project_dir / "LICENSE", 2000))
     if found:
         return found
 
     scanned = chain.from_iterable(project_dir.glob(g) for g in _SCAN_GLOBS)
     for f in chain(scanned, (project_dir / "src").rglob("*.py")):
-        found = _licence_in(_read_head(f, 500))
+        found = licenses.licence_in(_read_head(f, 500))
         if found:
             return found
 
@@ -569,7 +561,7 @@ def _refresh_badges(project_dir: Path, language: str) -> bool:
         language,
         library,
         package=package if library else "",
-        license_id=_licence_in(_read_head(project_dir / "LICENSE", 2000)) or "",
+        license_id=licenses.licence_in(_read_head(project_dir / "LICENSE", 2000)) or "",
     )
     text = readme.read_text(encoding="utf-8")
     if badges.unmarked_row(text):

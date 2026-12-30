@@ -75,11 +75,11 @@ Our own packages (dfe-schemas and the like declare BUSL-1.1, which the table hol
 
 `hyperi-ci licenses outbound [--json]` prints the licence the repo's declared classification ships under, from the `outbound` table in `licensing.yaml`, with its bundle and root manifest values. An undeclared repo reads as `internal`.
 
-`hyperi-ci licenses migrate` brings the repo to that licence and lists what it would change. `--apply` writes it.
+`hyperi-ci licenses migrate` brings the repo to that licence and lists what it would change. `--apply` writes it. A repo whose LICENSE is another licence its classification accepts, such as MIT for `general-oss`, keeps it.
 
 - The bundle's licence files (LICENSE, COMMERCIAL.md, AI-TRAINING-POLICY.md) are synced, keeping the year a matching copy already has.
 - `License:` and `SPDX-License-Identifier:` header lines change only in a file whose header copyright names HYPERI PTY LIMITED, and only from one of our own licences (`own`), so an Apache-2.0 file copied from an OSS repo stays as it is. A header still under the former name, HyperSec Pty Ltd, is listed in the summary and not changed.
-- Root manifest fields (`Cargo.toml`, `pyproject.toml`, `package.json`) take the outbound values, comments kept.
+- Root manifest fields (`Cargo.toml`, `pyproject.toml`, `package.json`) take the outbound values, comments kept. `license-files` keeps the repo's other entries, such as `LICENSES/*`, and gets `NOTICE` when the repo has one in its root.
 - So that `cargo deny check licenses` passes the repo's own crates, a product crate gets `license = "LicenseRef-BUSL-1.1-HyperI"` and `deny.toml` gets that id in `[licenses] allow`. An internal crate keeps `license-file`, which has no SPDX id, so every crate without its own `publish` gets `publish = false` and `deny.toml` gets `private = { ignore = true }`.
 - Copied-in directories under `quality.dep_licenses.vendored` are never touched. Every other line still naming a replaced licence is listed for a human.
 
