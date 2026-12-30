@@ -51,7 +51,7 @@ unrehearsed rather than counting it proven (issues #366, #626).
 Usage:
     uv run scripts/rehearse-branch.py --branch fix/my-change \
         (--fixture ci-test-go-app | --repo hyperi-io/ci-test-go-app) \
-        [--keep] [--no-cli-override] [--timeout-minutes 20]
+        [--keep] [--no-cli-override] [--timeout-minutes 90]
 
 A fixture in a shared repo (a hyperi-ci-test scenario) takes --fixture. Its
 rehearsal swaps refs in that scenario's caller workflow only, and its record
@@ -825,7 +825,12 @@ def main() -> int:
         action="store_true",
         help="rehearse workflows only; keep the released PyPI CLI",
     )
-    parser.add_argument("--timeout-minutes", type=int, default=20)
+    parser.add_argument(
+        "--timeout-minutes",
+        type=int,
+        default=90,
+        help="how long the fixture's run may take, its wait for a runner included",
+    )
     args = parser.parse_args()
 
     branch = args.branch
