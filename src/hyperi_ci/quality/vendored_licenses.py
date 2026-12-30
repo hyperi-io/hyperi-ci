@@ -32,16 +32,16 @@ from hyperi_ci.quality.dep_licenses import (
     fail,
     finish,
     judge,
+    notice_entry,
     spelled,
 )
-from hyperi_ci.repo_path import RepoPathError, checkout_root, confine, is_inside
+from hyperi_ci.quality.licence_files import package_files
+from hyperi_ci.repo_path import RepoPathError, checkout_root, confine
 from hyperi_ci.versions import tool_version
 
 ECOSYSTEM = "vendored"
 
 _COPIED_MODES = (Mode.VENDORED, Mode.MODIFIED)
-_LICENCE_PREFIXES = ("LICENSE", "LICENCE", "COPYING")
-_NOTICE_PREFIXES = ("NOTICE",)
 
 
 @dataclass(frozen=True, slots=True)
@@ -142,19 +142,6 @@ def findings_for(
     return findings
 
 
-def _read_named(directory: Path, prefixes: Sequence[str]) -> str | None:
-    if not directory.is_dir():
-        return None
-    texts = [
-        p.read_text(encoding="utf-8", errors="replace").strip()
-        for p in sorted(directory.iterdir())
-        if p.is_file()
-        and p.name.upper().startswith(tuple(prefixes))
-        and is_inside(p, checkout_root())
-    ]
-    return "\n\n".join(t for t in texts if t) or None
-
-
 def scan(
     config: CIConfig, policy: Policy
 ) -> tuple[list[Finding], list[NoticeEntry], list[str]]:
@@ -198,15 +185,12 @@ def scan(
             problems.append(f"reuse could not read {entry.path}")
             continue
         found = findings_for(entry, lint, policy)
-        licence = _read_named(root, _LICENCE_PREFIXES)
-        notice = _read_named(root, _NOTICE_PREFIXES)
         findings += found
         # Files share their directory's texts, so it is attributed once, by path.
-        attributed = [f for f in found if f.verdict is not Verdict.ASK][:1]
-        entries += [
-            NoticeEntry(replace(f, name=entry.path), licence, notice)
-            for f in attributed
-        ]
+        # An answered file goes first, so its licence is the one shown.
+        for finding in sorted(found, key=lambda f: f.verdict is Verdict.ASK)[:1]:
+            files = package_files(root, entry.path, [checkout_root()])
+            entries.append(notice_entry(replace(finding, name=entry.path), files))
     return findings, entries, problems
 
 

@@ -16,6 +16,7 @@ linked into the binary, so it is judged as ``static``.
 import json
 import re
 from collections.abc import Mapping, Sequence
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -24,6 +25,7 @@ from hyperi_ci.common import error, info, run_cmd, warn
 from hyperi_ci.config import CIConfig
 from hyperi_ci.languages.quality_common import emit_tool_output, resolve_tool_mode
 from hyperi_ci.languages.rust.targets import cargo_metadata
+from hyperi_ci.licenses import own_licences
 from hyperi_ci.quality.dep_licenses import (
     Finding,
     Mode,
@@ -36,12 +38,22 @@ from hyperi_ci.quality.dep_licenses import (
     find_override,
     judge,
     load_settings,
+    notice_entry,
     notices_text,
+    own_and_copied,
     project_path,
     quote,
 )
+from hyperi_ci.quality.licence_files import (
+    PackageFiles,
+    is_text,
+    named_texts,
+    owned,
+    package_files,
+    read_texts,
+)
 from hyperi_ci.quality.vendored_licenses import finish_with_copied_in, scan
-from hyperi_ci.repo_path import checkout_root, is_inside
+from hyperi_ci.repo_path import checkout_root
 
 # Every feature, so a crate only a release build turns on is judged too.
 _METADATA = [
@@ -53,11 +65,7 @@ _METADATA = [
     "--all-features",
 ]
 
-# Files a crate ships its licence or notice in, matched on the name's start.
 _SLASH = re.compile(r"\s*/\s*")
-
-_LICENCE_PREFIXES = ("LICENSE", "LICENCE", "COPYING", "UNLICENSE")
-_NOTICE_PREFIXES = ("NOTICE",)
 
 
 class CratesUnreadError(Exception):
@@ -118,8 +126,8 @@ def tree_packages(text: str) -> set[tuple[str, str]]:
 
 def shipped_packages(
     metadata: Mapping[str, Any], linked: set[tuple[str, str]]
-) -> list[Mapping[str, Any]]:
-    """Return the third-party packages the build links.
+) -> tuple[list[Mapping[str, Any]], list[Mapping[str, Any]]]:
+    """Return the packages the build links, third-party and then the workspace's.
 
     cargo tree resolves features and platforms the way a build does, which
     cargo metadata's graph does not: it merges dev-dependency features, keeps
@@ -132,61 +140,45 @@ def shipped_packages(
         linked: :func:`tree_packages` over every build target.
 
     Returns:
-        The linked packages, workspace members excluded, in id order.
+        The third-party packages, and the workspace members, each in id order.
 
     """
     members = set(metadata.get("workspace_members", []))
-    return sorted(
+    packages = sorted(
         (
             p
             for p in metadata.get("packages", [])
-            if (p["name"], p["version"]) in linked and p["id"] not in members
+            if (p["name"], p["version"]) in linked
         ),
         key=lambda p: p["id"],
     )
-
-
-def _publishable(path: Path, package: Mapping[str, Any]) -> bool:
-    """Return True for a file the published notices may quote.
-
-    A crate names its own ``license-file``, so the file has to come from the
-    crate, its git checkout or our repo.
-    """
-    crate_dir = Path(package["manifest_path"]).parent
-    from_registry = str(package.get("source") or "").startswith(("registry", "sparse"))
-    owner = crate_dir if from_registry else checkout_root(crate_dir)
-    if is_inside(path, owner) or is_inside(path, checkout_root()):
-        return True
-    warn(f"  dep licences: {package.get('name')} names {path}, outside its own source")
-    return False
-
-
-def _crate_files(package: Mapping[str, Any], prefixes: tuple[str, ...]) -> list[Path]:
-    crate_dir = Path(package["manifest_path"]).parent
-    if not crate_dir.is_dir():
-        return []
-    return sorted(
-        path
-        for path in crate_dir.iterdir()
-        if path.is_file()
-        and path.name.upper().startswith(prefixes)
-        and _publishable(path, package)
+    return (
+        [p for p in packages if p["id"] not in members],
+        [p for p in packages if p["id"] in members],
     )
 
 
-def _read(paths: Sequence[Path]) -> str | None:
-    texts = [p.read_text(encoding="utf-8", errors="replace").strip() for p in paths]
-    joined = "\n\n".join(text for text in texts if text)
-    return joined or None
+def crate_files(package: Mapping[str, Any]) -> PackageFiles:
+    """Return the licence and notice files a crate ships, its ``license-file`` first.
 
-
-def licence_files(package: Mapping[str, Any]) -> list[Path]:
-    """Return the crate's licence files: its ``license-file``, else LICENSE* and the like."""
-    declared = package.get("license_file")
-    if declared:
-        path = Path(package["manifest_path"]).parent / declared
-        return [path] if path.is_file() and _publishable(path, package) else []
-    return _crate_files(package, _LICENCE_PREFIXES)
+    A registry crate holds all it ships. A git or path crate may quote its
+    checkout too, and any crate our repo.
+    """
+    name = str(package.get("name"))
+    crate_dir = Path(package["manifest_path"]).parent
+    from_registry = str(package.get("source") or "").startswith(("registry", "sparse"))
+    owners = [crate_dir if from_registry else checkout_root(crate_dir), checkout_root()]
+    files = package_files(crate_dir, name, owners)
+    declared = crate_dir / str(package.get("license_file") or "")
+    if not (
+        declared.is_file() and owned(declared, owners, name) and is_text(declared, name)
+    ):
+        return files
+    return replace(
+        files,
+        licences=[declared, *(p for p in files.licences if p != declared)],
+        folder=[p for p in files.folder if p != declared],
+    )
 
 
 def from_our_repo(package: Mapping[str, Any], policy: Policy) -> bool:
@@ -239,10 +231,10 @@ def findings_for(
         if ours and rule == "first-party":
             evidence = f"license, from {package['source']}"
         if rule == "undeclared":
-            files = licence_files(package)
+            files = crate_files(package).licences
             if files:
                 source = "license-file"
-                evidence = f"{project_path(files[0])}: {quote(_read(files))}"
+                evidence = f"{project_path(files[0])}: {quote(read_texts(files))}"
         findings.append(
             Finding(
                 "crates",
@@ -263,7 +255,7 @@ def findings_for(
 def notice_entries(
     packages: Sequence[Mapping[str, Any]], findings: Sequence[Finding]
 ) -> list[NoticeEntry]:
-    """Pair each finding with the licence and NOTICE text in its crate."""
+    """Pair each finding with the licence and notice texts in its crate."""
     by_key = {(str(p["name"]), str(p["version"])): p for p in packages}
     entries = []
     for finding in findings:
@@ -271,23 +263,54 @@ def notice_entries(
         if package is None:
             entries.append(NoticeEntry(finding, None, None))
             continue
-        notice = _read(_crate_files(package, _NOTICE_PREFIXES))
-        licence = _read(licence_files(package))
-        entries.append(NoticeEntry(finding, licence, notice))
+        entries.append(notice_entry(finding, crate_files(package)))
+    return entries
+
+
+def own_entries(
+    packages: Sequence[Mapping[str, Any]], policy: Policy
+) -> list[NoticeEntry]:
+    """Return the third-party texts our own linked crates and repo root keep.
+
+    The root's are listed once, under the first crate by name.
+    """
+    root = checkout_root()
+    shared = package_files(root, root.name, [root]).folder
+    ours = own_licences()
+    listed: set[Path] = set()
+    entries = []
+    for package in sorted(packages, key=lambda p: str(p["name"])):
+        files = crate_files(package)
+        files = replace(files, folder=[*files.folder, *shared])
+        shared = ()
+        (finding,) = findings_for([package], policy, [])
+        _own, copied = own_and_copied(files, finding.spdx)
+        copied = [
+            path
+            for path in copied
+            if path.stem not in ours and path.resolve() not in listed
+        ]
+        listed.update(path.resolve() for path in copied)
+        texts = named_texts(dict.fromkeys(copied), files.root)
+        if texts:
+            text = f"Third-party texts in this source:\n\n{texts}"
+            # Our own licence's obligations are not a dependency's.
+            entries.append(NoticeEntry(replace(finding, obligations=()), text, None))
     return entries
 
 
 def linked_crates(
     targets: Sequence[str], manifest: Path | None = None
-) -> list[Mapping[str, Any]]:
-    """Return the third-party crates a build for any of ``targets`` links.
+) -> tuple[list[Mapping[str, Any]], list[Mapping[str, Any]]]:
+    """Return the crates a build for any of ``targets`` links.
 
     Args:
         targets: Rust target triples.
         manifest: The Cargo.toml to read, default the current directory's.
 
     Returns:
-        Their ``cargo metadata`` packages, in id order.
+        The ``cargo metadata`` packages of the third-party crates, and of the
+        workspace's own.
 
     Raises:
         CratesUnreadError: cargo is not installed, or one of its calls failed.
@@ -333,7 +356,7 @@ def binding_notices(
     """
     try:
         policy, overrides = load_settings(config)
-        packages = linked_crates(targets, manifest)
+        packages, own = linked_crates(targets, manifest)
         _copied, copied_entries, problems = scan(config, policy)
     except (PolicyError, CratesUnreadError) as exc:
         error(f"  dep licences: {exc}")
@@ -343,11 +366,12 @@ def binding_notices(
         return None
     # The repo's own crates are path dependencies of the binding's workspace.
     ours = {p["manifest_path"] for p in (cargo_metadata() or {}).get("packages", [])}
+    own += [p for p in packages if p["manifest_path"] in ours]
     packages = [p for p in packages if p["manifest_path"] not in ours]
     findings = findings_for(packages, policy, overrides)
     for finding in blocking(findings):
         warn(f"  {finding.line()}")
-    entries = notice_entries(packages, findings)
+    entries = [*notice_entries(packages, findings), *own_entries(own, policy)]
     return notices_text([*entries, *copied_entries], overrides)
 
 
@@ -375,12 +399,12 @@ def run_gate(config: CIConfig, mode: str | None = None) -> bool:
 
     targets = ci_targets(config._raw)
     try:
-        packages = linked_crates(targets)
+        packages, own = linked_crates(targets)
     except CratesUnreadError as exc:
         return fail(f"  dep licences: {exc}", mode)
     findings = findings_for(packages, policy, overrides)
     tools = {"cargo metadata": "format-version 1", "cargo tree": ",".join(targets)}
-    entries = notice_entries(packages, findings)
+    entries = [*notice_entries(packages, findings), *own_entries(own, policy)]
     return finish_with_copied_in(
         config, findings, entries, policy, tools, mode, overrides
     )

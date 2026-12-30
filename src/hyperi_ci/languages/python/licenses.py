@@ -11,6 +11,7 @@ dependencies are never judged. Only the lock's runtime set (every extra, no
 dev group, not the project itself) is judged, each as an unmodified import.
 """
 
+import importlib.metadata
 import json
 import shutil
 import tempfile
@@ -20,9 +21,9 @@ from typing import Any
 
 from packaging.licenses import InvalidLicenseExpression, canonicalize_license_expression
 from packaging.requirements import InvalidRequirement, Requirement
-from packaging.utils import canonicalize_name
+from packaging.utils import canonicalize_name, canonicalize_version
 
-from hyperi_ci.common import error, info, run_cmd
+from hyperi_ci.common import error, info, run_cmd, warn
 from hyperi_ci.config import CIConfig
 from hyperi_ci.languages.quality_common import (
     emit_tool_output,
@@ -41,8 +42,18 @@ from hyperi_ci.quality.dep_licenses import (
     find_override,
     judge,
     load_settings,
+    notice_entry,
     project_path,
     quote,
+)
+from hyperi_ci.quality.licence_files import (
+    LICENCE_PREFIXES,
+    NOTICE_PREFIXES,
+    PackageFiles,
+    is_named,
+    is_text,
+    package_files,
+    read_texts,
 )
 from hyperi_ci.quality.vendored_licenses import finish_with_copied_in
 from hyperi_ci.versions import tool_version
@@ -72,7 +83,8 @@ _PROJECT_PYTHON = [
     "--no-sync",
     "python",
     "-c",
-    "import platform, sys; print(sys.executable); print(platform.python_version())",
+    "import platform, sys; print(sys.executable, platform.python_version(), "
+    "*filter(None, sys.path), sep='\\n')",
 ]
 
 
@@ -118,6 +130,81 @@ def runtime_packages(
     return pins, [name for name in dict.fromkeys(elsewhere) if name not in pins]
 
 
+def installed_files(
+    sites: Sequence[str], versions: Mapping[str, str]
+) -> dict[str, PackageFiles]:
+    """Return the licence and notice files each installed package ships.
+
+    Read from the wheel's own dist-info, because pip-licenses returns one text
+    of the several a package such as numpy ships.
+
+    Args:
+        sites: The project interpreter's ``sys.path``.
+        versions: Canonical name to locked version, empty when it has no pin.
+
+    Returns:
+        The files by canonical name.
+
+    """
+    installed: dict[str, dict[str, Path]] = {}
+    for site in sites:
+        # A removed package can leave a dist-info with no METADATA.
+        for metadata in sorted(Path(site).glob("*.dist-info/METADATA")):
+            info_dir = metadata.parent
+            name, _, version = info_dir.stem.rpartition("-")
+            copies = installed.setdefault(canonicalize_name(name), {})
+            copies.setdefault(canonicalize_version(version), info_dir)
+    found = {}
+    for name, version in versions.items():
+        copies = installed.get(name)
+        if not copies:
+            warn(f"  dep licences: no dist-info for {name}, so its texts are not read")
+            continue
+        # An upgrade can leave the old version's dist-info behind.
+        first = next(iter(copies.values()))
+        found[name] = _wheel_files(copies.get(canonicalize_version(version), first))
+    return found
+
+
+def _wheel_files(info_dir: Path) -> PackageFiles:
+    # uv can install a wheel as links into its cache, so no owner is checked.
+    files = package_files(info_dir, info_dir.stem)
+    dist = importlib.metadata.Distribution.at(info_dir)
+    # The wheel's own files sit directly in `licenses`, a copied-in one's deeper.
+    direct = [path for path in files.folder if path.parent.parent == info_dir]
+    # Some wheels ship theirs only beside the code, as <package>/LICENSE.
+    beside = [
+        info_dir.parent / file
+        for file in dist.files or []
+        if len(file.parts) == 2 and file.parts[0] not in ("..", "/")
+    ]
+
+    def own(at_root: Sequence[Path], prefixes: tuple[str, ...]) -> list[Path]:
+        in_info = [*at_root, *(path for path in direct if is_named(path, prefixes))]
+        return in_info or sorted(
+            path
+            for path in beside
+            if is_named(path, prefixes)
+            and path.is_file()
+            and is_text(path, info_dir.stem)
+        )
+
+    licences = own(files.licences, LICENCE_PREFIXES)
+    notices = own(files.notices, NOTICE_PREFIXES)
+    # An older wheel keeps the rest its metadata names in the dist-info itself.
+    declared = dist.metadata.get_all("License-File") or []
+    flat = [info_dir / name for name in declared if Path(name).name == name]
+    others = [
+        path for path in flat if path.is_file() and is_text(path, info_dir.stem)
+    ] + list(files.folder)
+    return PackageFiles(
+        info_dir,
+        licences,
+        notices,
+        [path for path in others if path not in (*licences, *notices)],
+    )
+
+
 def declared_licence(record: Mapping[str, Any]) -> str:
     """Return the most specific licence a pip-licenses ``--from=all`` record declares.
 
@@ -150,6 +237,7 @@ def findings_for(
     runtime: Mapping[str, str],
     policy: Policy,
     overrides: Sequence[Override],
+    files: Mapping[str, PackageFiles] | None = None,
 ) -> list[Finding]:
     """Judge each runtime package pip-licenses reported.
 
@@ -160,6 +248,7 @@ def findings_for(
         runtime: Canonical name to version for the lock's shipped set.
         policy: The effective policy.
         overrides: The repo's per-dependency answers.
+        files: The :func:`installed_files`, quoted when metadata declares nothing.
 
     Returns:
         One finding per runtime package.
@@ -195,12 +284,11 @@ def findings_for(
         spdx, verdict, obligations, rule = judge(
             raw, Mode.IMPORT, policy, override=override is not None
         )
-        licence_text = package.get("LicenseText")
-        if rule == "undeclared" and licence_text not in (None, _UNKNOWN):
+        shipped = (files or {}).get(name)
+        if rule == "undeclared" and shipped and shipped.licences:
             source = "license-file"
-            evidence = (
-                f"{project_path(package.get('LicenseFile'))}: {quote(licence_text)}"
-            )
+            first = project_path(shipped.licences[0])
+            evidence = f"{first}: {quote(read_texts(shipped.licences))}"
         findings.append(
             Finding(
                 "pypi",
@@ -227,8 +315,6 @@ def _pip_licenses_cmd(python: str, output: Path) -> list[str]:
         python,
         "--format=json",
         "--from=all",
-        "--with-license-file",
-        "--with-notice-file",
         # pip-licenses otherwise drops its own dependencies (wcwidth, prettytable).
         "--with-system",
         "--output-file",
@@ -269,9 +355,9 @@ def run_gate(config: CIConfig, mode: str | None = None) -> bool:
     # follows an inherited VIRTUAL_ENV.
     found = run_cmd(_PROJECT_PYTHON, check=False, capture=True)
     interpreter = found.stdout.splitlines()
-    if found.returncode != 0 or len(interpreter) != 2:
+    if found.returncode != 0 or len(interpreter) < 3:
         return fail("  dep licences: no project interpreter, nothing checked", mode)
-    python, python_version = interpreter
+    python, python_version, *sites = interpreter
 
     runtime, elsewhere = runtime_packages(exported.stdout, python_version)
     if elsewhere:
@@ -288,22 +374,24 @@ def run_gate(config: CIConfig, mode: str | None = None) -> bool:
             for record in json.loads(output.read_text(encoding="utf-8"))
         ]
 
-    findings = findings_for(packages, runtime, policy, overrides)
+    files = installed_files(sites, runtime)
+    findings = findings_for(packages, runtime, policy, overrides, files)
     tools = {"pip-licenses": tool_version("pip-licenses")}
-    entries = notice_entries(packages, findings)
+    entries = notice_entries(files, findings)
     return finish_with_copied_in(
         config, findings, entries, policy, tools, mode, overrides
     )
 
 
 def notice_entries(
-    packages: Sequence[Mapping[str, Any]], findings: Sequence[Finding]
+    files: Mapping[str, PackageFiles], findings: Sequence[Finding]
 ) -> list[NoticeEntry]:
-    """Pair each finding with the licence and NOTICE text its package shipped."""
-    by_name = {canonicalize_name(str(p.get("Name", ""))): p for p in packages}
+    """Pair each finding with the licence and notice texts its package shipped."""
     entries = []
     for finding in findings:
-        package = by_name.get(canonicalize_name(finding.name), {})
-        licence, notice = package.get("LicenseText"), package.get("NoticeText")
-        entries.append(NoticeEntry(finding, licence, notice))
+        shipped = files.get(canonicalize_name(finding.name))
+        if shipped is None:
+            entries.append(NoticeEntry(finding, None, None))
+        else:
+            entries.append(notice_entry(finding, shipped))
     return entries
