@@ -493,6 +493,62 @@ class TestWatch:
         ]
 
     @pytest.mark.parametrize(
+        ("files", "said"),
+        [
+            (
+                ("cpu", "io"),
+                [
+                    ", cpu wait 90%, io stall 5%, disk",
+                    ", cpu wait 20%, io stall 100%, disk",
+                ],
+            ),
+            (("cpu",), [", cpu wait 90%, disk", ", cpu wait 20%, disk"]),
+            ((), ["refaults unknown, disk", "refaults unknown, disk"]),
+        ],
+    )
+    def test_says_what_the_whole_machine_waited_on(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        files: tuple[str, ...],
+        said: list[str],
+    ) -> None:
+        """Each line is over the time since the last reading, however long that was."""
+        proc = _proc(tmp_path, [(10, 1, "cargo", 1)])
+        (proc / "pressure").mkdir()
+
+        def _waited(cpu: float, io: float) -> None:
+            some_full = {"cpu": (cpu, 0), "io": (999, io)}
+            for name in files:
+                text = "".join(
+                    f"{kind} avg10=0.00 avg60=0.00 avg300=0.00 total={int(s * 1e6)}\n"
+                    for kind, s in zip(("some", "full"), some_full[name], strict=True)
+                )
+                (proc / "pressure" / name).write_text(text, encoding="utf-8")
+
+        lines: list[str] = []
+        monkeypatch.setattr(memwatch, "info", lines.append)
+        _waited(5, 5)
+        watch = MemoryWatch(
+            WatchSettings(0, 1),
+            proc=proc,
+            read_stall=lambda: None,
+            read_available=lambda: None,
+            read_swap=lambda: None,
+            read_total=lambda: None,
+            read_refaults=lambda: None,
+            clock=iter([100.0, 130.0, 170.0]).__next__,
+        )
+        # 30 s, then 40 s because listing the processes was slow.
+        for beat, (cpu, io) in enumerate([(32, 6.5), (40, 60)], 1):
+            _waited(cpu, io)
+            watch(beat * _HEARTBEAT, 10)
+        assert [text in line for text, line in zip(said, lines, strict=True)] == [
+            True,
+            True,
+        ]
+
+    @pytest.mark.parametrize(
         ("change", "expected"),
         [
             pytest.param("root-gone", [11], id="root-gone"),

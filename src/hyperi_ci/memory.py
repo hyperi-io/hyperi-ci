@@ -293,7 +293,14 @@ class MemoryStall:
     oom_kills: int
 
 
-def _psi_total_seconds(text: str, kind: str) -> float | None:
+def psi_total_seconds(text: str, kind: str) -> float | None:
+    """Return the cumulative stall time a pressure file gives for ``kind``.
+
+    Args:
+        text: The pressure file's text.
+        kind: ``some`` or ``full``.
+
+    """
     for line in text.splitlines():
         fields = line.split()
         if fields and fields[0] == kind:
@@ -324,8 +331,8 @@ def cgroup_v2_memory_stall(
     text = _read_text(directory / "memory.pressure")
     if not text:
         return None
-    some = _psi_total_seconds(text, "some")
-    full = _psi_total_seconds(text, "full")
+    some = psi_total_seconds(text, "some")
+    full = psi_total_seconds(text, "full")
     if some is None or full is None:
         return None
     kills = 0
