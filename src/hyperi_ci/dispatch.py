@@ -50,6 +50,7 @@ from hyperi_ci.languages.tiering import (
 )
 from hyperi_ci.quality import (
     blocked_words,
+    cargo_lock,
     charset,
     commit_validation,
     deprecated_files,
@@ -311,6 +312,13 @@ def stage_quality(language: str, config: CIConfig, *, local: bool = False) -> in
         )
         return 0
 
+    # Before the repo's own local_gates: one that runs cargo rewrites a stale lock.
+    # A stale lock fails the stage at the end, so the other checks still report.
+    lock_rc = 0
+    if language == "rust":
+        with group("Cargo.lock check"):
+            lock_rc = cargo_lock.run(config)
+
     # Advisory only (quality.alint). The language scopes the default config so
     # other ecosystems' root-only rules skip nested monorepo packages (#75).
     with group("Repo hygiene advisory (alint)"):
@@ -391,7 +399,7 @@ def stage_quality(language: str, config: CIConfig, *, local: bool = False) -> in
     if rc is None:
         error(f"Quality handler not found for {language}")
         return 1
-    return rc
+    return rc or lock_rc
 
 
 _TEST_LOG_LINES = 400

@@ -136,7 +136,7 @@ def test_the_beta_pass_warns_and_never_fails_the_stage(
         rust_quality.semver_checks, "run_strict", lambda _c: next(api_checks)
     )
 
-    config = _config(clippy_beta="warn", package="disabled", cargo_lock="disabled")
+    config = _config(clippy_beta="warn", package="disabled")
     assert rust_quality.run(config) == 1, "an API break fails the stage"
     assert rust_quality.run(config) == 0
     stable, mode = seen["clippy src (all)"]

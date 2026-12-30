@@ -16,6 +16,7 @@ from pathlib import Path
 
 import pytest
 
+from hyperi_ci import dispatch
 from hyperi_ci.common import run_cmd
 from hyperi_ci.config import CIConfig
 from hyperi_ci.quality import cargo_lock
@@ -99,3 +100,27 @@ def test_run_decides_by_mode(tmp_path: Path, mode: str, exit_code: int) -> None:
     root = _repo(tmp_path, "stale")
     config = CIConfig(_raw={"quality": {"rust": {"cargo_lock": mode}}})
     assert cargo_lock.run(config, project_root=root) == exit_code
+
+
+def test_the_stage_checks_the_lock_before_a_repo_command_rewrites_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A local gate that runs cargo can't hide a stale lock."""
+    root = _repo(tmp_path, "stale")
+    monkeypatch.chdir(root)
+    passes = "blocked_words charset commit_validation gitleaks hadolint lint_docs"
+    for name in [*passes.split(), "lint_iac", "repo_advisor", "semgrep"]:
+        monkeypatch.setattr(getattr(dispatch, name), "run", lambda *a, **k: 0)
+    # The Rust checks still run, on the lock the gate leaves.
+    later: list[int] = []
+
+    def _handler(*_args: object, **_kwargs: object) -> int:
+        later.append(cargo_lock.run(config))
+        return later[-1]
+
+    monkeypatch.setattr(dispatch, "_dispatch_to_handler", _handler)
+    gate = {"name": "build", "command": ["cargo", "generate-lockfile", "-q"]}
+    quality = {"rust": {"cargo_lock": "blocking"}, "local_gates": [gate]}
+    config = CIConfig(_raw={"quality": quality})
+    assert dispatch.stage_quality("rust", config, local=True) == 1
+    assert later == [0]
