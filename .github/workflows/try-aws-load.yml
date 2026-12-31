@@ -1,0 +1,61 @@
+name: Try AWS load
+on:
+  push:
+    branches: [try/aws-swap]
+permissions:
+  contents: read
+jobs:
+  load:
+    name: load ${{ matrix.swap }} ${{ matrix.n }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      max-parallel: 24
+      matrix:
+        swap: [zram, skip]
+        n: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]
+    env:
+      HYPERCI_RUNNER_MODE: free
+    steps:
+      - name: Leave unless this is an AWS host
+        id: cloud
+        run: |
+          case $(uname -r) in *-aws) echo "aws=true" >> "$GITHUB_OUTPUT"; uname -r > "$RUNNER_TEMP/machine.txt" ;; esac
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.cloud.outputs.aws == 'true'
+        with:
+          name: aws-load-${{ matrix.swap }}-${{ matrix.n }}
+          path: ${{ runner.temp }}/machine.txt
+          retention-days: 3
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
+        if: steps.cloud.outputs.aws == 'true'
+      - name: Turn on the swap
+        if: steps.cloud.outputs.aws == 'true' && matrix.swap == 'zram'
+        run: |
+          uvx --python 3.15 --from git+https://github.com/hyperi-io/hyperi-ci@fix/aws-swap python -c 'from hyperi_ci.memory import memory_limit; from hyperi_ci.swap import ensure_free_runner_swap as e; b = memory_limit().limit_bytes; print(e(b), e(b))'
+      - name: Five minutes at 1.4 times the memory
+        if: steps.cloud.outputs.aws == 'true'
+        run: |
+          cat > load.py <<'PY'
+          import os, time
+          end = time.time() + 300
+          size = 0.7 * os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE")
+          blocks = []
+          while len(blocks) << 20 < size:
+              blocks.append(bytearray(b"".join(os.urandom(1365) + bytes(2731) for _ in range(256))))
+          while time.time() < end:
+              for block in blocks:
+                  for page in range(0, 1 << 20, 4096):
+                      block[page] ^= 1
+                  if time.time() > end:
+                      break
+          print("load done")
+          PY
+          vmstat -t 10 & vmstat=$!
+          a=0; b=0
+          python3 load.py & first=$!
+          python3 load.py & second=$!
+          wait $first || a=$?; wait $second || b=$?
+          kill $vmstat; zramctl; swapon --show
+          echo "still here after 1 rounds, load exits $a $b"
