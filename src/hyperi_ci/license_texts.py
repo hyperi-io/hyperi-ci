@@ -10,6 +10,7 @@ The layout is hyperi-io/licensing's LAYOUT.md: ``LICENSES/<component>-<id>.txt``
 and ``LICENSES/<component>-NOTICE``, each named in the root NOTICE.
 """
 
+import difflib
 import functools
 import itertools
 import re
@@ -233,7 +234,8 @@ def _holder_line(line: str) -> bool:
     return len(line) <= _LINE_CHARS and _HOLDER.match(line) is not None
 
 
-def _terms(text: str) -> str:
+def _bare(text: str) -> str:
+    """Return a text's terms, without the lines above them or a known appendix."""
     terms, end, rest = _split(text)
     lines = terms.splitlines()
     # Only above the terms: a wrapped term can look like either kind of line.
@@ -249,7 +251,11 @@ def _terms(text: str) -> str:
     published = _split(spdx_text("Apache-2.0") or "")[2]
     if end and _appendix(rest) not in ([], _appendix(published)):
         kept = f"{kept}\n{end}\n{rest}"
-    return text_hash(kept, ())
+    return kept
+
+
+def _terms(text: str) -> str:
+    return text_hash(_bare(text), ())
 
 
 def _split(text: str) -> tuple[str, str, str]:
@@ -267,6 +273,34 @@ def _appendix(rest: str) -> list[str]:
     if (first := next(holder, None)) is not None:
         del lines[first]
     return re.findall(r"\w+", "\n".join(lines))
+
+
+def differences(text: str, licence: str) -> list[str]:
+    """Return each place a text's words aren't those of the licence it reads like.
+
+    Args:
+        text: The text, however it's wrapped.
+        licence: The SPDX id to compare it with.
+
+    """
+    has = _bare(text).split()
+    published = _bare(spdx_text(licence) or "").split()
+    keys = ([re.sub(r"\W", "", x).casefold() for x in y] for y in (has, published))
+    found = []
+    matcher = difflib.SequenceMatcher(None, *keys, autojunk=False)
+    for kind, i, j, k, m in matcher.get_opcodes():
+        if kind != "equal":
+            here, there = _quote(has, i, j), _quote(published, k, m)
+            found.append(f"has {here}, and {licence} has {there}")
+    return found
+
+
+def _quote(words: Sequence[str], start: int, end: int) -> str:
+    """Return a few words with one each side, enough to find them by."""
+    first = max(0, start - 1)
+    some = words[first : min(end + 1, first + 12)]
+    more = " ..." if end + 1 > first + 12 else ""
+    return f'"{" ".join(some)}{more}"'
 
 
 @functools.cache

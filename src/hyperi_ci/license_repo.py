@@ -19,7 +19,7 @@ from hyperi_ci import classification
 from hyperi_ci.common import run_cmd
 from hyperi_ci.description_source import remote_slug
 from hyperi_ci.gh import RepoFileError, gh_api, read_repo_file
-from hyperi_ci.project_config import read_project_config
+from hyperi_ci.project_config import lookup, read_project_config
 
 # LICENSE-MIT and LICENSE-2.0.rst are licence files too, and license.py isn't.
 _LICENSE_FILE = re.compile(
@@ -29,6 +29,10 @@ _LICENSE_FILE = re.compile(
 
 # Classes that are a stage of a repo's life, and take no licence yet.
 _STAGES = frozenset({"spike", "alpha"})
+
+
+# What a move from no licence at all starts from.
+NONE = "none"
 
 
 class RepoReadError(RuntimeError):
@@ -140,6 +144,19 @@ def declared_class(root: Path, slug: str = "") -> DeclaredClass:
         if name:
             return DeclaredClass(name, source, org)
     return DeclaredClass("", classification.SOURCE_UNDECLARED, org)
+
+
+def newest_move(root: Path) -> Mapping[str, object]:
+    """Return the first move in the repo's config file, {} without a readable one."""
+    moves = lookup(read_project_config(root).data, "licensing.moves")
+    first = moves[0] if isinstance(moves, list) and moves else None
+    return first if isinstance(first, Mapping) else {}
+
+
+def local_name(root: Path) -> str:
+    """Return what tells a repo with no remote from another, its first commit."""
+    first = _git(root, "rev-list", "--max-parents=0", "HEAD").split()
+    return f"local:{first[-1]}" if first else ""
 
 
 def _git(root: Path, *args: str) -> str:

@@ -84,6 +84,10 @@ def test_a_header_line_changes_and_the_rest_of_it_stays(text, value, expected):
         ("# License: MIT\nprint('copyright')\n", None),
         (f"# License: MIT\n# Copyright (c) 2020 Someone Else\n{_C}", True),
         ("# License: MIT\n# Copyright (c) 2024 HyperSec Pty Ltd\n", True),
+        (f"{_C}# Copyright The Fast Authors\n", True),
+        (f"{_C}# SPDX-FileCopyrightText: 2019 Acme\n", True),
+        (f"{_C}# \u00a9 Acme\n", True),
+        (f"{_C}# Reads each copyright line.\n", False),
     ],
 )
 def test_somebody_elses_header_is_not_ours(text, shared):
