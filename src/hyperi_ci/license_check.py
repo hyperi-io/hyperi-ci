@@ -203,7 +203,9 @@ def _repo_files(root: Path) -> list[str]:
     if listed.returncode != 0:
         raise RepoReadError(f"{root} is not a git checkout")
     names = sorted({name for name in listed.stdout.split("\0") if name})
-    return [name for name in names if (root / name).exists()]
+    # git lists a nested worktree or a submodule as one folder.
+    paths = [(name, root / name) for name in names]
+    return [n for n, p in paths if p.exists() and (p.is_symlink() or not p.is_dir())]
 
 
 class Inspection:

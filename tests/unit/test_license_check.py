@@ -109,6 +109,23 @@ def test_a_repo_at_the_standard_is_left_as_it_is(make, files):
     assert _tree(root) == before
 
 
+@pytest.mark.parametrize("nested", ["worktree", "submodule"])
+def test_a_nested_repo_named_licence_is_not_a_licence_file(make, nested):
+    root = make(APACHE_REPO)
+    if nested == "worktree":
+        _git(root, "worktree", "add", "-q", ".worktrees/licence")
+        _git(root, "worktree", "add", "-q", ".worktrees/other")
+    else:
+        _git(root, "init", "-q", "licence")
+        _git(
+            root / "licence", "commit", "-q", "--no-verify", "--allow-empty", "-m", "x"
+        )
+        _git(root, "add", "licence")
+        _git(root, "commit", "-q", "--no-verify", "-m", "x")
+    report, written = align(root, fetch=_template)
+    assert (report.status, report.findings, written) == (Status.ALIGNED, [], [])
+
+
 @pytest.mark.parametrize(
     ("files", "move"),
     [
