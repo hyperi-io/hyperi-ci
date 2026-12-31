@@ -96,7 +96,7 @@ Three commands bring a repo's licence files to the standard, and none of them ch
 - A text is known by a hash of its words and punctuation, so layout doesn't matter and one changed word does. The published licence matchers we tried still call Apache-2.0 with its warranty clause cut out "Apache-2.0".
 - A text `align` fetches must have a hash the policy lists, checked before the first write.
 - `align` writes nothing while a licence text it would replace has uncommitted changes, and names each file. Commit it or put it back first.
-- A fork, a spike, a repo with no class and a LICENSE in another holder's name alone are reported, and `align` writes nothing. `add` works in any repo. A repo is a fork when its files or the org property say so.
+- A fork, a spike, a repo with no class and a LICENSE in another holder's name alone are reported, and `align` writes nothing. `add` writes nothing in the first three either, because a fork keeps its upstream's files, and exits 1. It asks GitHub whether the repo is a fork, and goes by the class in the repo when GitHub can't say. A repo is a fork when its files or the org property say so.
 
 ### What it checks
 
@@ -115,7 +115,7 @@ Three commands bring a repo's licence files to the standard, and none of them ch
 
 A header or manifest changes only from a licence we have used ourselves (`own` in the policy), so a file copied in under another one is listed and stays. A manifest that names no licence gets the repo's. `align` adds to a NOTICE and leaves every line already there as it was. A private internal repo fails on its LICENSE alone, and the rest are notes.
 
-A folder with a LICENSE of its own is a copied-in component, and nothing in it changes. It gets a NOTICE entry when that LICENSE is a known text word for word. `add` names a text the same way, and any other needs `--license`.
+A folder with a LICENSE of its own is a copied-in component, and nothing in it changes. Nor does any path on a NOTICE entry's `Files:` line. It gets a NOTICE entry when that LICENSE is a known text word for word. `add` names a text the same way, and any other needs `--license`.
 
 `hyperi-ci licenses outbound [--json]` prints the licence the repo's class ships under, with its template repo and manifest values. It reads the repo's files alone, so a repo with no class in them reads as `internal`.
 

@@ -12,6 +12,9 @@ from pathlib import Path
 
 from hyperi_ci.common import curl_read
 from hyperi_ci.description_source import remote_slug
+from hyperi_ci.license_check import only_reported
+from hyperi_ci.license_repo import RepoReadError, declared_class
+from hyperi_ci.license_rules import load_rules
 from hyperi_ci.license_texts import (
     FOLDER,
     NOTICE,
@@ -25,6 +28,10 @@ from hyperi_ci.license_texts import (
 )
 from hyperi_ci.quality.dep_licenses import Mode, Verdict, judge, load_policy
 from hyperi_ci.repo_path import confine
+
+
+class NothingWrittenError(ValueError):
+    """The repo's class is one that is checked and never written."""
 
 
 def _decoded(body: bytes) -> str:
@@ -55,6 +62,29 @@ def _text(source: str) -> str:
     return text
 
 
+def _refuse_or_note(root: Path, slug: str) -> list[str]:
+    """Stop where a repo's class is only reported on.
+
+    The class in the repo decides without a network. The org property can still
+    say it's a fork, and a new repo isn't on GitHub yet.
+    """
+    rules, notes = load_rules(), []
+    declared = declared_class(root)
+    if slug and not (declared.name and only_reported(declared, rules)):
+        try:
+            declared = declared_class(root, slug)
+        except RepoReadError:
+            if not declared.name:
+                raise
+            notes.append(
+                f"GitHub didn't say whether {slug} is a fork, so this goes by the "
+                "class in the repo"
+            )
+    if why := only_reported(declared, rules):
+        raise NothingWrittenError(f"nothing is written here: {why}")
+    return notes
+
+
 def add_component(
     root: Path, component: Component, text_from: str, notice_from: str = ""
 ) -> tuple[list[str], list[str]]:
@@ -71,10 +101,14 @@ def add_component(
         The paths written, and what is left to do by hand.
 
     Raises:
+        NothingWrittenError: The repo is a fork, a spike or has no class.
         TextError: A text can't be read or recognised, or we can't ship it.
         RepoPathError: A copied file is outside the repo.
+        RepoReadError: The repo's class could not be read anywhere.
 
     """
+    slug = remote_slug(root) or ""
+    notes = _refuse_or_note(root, slug)
     text = _text(text_from)
     licence = component.licence or exact_licence(text)
     if licence is None:
@@ -100,14 +134,15 @@ def add_component(
         text,
         # read_text would turn CRLF into LF.
         ours.read_bytes().decode("utf-8") if ours.is_file() else None,
-        repo=(remote_slug(root) or root.resolve().name).rsplit("/", 1)[-1],
+        repo=(slug or root.resolve().name).rsplit("/", 1)[-1],
         year=datetime.now(UTC).year,
     )
+    for name in writes:
+        confine(name, root, key="its folder")
     (root / FOLDER).mkdir(exist_ok=True)
     for name, body in writes.items():
         (root / name).write_bytes(body.encode("utf-8"))
 
-    notes = []
     if NOTICE not in writes:
         notes.append(
             f"{NOTICE} has an entry for it in other words, so edit that by hand"

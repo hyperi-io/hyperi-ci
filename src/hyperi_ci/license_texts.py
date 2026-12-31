@@ -261,14 +261,22 @@ def _entry(paragraph: str) -> dict[str, list[str]]:
     for line in paragraph.strip().splitlines()[1:]:
         label, colon, value = line.strip().partition(":")
         if colon and label in _LABELS:
-            found[label] = [
-                x.strip().rstrip("/") for x in value.split(",") if x.strip()
-            ]
+            paths = [x.strip().rstrip("/") for x in value.split(",") if x.strip()]
+            # An entry can have one Files line a folder.
+            found.setdefault(label, []).extend(paths)
     return found
 
 
 def _entries(notice: str) -> list[dict[str, list[str]]]:
     return [entry for x in _paragraphs(notice) if "Licence" in (entry := _entry(x))]
+
+
+def copied_paths(notice: str) -> list[str]:
+    """Return the files, folders and globs the entries say were copied in."""
+    listed = [path for entry in _entries(notice) for path in entry.get("Files", ())]
+    paths = [PurePosixPath(path).as_posix() for path in listed]
+    # One that covers the whole repo says nothing.
+    return [path for path in paths if path.strip("*/.")]
 
 
 def missing_source(notice: str, texts: Iterable[str]) -> list[str]:

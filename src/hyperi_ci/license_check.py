@@ -15,10 +15,11 @@ and holds no fix at all.
 import os
 import re
 import tomllib
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime
 from enum import StrEnum
+from fnmatch import fnmatchcase
 from pathlib import Path, PurePosixPath
 
 from hyperi_ci import classification, license_files, license_packages, license_texts
@@ -217,6 +218,7 @@ class _Inspection:
         # The files that are neither copied in nor broken, once `sort_files` ran.
         self.mine: tuple[str, ...] = ()
         self.copied: set[str] = set(_copied_in(root))
+        self.copied |= set(license_texts.copied_paths(_read(root / NOTICE) or ""))
         # Each copied-in folder to the licence file in it.
         self.components: dict[str, str] = {}
         self._texts: dict[str, str | None] = {}
@@ -253,7 +255,8 @@ class _Inspection:
 
     def _is_copied(self, name: str) -> bool:
         return bool(_COPIED & set(PurePosixPath(name).parts)) or any(
-            name.startswith(f"{folder}/") for folder in self.copied
+            name == path or name.startswith(f"{path}/") or fnmatchcase(name, path)
+            for path in self.copied
         )
 
     def sort_files(self) -> None:
@@ -817,19 +820,26 @@ def _holder_is_another(text: str, rules: Rules) -> bool:
     return recognise(kept, rules.policy) is not None
 
 
-def _reported(
-    report: Report, declared: DeclaredClass, rules: Rules, given: Published
-) -> str:
-    """Return why a repo is only reported, "" when it can be aligned."""
+def only_reported(declared: DeclaredClass, rules: Rules) -> str:
+    """Return why nothing is written in a repo of this class, "" when it can be."""
     if not declared.name:
         return "it declares no classification, so there is no licence to check"
-    if report.repo.casefold() in {name.casefold() for name in rules.reported_repos}:
-        return "its LICENSE files are the templates"
     # The org property holds even where a branch edits the repo's own marker.
     if "fork" in (declared.name, declared.org):
         return "a fork keeps its upstream's licence"
     if declared.name in rules.reported_classes:
         return f"a {declared.name} takes no licence yet"
+    return ""
+
+
+def _reported(
+    report: Report, declared: DeclaredClass, rules: Rules, given: Published
+) -> str:
+    """Return why a repo is only reported, "" when it can be aligned."""
+    if why := only_reported(declared, rules):
+        return why
+    if report.repo.casefold() in {name.casefold() for name in rules.reported_repos}:
+        return "its LICENSE files are the templates"
     if report.has in ("", *rules.licenses):
         return ""
     if all(_holder_is_another(text, rules) for text in given.texts.values()):
@@ -941,38 +951,80 @@ def _uncommitted(root: Path) -> set[str]:
     return {entry[3:] for entry in result.stdout.split("\0") if entry}
 
 
-def _would_lose(root: Path, report: Report, rules: Rules) -> list[str]:
-    """Return each licence file whose uncommitted text a fix would lose.
+class _Before:
+    """The repo as ``align`` found it, so it can stop with nothing changed.
 
-    A NOTICE only gains lines, and a header or manifest changes one, so neither
-    loses anything.
+    Attributes:
+        files: Each path written so far, to its bytes, its link target or None.
+        dirty: Every path no commit has as it was, lower-cased, because
+            ``License`` and ``LICENSE`` are one file on some disks.
+
     """
-    companions = {name for one in rules.licenses.values() for name in one.files}
-    # A dangling link has no text to lose.
-    replaced = [*report.links, *report.removes]
-    lost = [name for name in replaced if _read(root / name) is not None]
-    for name, new in report.writes.items():
-        base = PurePosixPath(name).name
-        if not (
-            license_names([base])
-            or base in {NOTICE, *companions}
-            or license_texts.FOLDER in PurePosixPath(name).parts
-        ):
-            continue
-        old = _read(root / name)
-        kept = set() if isinstance(new, Template) else set(new.splitlines())
-        if old is not None and not set(old.splitlines()) <= kept:
-            lost.append(name)
-    return sorted(set(lost) & _uncommitted(root)) if lost else []
+
+    def __init__(self, root: Path) -> None:
+        self.root = root
+        self.files: dict[str, bytes | Path | None] = {}
+        self.dirty = {name.casefold() for name in _uncommitted(root)}
+
+    def read(self, name: str) -> bytes | Path | None:
+        if name in self.files:
+            return self.files[name]
+        path = self.root / name
+        if path.is_symlink():
+            return path.readlink()
+        return path.read_bytes() if path.is_file() else None
+
+    def keep(self, names: Iterable[str]) -> None:
+        for name in names:
+            self.files[name] = self.read(name)
+
+    def put_back(self) -> None:
+        for name, old in self.files.items():
+            path = self.root / name
+            if path.is_symlink() or old is None or isinstance(old, Path):
+                path.unlink(missing_ok=True)
+            if isinstance(old, Path):
+                path.symlink_to(old)
+            elif old is not None:
+                path.write_bytes(old)
+
+    def would_lose(self, report: Report, rules: Rules) -> list[str]:
+        """Return each licence file whose uncommitted text a fix would lose.
+
+        A fix that only puts lines into a NOTICE loses nothing. In any other text
+        a missing or moved line is somebody's edit too.
+        """
+        companions = {name for one in rules.licenses.values() for name in one.files}
+        lost = [*report.links, *report.removes]
+        for name, new in report.writes.items():
+            base = PurePosixPath(name).name
+            if base == NOTICE and isinstance(new, str):
+                old = self.read(name)
+                added = iter(new.splitlines())
+                was = old.decode("utf-8", "replace") if isinstance(old, bytes) else ""
+                if not all(line in added for line in was.splitlines()):
+                    lost.append(name)
+            elif (
+                license_names([base])
+                or base in companions
+                or license_texts.FOLDER in PurePosixPath(name).parts
+            ):
+                lost.append(name)
+        return sorted(
+            name
+            for name in set(lost)
+            if name.casefold() in self.dirty and isinstance(self.read(name), bytes)
+        )
 
 
-def _apply(root: Path, report: Report, fetch: Fetch) -> list[str]:
+def _apply(root: Path, report: Report, fetch: Fetch, before: _Before) -> None:
     """Write the report's fixes, each text fetched and checked before the first."""
     owners = load_rules().policy.owners
     texts = {
         name: _filled(new, owners, fetch) if isinstance(new, Template) else new
         for name, new in report.writes.items()
     }
+    before.keep([*texts, *report.links, *report.removes])
     # First, because LICENSE and License are one file on some disks.
     for name in report.removes:
         (root / name).unlink()
@@ -984,7 +1036,6 @@ def _apply(root: Path, report: Report, fetch: Fetch) -> list[str]:
         (root / name).write_bytes(text.encode("utf-8"))
     for name, target in report.links.items():
         (root / name).symlink_to(target)
-    return [*texts, *report.links, *report.removes]
 
 
 def align(root: Path, *, fetch: Fetch = fetch_template) -> tuple[Report, list[str]]:
@@ -1000,24 +1051,33 @@ def align(root: Path, *, fetch: Fetch = fetch_template) -> tuple[Report, list[st
     Returns:
         The last check, and the paths written. Nothing is written when the
         licence itself would change, or while it would lose somebody's
-        uncommitted licence text.
+        uncommitted licence text. An error puts back what was written.
 
     Raises:
         RepoReadError: The repo or a template could not be read.
         LicenseChoiceError: Its config names a licence its class can't take.
 
     """
-    changed: list[str] = []
     rules = load_rules()
     given = published(root)
-    for _ in range(_PASSES):
-        report = inspect(root, given=given)
-        if not (report.writes or report.links or report.removes):
-            break
-        # What an earlier pass wrote isn't somebody's edit.
-        if unsaved := set(_would_lose(root, report, rules)) - set(changed):
-            said = "has changes no commit has, so align writes nothing. Commit it or put it back, then run align again"
-            report.findings = [Finding("uncommitted", x, said) for x in sorted(unsaved)]
-            break
-        changed += _apply(root, report, fetch)
-    return report, sorted(set(changed))
+    before = _Before(root)
+    try:
+        for _ in range(_PASSES):
+            report = inspect(root, given=given)
+            if not (report.writes or report.links or report.removes):
+                break
+            # A later pass can find one that the first did not.
+            if unsaved := before.would_lose(report, rules):
+                before.put_back()
+                said = (
+                    "has changes no commit has, so align writes nothing. Commit it "
+                    "or put it back, then run align again"
+                )
+                report.findings = [Finding("uncommitted", x, said) for x in unsaved]
+                report.status = Status.DIFFERS
+                return report, []
+            _apply(root, report, fetch, before)
+    except BaseException:
+        before.put_back()
+        raise
+    return report, sorted(before.files)

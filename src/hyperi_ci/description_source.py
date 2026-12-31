@@ -30,6 +30,7 @@ it with ``description.workspace = true``.
 
 import json
 import os
+import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -181,6 +182,14 @@ def manifest_description(root: Path | None = None) -> tuple[str, str] | None:
     return (found, filename) if found else None
 
 
+# The host in full, or `notgithub.com` would be asked about on GitHub.
+_GITHUB_REMOTE = re.compile(
+    r"(?:\w+://)?(?:[^@/]+@)?(?:www\.)?github\.com(?::\d+/|[:/])"
+    r"(?P<slug>[^/]+/[^/]+?)(?:\.git)?/?",
+    re.IGNORECASE,
+)
+
+
 def repo_slug(cwd: Path | None = None) -> str | None:
     """Resolve ``owner/name``, from CI's env or the git remote.
 
@@ -200,12 +209,8 @@ def remote_slug(cwd: Path | None = None) -> str | None:
     )
     if result.returncode != 0:
         return None
-    url = result.stdout.strip().removesuffix(".git")
-    for marker in ("github.com:", "github.com/"):
-        _, sep, tail = url.partition(marker)
-        if sep and tail.count("/") == 1:
-            return tail
-    return None
+    found = _GITHUB_REMOTE.fullmatch(result.stdout.strip())
+    return found["slug"] if found else None
 
 
 def github_description(
