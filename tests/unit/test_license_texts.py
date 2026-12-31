@@ -9,8 +9,10 @@
 import pytest
 from typer.testing import CliRunner
 
-from hyperi_ci import license_texts
+from hyperi_ci import license_repo, license_texts
 from hyperi_ci.cli import app
+from hyperi_ci.common import run_cmd
+from hyperi_ci.license_repo import RepoReadError
 from hyperi_ci.license_rules import spdx_text
 
 MIT_TEMPLATE = spdx_text("MIT") or ""
@@ -179,6 +181,8 @@ def add(tmp_path):
     """Return a function that runs ``licenses add`` in a folder with a copied file."""
     (tmp_path / "src").mkdir()
     (tmp_path / "src/fast.py").write_text("x = 1\n", encoding="utf-8")
+    # Without one, a temp folder inside a checkout would be that checkout.
+    run_cmd(["git", "init", "-q", str(tmp_path)])
     marker = tmp_path / ".hyperi-classification"
     marker.write_text("product\n", encoding="utf-8")
     text = tmp_path / "text"
@@ -189,6 +193,48 @@ def add(tmp_path):
         return CliRunner().invoke(app, [*command, "-C", str(tmp_path)])
 
     return _add
+
+
+@pytest.mark.parametrize(
+    ("marker", "org", "exit_code", "said"),
+    [
+        ("product", None, 0, "GitHub didn't say whether o/r is a fork"),
+        ("product", "fork", 1, "a fork keeps"),
+        ("product", "product", 0, "wrote NOTICE"),
+        # The repo's own files settle it, so nothing is asked.
+        ("fork", "never asked", 1, "a fork keeps"),
+        ("", None, 2, "did not answer"),
+    ],
+)
+def test_add_works_offline_and_still_finds_a_fork(
+    add, tmp_path, monkeypatch, marker, org, exit_code, said
+):
+    asked = []
+
+    def _org_class(slug):
+        asked.append(slug)
+        if org is None:
+            raise RepoReadError("GitHub did not answer")
+        return org
+
+    monkeypatch.setattr(license_repo, "_org_class", _org_class)
+    url = "https://github.com/o/r/"
+    run_cmd(["git", "-C", str(tmp_path), "remote", "add", "origin", url])
+    text = f"{marker}\n" if marker else ""
+    (tmp_path / ".hyperi-classification").write_text(text, encoding="utf-8")
+    result = add(MIT, "--files", "src/fast.py")
+    assert (result.exit_code, said in result.output) == (exit_code, True), result.output
+    assert (tmp_path / "NOTICE").exists() is (exit_code == 0)
+    assert asked == ([] if marker == "fork" else ["o/r"])
+
+
+def test_add_never_writes_through_a_link_out_of_the_repo(add, tmp_path):
+    outside = tmp_path.parent / f"{tmp_path.name}-other"
+    outside.mkdir()
+    (tmp_path / "LICENSES").symlink_to(outside)
+    result = add(MIT, "--files", "src/fast.py")
+    assert result.exit_code == 2 and "resolves outside" in result.output
+    assert not list(outside.iterdir()) and not (tmp_path / "NOTICE").exists()
 
 
 def test_add_writes_the_text_the_notice_and_the_entry(add, tmp_path):

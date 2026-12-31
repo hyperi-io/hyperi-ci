@@ -202,6 +202,62 @@ def test_text_taken_out_of_a_license_is_an_edit_too(make, edited):
     assert (root / "LICENSE").read_text(encoding="utf-8") == edited
 
 
+def test_an_edit_that_is_not_utf_8_is_never_deleted(make):
+    root = make({**OSS, "NOTICE": APACHE_REPO["NOTICE"], "COPYING": APACHE})
+    (root / "COPYING").write_bytes(b"Copyright Zo\xeb\n")
+    report, written = align(root, fetch=_template)
+    assert (report.exit_code, written) == (1, [])
+    assert ("uncommitted", "COPYING") in _errors(report)
+    assert (root / "COPYING").read_bytes() == b"Copyright Zo\xeb\n"
+
+
+def test_a_stop_in_a_later_pass_puts_back_what_the_first_wrote(make):
+    policy = "AI-TRAINING-POLICY.md"
+    root = make({k: v for k, v in PRODUCT.items() if k != policy})
+    copy = {"p/package.json": '{"name": "p"}\n', f"p/{policy}": f"{BUNDLE[policy]}\n"}
+    _write(root, copy)
+    before = _tree(root)
+    report, written = align(root, fetch=_template)
+    # The root file goes in first, and only then is the copy out of date.
+    assert (_errors(report), written) == ([("uncommitted", f"p/{policy}")], [])
+    assert (report.status, _tree(root)) == (Status.DIFFERS, before)
+
+
+def test_an_error_part_way_puts_back_what_was_written(make, monkeypatch):
+    root = make({**OSS, "LICENSE": APACHE, "a.py": "x\n"})
+    before = _tree(root)
+    calls = []
+
+    def _inspect(*args, **kwargs):
+        calls.append(1)
+        if len(calls) == 2:
+            raise RepoReadError("GitHub did not answer")
+        return inspect(*args, **kwargs)
+
+    monkeypatch.setattr(license_check, "inspect", _inspect)
+    with pytest.raises(RepoReadError):
+        align(root, fetch=_template)
+    assert len(calls) == 2 and _tree(root) == before
+
+
+@pytest.mark.parametrize(
+    ("notice", "exit_code"),
+    [
+        ("thing\n", 0),
+        # Only the first licence line is a header's, so a set of lines misses it.
+        (f"{_C}# License: BUSL-1.1\n" + "x\n" * 45 + "# License: BUSL-1.1\n", 1),
+    ],
+)
+def test_an_uncommitted_notice_only_gains_lines(make, notice, exit_code):
+    root = make({**OSS, "LICENSE": APACHE})
+    _write(root, {"NOTICE": notice})
+    report, written = align(root, fetch=_template)
+    assert report.exit_code == exit_code, report
+    kept = (root / "NOTICE").read_text(encoding="utf-8")
+    assert (kept == notice) if exit_code else kept.startswith(notice)
+    assert written == ([] if exit_code else ["NOTICE"])
+
+
 @pytest.mark.parametrize("marker", ["fork", "spike", ""])
 def test_add_writes_nothing_where_align_only_reports(make, tmp_path, marker):
     config = f"classification: {marker}\n" if marker else "x: 1\n"
@@ -213,6 +269,37 @@ def test_add_writes_nothing_where_align_only_reports(make, tmp_path, marker):
     result = CliRunner().invoke(app, command)
     assert result.exit_code == 1 and "nothing is written here" in result.output
     assert _tree(root) == before
+
+
+def _named(table):
+    return f'[{table}]\nname = "fast"\nlicense = "BUSL-1.1"\n'
+
+
+@pytest.mark.parametrize(
+    ("listed", "name", "text"),
+    [
+        ("lib/fast", "lib/fast/package.json", '{"name": "fast"}\n'),
+        ("lib/fast\n  Files: other", "lib/fast/package.json", '{"name": "fast"}\n'),
+        ("lib/fast/", "lib/fast/Cargo.toml", _named("package")),
+        ("lib/*.py", "lib/fast.py", "x = 1\n"),
+        ("lib/fast.py", "lib/fast.py", f"# License: BUSL-1.1\n{_C}x = 1\n"),
+        ("lib/pyproject.toml", "lib/pyproject.toml", _named("project")),
+    ],
+)
+def test_a_file_only_the_notice_says_was_copied_in_is_left_alone(
+    make, listed, name, text
+):
+    entry = f"fast 1.0, MIT\n  Files: README.md, {listed}\n"
+    notice = f"{APACHE_REPO['NOTICE']}\n{entry}  Licence: LICENSES/fast-MIT.txt\n"
+    theirs = {name: text, "LICENSES/fast-MIT.txt": MIT.replace("HYPERI", "A.")}
+    root = make({**APACHE_REPO, **theirs, "README.md": "x\n", "NOTICE": notice})
+    report, _ = align(root, fetch=_template)
+    assert (root / name).read_text(encoding="utf-8") == text
+    assert not [f for f in report.findings if f.path == name]
+    # Without that line it reads as ours.
+    if text != "x = 1\n":
+        (root / "NOTICE").write_text(APACHE_REPO["NOTICE"], encoding="utf-8")
+        assert name in inspect(root).writes
 
 
 def test_what_add_wrote_never_stops_align(make, tmp_path):

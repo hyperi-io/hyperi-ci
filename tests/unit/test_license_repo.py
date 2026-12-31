@@ -11,6 +11,7 @@ import subprocess
 import pytest
 
 from hyperi_ci import license_repo
+from hyperi_ci.description_source import remote_slug
 from hyperi_ci.gh import ApiResult
 from hyperi_ci.license_repo import (
     RepoReadError,
@@ -164,6 +165,22 @@ def test_no_answer_is_never_no_licence(repo, github, tmp_path_factory):
     assert published(repo).texts == {}
     with pytest.raises(RepoReadError, match="git remote failed"):
         published(tmp_path_factory.mktemp("bare"))
+
+
+@pytest.mark.parametrize(
+    ("url", "slug"),
+    [
+        ("git@github.com:o/r.git", "o/r"),
+        ("ssh://git@github.com:22/o/r", "o/r"),
+        ("https://x@github.com/o/r.git/", "o/r"),
+        ("https://notgithub.com/o/r", None),
+        ("https://example.invalid/github.com/o/r", None),
+        ("https://github.com/o", None),
+    ],
+)
+def test_only_a_github_host_gives_a_repo_name(repo, url, slug):
+    _git(repo, "remote", "add", "origin", url)
+    assert remote_slug(repo) == slug
 
 
 def test_a_remote_that_is_not_github_is_an_error(repo):

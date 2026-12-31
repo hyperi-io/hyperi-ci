@@ -13,7 +13,7 @@ from pathlib import Path
 from hyperi_ci.common import curl_read
 from hyperi_ci.description_source import remote_slug
 from hyperi_ci.license_check import only_reported
-from hyperi_ci.license_repo import declared_class
+from hyperi_ci.license_repo import RepoReadError, declared_class
 from hyperi_ci.license_rules import load_rules
 from hyperi_ci.license_texts import (
     FOLDER,
@@ -62,6 +62,29 @@ def _text(source: str) -> str:
     return text
 
 
+def _refuse_or_note(root: Path, slug: str) -> list[str]:
+    """Stop where a repo's class is only reported on.
+
+    The class in the repo decides without a network. The org property can still
+    say it's a fork, and a new repo isn't on GitHub yet.
+    """
+    rules, notes = load_rules(), []
+    declared = declared_class(root)
+    if slug and not (declared.name and only_reported(declared, rules)):
+        try:
+            declared = declared_class(root, slug)
+        except RepoReadError:
+            if not declared.name:
+                raise
+            notes.append(
+                f"GitHub didn't say whether {slug} is a fork, so this goes by the "
+                "class in the repo"
+            )
+    if why := only_reported(declared, rules):
+        raise NothingWrittenError(f"nothing is written here: {why}")
+    return notes
+
+
 def add_component(
     root: Path, component: Component, text_from: str, notice_from: str = ""
 ) -> tuple[list[str], list[str]]:
@@ -81,13 +104,11 @@ def add_component(
         NothingWrittenError: The repo is a fork, a spike or has no class.
         TextError: A text can't be read or recognised, or we can't ship it.
         RepoPathError: A copied file is outside the repo.
-        RepoReadError: The repo's class could not be read.
+        RepoReadError: The repo's class could not be read anywhere.
 
     """
     slug = remote_slug(root) or ""
-    declared = declared_class(root, slug)
-    if why := only_reported(slug or root.name, declared, load_rules()):
-        raise NothingWrittenError(f"nothing is written here: {why}")
+    notes = _refuse_or_note(root, slug)
     text = _text(text_from)
     licence = component.licence or exact_licence(text)
     if licence is None:
@@ -116,11 +137,12 @@ def add_component(
         repo=(slug or root.resolve().name).rsplit("/", 1)[-1],
         year=datetime.now(UTC).year,
     )
+    for name in writes:
+        confine(name, root, key="its folder")
     (root / FOLDER).mkdir(exist_ok=True)
     for name, body in writes.items():
         (root / name).write_bytes(body.encode("utf-8"))
 
-    notes = []
     if NOTICE not in writes:
         notes.append(
             f"{NOTICE} has an entry for it in other words, so edit that by hand"
