@@ -256,7 +256,11 @@ class _Inspection:
         return self._texts[name]
 
     def _is_copied(self, name: str) -> bool:
-        return bool(_COPIED & set(PurePosixPath(name).parts)) or any(
+        parts = set(PurePosixPath(name).parts)
+        return bool(_COPIED & parts) or self._in_copied(name)
+
+    def _in_copied(self, name: str) -> bool:
+        return any(
             name == path or name.startswith(f"{path}/") or fnmatchcase(name, path)
             for path in self.copied
         )
@@ -264,6 +268,7 @@ class _Inspection:
     def sort_files(self) -> None:
         """Set aside what was copied in, and each manifest that can't be read."""
         self._find_components()
+        self._loose_texts()
         mine = []
         for name in self.files:
             if name.startswith(f"{license_texts.FOLDER}/") or self._is_copied(name):
@@ -324,7 +329,14 @@ class _Inspection:
     def license_file(self, given: Published) -> None:
         policy, licence = self.rules.policy, self.licence
         at_root = (name for name in self.files if "/" not in name)
-        named = [x for x in license_names(at_root) if not self._is_copied(x)]
+        named = []
+        notice = self.read(NOTICE) or ""
+        for name in license_names(at_root):
+            if name == LICENSE or self._is_ours(name, given):
+                named.append(name)
+            elif not (self._is_copied(name) or license_texts.mentions(notice, name)):
+                said = "isn't our licence, so NOTICE should say what it's for"
+                self.add("license-file", name, said)
         for name in named[1:]:
             self.add("license-file", name, "is a second licence file in the root")
         current = named[0] if named else ""
@@ -355,6 +367,15 @@ class _Inspection:
             new = kept
         if self.write("license-file", LICENSE, why, new) and named[:1] != [LICENSE]:
             self.report.removes += named[:1]
+
+    def _is_ours(self, name: str, given: Published) -> bool:
+        """Return True for a text that's surely ours, so `align` can move it."""
+        text = self.read(name)
+        if text is None or self._is_copied(name):
+            return False
+        ours = recognise(text, self.rules.policy) == self.licence.name
+        published = text in given.texts.values()
+        return ours or published or _NAMES_US.search(text) is not None
 
     def _license_template(self, text: str | None) -> Template:
         year = _YEAR.search(text or "")
@@ -436,6 +457,82 @@ class _Inspection:
             if not same:
                 self.components.setdefault(folder, name)
         self.copied |= old | set(self.components)
+
+    def _loose_texts(self) -> None:
+        """Check each ``x.LICENSE`` and ``LICENSE.GPL``, and any copyleft text.
+
+        Their names say too little, so the text decides what they are.
+        """
+        notice = self.read(NOTICE) or ""
+        theirs = []
+        for name in self.files:
+            path = PurePosixPath(name)
+            thing = license_texts.covers(path.name)
+            usual = bool(license_names([path.name]))
+            loose = thing or (license_texts.may_be_licence(path.name) and not usual)
+            if not loose and not ("/" in name and usual):
+                continue
+            if self._is_sample(name) or path.parts[0] == license_texts.FOLDER:
+                continue
+            text = self.read(name) or ""
+            if title := license_texts.copyleft(text):
+                self._copyleft(path, title)
+                theirs.append(name)
+                continue
+            reads = license_texts.recognise_text(text) if loose else None
+            if reads is None or _NAMES_US.search(text):
+                continue
+            files = self._covered(path, thing)
+            theirs += [name, *files]
+            if license_texts.mentions(notice, name) or any(
+                self._in_copied(x) for x in (name, *files)
+            ):
+                continue
+            said = f"reads as {reads}, and NOTICE doesn't say what it's for"
+            if thing:
+                said += ". Add it with `licenses add`"
+            level = Level.ERROR if thing else Level.NOTE
+            self.add("component", name, said, level=level)
+        self.copied |= set(theirs)
+
+    def _covered(self, path: PurePosixPath, thing: str) -> list[str]:
+        """Return the files an ``x.LICENSE`` is for: ``x``, ``x.*`` and ``x/``."""
+        if not thing:
+            return []
+        its = path.with_name(thing).as_posix()
+        starts = (f"{its}.", f"{its}/")
+        return [
+            x
+            for x in self.files
+            if (x == its or x.startswith(starts)) and x != path.as_posix()
+        ]
+
+    def _copyleft(self, path: PurePosixPath, title: str) -> None:
+        said = f"is the {title}, so what it covers can't be in a repo of ours"
+        other = self._other_licence(path)
+        if other:
+            said = f"is the {title}, so NOTICE should say we took it under {other}"
+        level = Level.NOTE if other else Level.ERROR
+        self.add("component", path.as_posix(), said, level=level)
+
+    def _other_licence(self, path: PurePosixPath) -> str:
+        """Return a text beside one that offers another licence, "" for none."""
+        thing = license_texts.covers(path.name)
+        for name in self.files:
+            beside = PurePosixPath(name)
+            base = beside.name
+            loose = license_texts.may_be_licence(base)
+            # The repo's own LICENSE is no choice for a part of it.
+            usual = "/" in name and license_texts.is_text_name(base)
+            same = license_texts.covers(base) == thing if thing else loose or usual
+            if beside.parent != path.parent or not same:
+                continue
+            text = self.read(name) or ""
+            if license_texts.copyleft(text):
+                continue
+            if license_texts.recognise_text(text) or license_texts.gnu_title(text):
+                return base
+        return ""
 
     def _claims(self, folder: str) -> bool:
         """Return True when a manifest in ``folder`` names the repo's licence."""

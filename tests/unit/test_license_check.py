@@ -206,8 +206,8 @@ def test_an_edit_that_is_not_utf_8_is_never_deleted(make):
     root = make({**OSS, "NOTICE": APACHE_REPO["NOTICE"], "COPYING": APACHE})
     (root / "COPYING").write_bytes(b"Copyright Zo\xeb\n")
     report, written = align(root, fetch=_template)
-    assert (report.exit_code, written) == (1, [])
-    assert ("uncommitted", "COPYING") in _errors(report)
+    assert (report.exit_code, written) == (1, ["LICENSE"])
+    assert ("license-file", "COPYING") in _errors(report)
     assert (root / "COPYING").read_bytes() == b"Copyright Zo\xeb\n"
 
 
@@ -231,15 +231,103 @@ def test_a_notice_nobody_can_read_is_fine_with_nothing_to_write(make):
     assert (report.status, report.exit_code, written) == (Status.ALIGNED, 0, [])
 
 
-def test_a_licence_a_branch_copies_into_the_root_stays(make, monkeypatch):
-    theirs = {"COPYING": MIT, "NOTICE": f"{_OWNER}\n\nFast, MIT\n  Files: COPYING\n"}
+_THEIRS = MIT.replace("HYPERI PTY LIMITED", "Jane Doe")
+MIT_TEXT = (spdx_text("MIT") or "").encode()
+_GPL = "      GNU GENERAL PUBLIC LICENSE\n       Version 3, 29 June 2007\n"
+_LGPL = _GPL.replace("GENERAL", "LESSER GENERAL")
+_FAST = "\nFast, MIT\n  Files: lib/fast.json\n  Licence: LICENSES/fast-MIT.txt\n"
+
+
+@pytest.mark.parametrize(
+    ("files", "notice", "found"),
+    [
+        ({"lib/fast.LICENSE": _THEIRS}, "", ["error lib/fast.LICENSE"]),
+        ({"lib/fast.licence.txt": _THEIRS}, "", ["error lib/fast.licence.txt"]),
+        # NOTICE says what it's for, by the file beside it or by its own name.
+        ({"lib/fast.LICENSE": _THEIRS, "LICENSES/fast-MIT.txt": _THEIRS}, _FAST, []),
+        ({"lib/fast.LICENSE": _THEIRS}, "\nX, MIT\n  Licence: lib/fast.LICENSE\n", []),
+        # REUSE's kind has no licence in it.
+        ({"lib/fast.json.license": "SPDX-License-Identifier: _THEIRS\n"}, "", []),
+        (
+            {"lib/fast/a.c": "", "lib/fast.LICENSE": _THEIRS},
+            "\nF, MIT\n  Files: lib/fast/\n",
+            [],
+        ),
+        ({"lib/fast.LICENSE": "Keep out.\n", "lib/..LICENSE": _THEIRS}, "", []),
+        ({"lib/LICENSE.MIT": _THEIRS}, "", ["note lib/LICENSE.MIT"]),
+        ({"LICENSE.csv": "a,b\n", "lib/LICENSE.JSON": "{}\n"}, "", []),
+        ({"data/x/LICENSE.GPL": _GPL}, "", ["error data/x/LICENSE.GPL"]),
+        ({"LICENSE.GPL": _GPL}, "", ["error LICENSE.GPL"]),
+        ({"LICENSE.GPL": f"Copyright 2020 Jo\n{_GPL}"}, "", ["error LICENSE.GPL"]),
+        (
+            {"lib/LICENSE.GPL": "GNU Affero General Public License v3.0\n"},
+            "",
+            ["error lib/LICENSE.GPL"],
+        ),
+        ({"lib/LICENSE.GPL": "GNU LESSER GENERAL PUBLIC LICENSE\n"}, "", []),
+        # Only a licence we can read is another one to take.
+        (
+            {"lib/LICENSE.GPL": _GPL, "lib/LICENSE.MIT": ""},
+            "",
+            ["error lib/LICENSE.GPL"],
+        ),
+        ({"data/x/COPYING": _GPL}, "", ["error data/x/COPYING", "note data/x/COPYING"]),
+        ({"lib/fast.LICENSE": _GPL}, "", ["error lib/fast.LICENSE"]),
+        ({"tests/x/LICENSE.GPL": _GPL}, "", []),
+        # LGPL-3.0 ships with the GPL text.
+        (
+            {"l/LICENSE.GPL": _GPL, "l/COPYING.LESSER": _LGPL},
+            "",
+            ["note l/LICENSE.GPL"],
+        ),
+        (
+            {"LICENSE.GPL": _GPL, "LICENSE.MIT": _THEIRS},
+            "",
+            ["note LICENSE.GPL", "note LICENSE.MIT"],
+        ),
+        (
+            {"lib/fast.LICENSE": _GPL, "lib/fast.COPYING": _THEIRS},
+            "\nSee lib/fast.COPYING\n",
+            ["note lib/fast.LICENSE"],
+        ),
+        (
+            {"docs/LICENSE.csv": 'name\n"GNU General Public License"\n"MIT License"\n'},
+            "",
+            [],
+        ),
+        # Either one will do, so taking the other is fine.
+        (
+            {"lib/LICENSE.GPL": _GPL, "lib/LICENSE.MIT": _THEIRS},
+            "",
+            ["note lib/LICENSE.GPL", "note lib/LICENSE.MIT"],
+        ),
+    ],
+)
+def test_a_licence_for_one_file_and_a_copyleft_one(make, files, notice, found):
+    notice = f"{APACHE_REPO['NOTICE']}{notice}"
+    extra = {"lib/fast.json": "{}\n", "NOTICE": notice, **files}
+    report = inspect(make({**APACHE_REPO, **extra}))
+    said = [f for f in report.findings if f.rule == "component"]
+    assert sorted(f"{f.level} {f.path}" for f in said) == found
+
+
+@pytest.mark.parametrize("notice", ["\nFast, MIT\n  Licence: COPYING\n", ""])
+@pytest.mark.parametrize(
+    "theirs",
+    [_THEIRS.encode(), _LGPL.encode(), b"Keep out.\n", b"Zo\xeb, MIT\n", MIT_TEXT],
+)
+def test_align_never_deletes_a_root_licence_not_ours(make, monkeypatch, notice, theirs):
     files = {k: v for k, v in APACHE_REPO.items() if k != "LICENSE"}
-    root = make({**files, "LICENSE.md": APACHE_REPO["LICENSE"], **theirs})
+    files |= {"LICENSE.md": APACHE_REPO["LICENSE"], "NOTICE": f"{_OWNER}\n{notice}"}
+    root = make(files)
+    (root / "COPYING").write_bytes(theirs)
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "--no-verify", "-m", "x")
     main = Published({"LICENSE": APACHE_REPO["LICENSE"]})
     monkeypatch.setattr(license_check, "published", lambda _root: main)
     report, _ = align(root, fetch=_template)
-    assert report.exit_code == 0, report
-    assert (root / "COPYING").read_text(encoding="utf-8") == MIT
+    assert _errors(report) == ([] if notice else [("license-file", "COPYING")])
+    assert (root / "COPYING").read_bytes() == theirs
     assert (root / "LICENSE").is_file() and not (root / "LICENSE.md").exists()
 
 

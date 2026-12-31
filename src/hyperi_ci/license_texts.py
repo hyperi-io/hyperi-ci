@@ -11,6 +11,7 @@ and ``LICENSES/<component>-NOTICE``, each named in the root NOTICE.
 """
 
 import functools
+import itertools
 import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
@@ -34,13 +35,31 @@ _HOLDER = re.compile(
     r"\W*(?:.{0,40}\s)?(?:copyright|\(c\)|\u00a9)\s*(?!notice|holder|owner)\S",
     re.IGNORECASE,
 )
-# A licence's own title, and the line many projects put under the copyright.
+# A line above the terms with these words alone can't be a term of its own.
 _TITLE_LINE = re.compile(
-    r"\W*(?:the )?[\w .-]{0,40}licen[cs]e\W*(?:\([\w .-]+\)\W*)?|"
-    r"\W*all rights reserved\W*",
+    r"\W*(?:(?:the|mit|expat|x11|isc|zlib|bsd|apache|unicode|boost|software|new|"
+    r"original|simplified|revised|modified|clear|\d-clause|v?\d[\d.]*|licen[cs]e)"
+    r"\b\W*)*|\W*(?:mit no attribution|historical permission notice and disclaimer|"
+    r"all rights reserved)\W*",
+    re.IGNORECASE,
+)
+_COPYRIGHT_LINE = re.compile(
+    r"\W*(?:.{0,40}\s)?(?:copyright\s*(?!notice|holder|owner)\S|\(c\)\s*\d{4}|\u00a9)",
     re.IGNORECASE,
 )
 _LINE_CHARS = 500
+_APACHE_END = re.compile(r"END\s+OF\s+TERMS\s+AND\s+CONDITIONS")
+_COPYLEFT = re.compile(
+    r"\W*(?:the )?"
+    r"(GNU (?:AFFERO |LESSER |LIBRARY )?GENERAL PUBLIC LICENSE|Server Side Public License)"
+    r"\W*(?:\w*PL\W*)?(?:v(?:ersion)?\W*\d.*)?",
+    re.IGNORECASE,
+)
+_FOR_ONE = re.compile(
+    r"(.*[^.])\.(?:LICEN[CS]E|COPYING)(?:\.(?:md|txt))?", re.IGNORECASE
+)
+# By its capitals, because license.svg and licence.py aren't one.
+_ANY_ENDING = re.compile(r"(?:LICEN[CS]E|COPYING|UNLICENSE)[.-][\w.-]+")
 _PLACEHOLDER = re.compile(
     r"<(?:year|copyright holders?|owner)>|\[(?:year|yyyy|fullname|name of copyright owner)\]",
     re.IGNORECASE,
@@ -63,6 +82,9 @@ _RESEMBLES = 0.7
 
 # Where a changed file says so.
 _TOP_LINES = 30
+
+# Where a licence has its title, after a copyright line or two.
+_OPENS = 2000
 
 
 class TextError(ValueError):
@@ -175,17 +197,76 @@ def recognise_text(text: str) -> str | None:
     return best if score >= _RESEMBLES else None
 
 
+def gnu_title(text: str) -> str:
+    """Return the GNU or SSPL title a text opens with, else ""."""
+    for line in text[:_OPENS].splitlines():
+        if title := _COPYLEFT.fullmatch(line):
+            return title[1]
+        if line.strip() and not _COPYRIGHT_LINE.match(line):
+            break
+    return ""
+
+
+def copyleft(text: str) -> str:
+    """Return the title of the GPL, AGPL or SSPL a text opens with, else ""."""
+    title = gnu_title(text)
+    return "" if re.search("lesser|library", title, re.IGNORECASE) else title
+
+
+def mentions(notice: str, path: str) -> bool:
+    """Return True when a NOTICE has a whole path anywhere in it."""
+    return bool(re.search(rf"(?<![\w./-]){re.escape(path)}(?![\w/-])", notice))
+
+
+def covers(file_name: str) -> str:
+    """Return ``x`` for ``x.LICENSE``, the licence of the ``x`` beside it, else ""."""
+    found = _FOR_ONE.fullmatch(file_name)
+    return found[1] if found else ""
+
+
+def may_be_licence(file_name: str) -> bool:
+    """Return True for a name such as LICENSE.GPL, whose text has to say what it is."""
+    return _ANY_ENDING.fullmatch(file_name) is not None
+
+
 def _holder_line(line: str) -> bool:
     return len(line) <= _LINE_CHARS and _HOLDER.match(line) is not None
 
 
 def _terms(text: str) -> str:
-    kept = [
-        line
-        for line in text.splitlines()
-        if not _holder_line(line) and not _TITLE_LINE.fullmatch(line[:_LINE_CHARS])
-    ]
-    return text_hash("\n".join(kept), ())
+    terms, end, rest = _split(text)
+    lines = terms.splitlines()
+    # Only above the terms: a wrapped term can look like either kind of line.
+    above = itertools.takewhile(
+        lambda line: (
+            _TITLE_LINE.fullmatch(line[: _LINE_CHARS + 1])
+            or (len(line) <= _LINE_CHARS and _COPYRIGHT_LINE.match(line))
+        ),
+        lines,
+    )
+    kept = "\n".join(lines[len(list(above)) :])
+    # Copies fill in the appendix, change its brackets or leave it out.
+    published = _split(spdx_text("Apache-2.0") or "")[2]
+    if end and _appendix(rest) not in ([], _appendix(published)):
+        kept = f"{kept}\n{end}\n{rest}"
+    return text_hash(kept, ())
+
+
+def _split(text: str) -> tuple[str, str, str]:
+    """Return a text's terms, the line Apache-2.0 ends them with, and the rest."""
+    found = _APACHE_END.search(text)
+    if found is None:
+        return text, "", ""
+    return text[: found.start()], found[0], text[found.end() :]
+
+
+def _appendix(rest: str) -> list[str]:
+    """Return the words after Apache-2.0's terms, its copyright line set aside."""
+    lines = rest.splitlines()
+    holder = (n for n, x in enumerate(lines) if re.match(r"\W*Copyright\b", x))
+    if (first := next(holder, None)) is not None:
+        del lines[first]
+    return re.findall(r"\w+", "\n".join(lines))
 
 
 @functools.cache

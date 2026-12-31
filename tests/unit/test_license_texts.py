@@ -6,6 +6,9 @@
 # Copyright: (c) 2026 HYPERI PTY LIMITED
 """Third-party licence texts, their NOTICE entries and ``licenses add``."""
 
+import re
+import textwrap
+
 import pytest
 from typer.testing import CliRunner
 
@@ -13,12 +16,19 @@ from hyperi_ci import license_repo, license_texts
 from hyperi_ci.cli import app
 from hyperi_ci.common import run_cmd
 from hyperi_ci.license_repo import RepoReadError
-from hyperi_ci.license_rules import spdx_text
+from hyperi_ci.license_rules import spdx_ids, spdx_text
 
 MIT_TEMPLATE = spdx_text("MIT") or ""
 MIT = MIT_TEMPLATE.replace("<year> <copyright holders>", "2019 Jane Doe")
 MPL = spdx_text("MPL-2.0") or ""
 APACHE = spdx_text("Apache-2.0") or ""
+_END = "END OF TERMS AND CONDITIONS"
+MOVED = (
+    APACHE.partition("APPENDIX")[0]
+    .replace(_END, "")
+    .replace("4. Redis", f"{_END}\n4. Redis")
+)
+WRAPPED = "\n".join(textwrap.fill(line, 72) for line in APACHE.splitlines())
 
 
 @pytest.mark.parametrize(
@@ -65,6 +75,17 @@ def test_what_is_wrong_with_a_text_and_what_is_worth_a_look(name, text, problem,
         assert note in noted and bool(note) == bool(noted)
 
 
+@pytest.mark.parametrize("name", sorted(spdx_ids()))
+def test_each_licence_is_itself_with_a_holder_filled_in(name):
+    text = spdx_text(name) or ""
+    for old, new in (("<year>", "2020"), ("<YEAR>", "2020"), ("[yyyy]", "2020")):
+        text = text.replace(old, new)
+    text = re.sub(
+        r"<(copyright holders?|owner)>", "Jane Doe", text, count=1, flags=re.I
+    )
+    assert license_texts.exact_licence(text) == name
+
+
 @pytest.mark.parametrize(
     "name", ["MIT", "Apache-2.0", "BSD-2-Clause", "ISC", "MPL-2.0"]
 )
@@ -79,6 +100,29 @@ def test_a_text_is_recognised_over_its_look_alikes(name):
         (MIT, "MIT"),
         (MIT.replace("MIT License", "The MIT License (MIT)"), "MIT"),
         (MIT.replace("Jane Doe", "Jane Doe\nAll rights reserved."), "MIT"),
+        # Wrapped, a term can start like a copyright line, and it's still a term.
+        (WRAPPED, "Apache-2.0"),
+        (WRAPPED.replace("(c) You must", "(c) You need not"), None),
+        # Older copies word the appendix their own way, and some leave it out.
+        (APACHE.replace("[", "{").replace("]", "}"), "Apache-2.0"),
+        (APACHE.partition("APPENDIX")[0], "Apache-2.0"),
+        (
+            APACHE.replace("[yyyy] [name of copyright owner]", "2015 IBM Corp."),
+            "Apache-2.0",
+        ),
+        (f"{APACHE}\nYou may not sell it.\n", None),
+        (APACHE.replace("You may obtain", "You may not sell it. You may obtain"), None),
+        (f"No commercial use under this license.\n{APACHE}", None),
+        (f"Commercial Use Requires A Separate License\n{APACHE}", None),
+        (APACHE.replace("Apache License", "Apache License (not for sale)", 1), None),
+        (f"{APACHE}\n(c) You may not sell this work.\n", None),
+        (APACHE.replace("END OF TERMS AND", "END OF TERMS\nAND"), "Apache-2.0"),
+        (MOVED, None),
+        (MIT.replace("MIT License", "The MIT license (MIT)\n====="), "MIT"),
+        (
+            APACHE.replace("END OF TERMS", "10. You may not sell it.\nEND OF TERMS"),
+            None,
+        ),
         # The JSON licence is MIT and one more sentence.
         (f"{MIT}\nThe Software shall be used for Good, not Evil.\n", None),
         (MIT.replace("sublicense, ", ""), None),
