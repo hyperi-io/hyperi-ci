@@ -183,6 +183,39 @@ def test_only_a_github_host_gives_a_repo_name(repo, url, slug):
     assert remote_slug(repo) == slug
 
 
+@pytest.mark.parametrize(
+    ("origin", "other", "setting", "slug"),
+    [
+        ("o/r", "o/new", "branch.main.pushRemote", "o/new"),
+        ("o/r", "O/new", "remote.pushDefault", "O/new"),
+        # Its upstream, which can be a template with another licence.
+        ("o/r", "o/new", "branch.main.remote", "o/r"),
+        ("o/r", "o/new", None, "o/r"),
+        # A contributor's fork, which can have any licence.
+        ("o/r", "someone/r", "branch.main.pushRemote", "o/r"),
+        (None, "someone/r", "branch.main.pushRemote", None),
+    ],
+)
+def test_the_remote_git_pushes_to_names_the_repo(repo, origin, other, setting, slug):
+    if origin:
+        _git(repo, "remote", "add", "origin", f"https://github.com/{origin}.git")
+    _git(repo, "remote", "add", "other", f"https://github.com/{other}.git")
+    if setting:
+        _git(repo, "config", setting, "other")
+    assert remote_slug(repo) == slug
+
+
+def test_a_push_setting_is_a_named_remote_and_its_push_url(repo):
+    url = "https://github.com/o/r.git"
+    _git(repo, "remote", "add", "origin", url)
+    _git(repo, "config", "remote.pushDefault", "https://github.com/o/new.git")
+    assert remote_slug(repo) == "o/r"
+    _git(repo, "remote", "add", "ga", "https://github.com/o/archive.git")
+    _git(repo, "remote", "set-url", "--push", "ga", url)
+    _git(repo, "config", "remote.pushDefault", "ga")
+    assert remote_slug(repo) == "o/r"
+
+
 def test_a_remote_that_is_not_github_is_an_error(repo):
     _git(repo, "remote", "add", "origin", "https://example.invalid/o/r.git")
     with pytest.raises(RepoReadError, match="not a GitHub repo"):
