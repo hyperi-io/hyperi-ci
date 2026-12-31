@@ -9,11 +9,11 @@
 # before the test step, and create $RUNNER_TEMP/hyperci-test-record.stop after
 # it. `cancel` would put an exit code 137 error on every passing job.
 #
-# A composite cannot loop, so each beat is a line: 15 beats of 4 minutes cover
-# the first hour.
+# A composite cannot loop, so each beat is a line: 5 beats of 1 minute, as runners
+# have been lost in the first 5 minutes, then 14 of 4 minutes to cover an hour.
 
 name: Runner record
-description: Upload the test record every two minutes for the first hour of a job
+description: Upload the test record every 30 seconds for 5 minutes, then every two minutes for an hour
 
 inputs:
   name:
@@ -24,7 +24,15 @@ runs:
   using: composite
   steps:
     - uses: hyperi-io/hyperi-ci/.github/actions/runner-record-beat@main
-      with: { name: "${{ inputs.name }}" }
+      with: { name: "${{ inputs.name }}", seconds: "30" }
+    - uses: hyperi-io/hyperi-ci/.github/actions/runner-record-beat@main
+      with: { name: "${{ inputs.name }}", seconds: "30" }
+    - uses: hyperi-io/hyperi-ci/.github/actions/runner-record-beat@main
+      with: { name: "${{ inputs.name }}", seconds: "30" }
+    - uses: hyperi-io/hyperi-ci/.github/actions/runner-record-beat@main
+      with: { name: "${{ inputs.name }}", seconds: "30" }
+    - uses: hyperi-io/hyperi-ci/.github/actions/runner-record-beat@main
+      with: { name: "${{ inputs.name }}", seconds: "30" }
     - uses: hyperi-io/hyperi-ci/.github/actions/runner-record-beat@main
       with: { name: "${{ inputs.name }}" }
     - uses: hyperi-io/hyperi-ci/.github/actions/runner-record-beat@main

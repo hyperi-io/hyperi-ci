@@ -38,7 +38,7 @@ After `abort_after_samples` heartbeats in a row that count, the watch SIGTERMs t
 
 The second line names the tests nextest is running. `cargo test` runs its tests as threads of one process, so it names none. A heartbeat stalled past `abort_stall_percent` skips the line, because reading the names can stall too.
 
-On a GitHub-hosted runner each line also goes to `$RUNNER_TEMP/hyperci-test-record.txt` with its time. The Rust Test job uploads that file every two minutes for its first hour, as the artifacts `runner-record-rust-<job id>-a` and `-b`. After a lost runner, read the newer of the two:
+On a GitHub-hosted runner each line also goes to `$RUNNER_TEMP/hyperci-test-record.txt` with its time. The Rust Test job uploads that file every 30 seconds for 5 minutes, then every two minutes up to an hour, as the artifacts `runner-record-rust-<job id>-a` and `-b`. After a lost runner, read the newer of the two:
 
 ```bash
 gh run download <run-id> --pattern 'runner-record-*'

@@ -47,20 +47,31 @@ def test_the_stop_file_ends_a_wait_and_skips_its_upload(
     output.touch()
     if stopped:
         (tmp_path / "hyperci-test-record.stop").touch()
-    # A no-op sleep, so a wait nothing stops runs out at once.
+    slept = tmp_path / "slept"
+    slept.touch()
+    assert wait["env"] == {"SECONDS_TO_WAIT": "${{ inputs.seconds }}"}
+    # A sleep that only counts, so a wait nothing stops runs out at once.
     run_cmd(
-        ["bash", "-e", "-c", f"sleep() {{ :; }}\n{wait['run']}"],
-        env={"RUNNER_TEMP": str(tmp_path), "GITHUB_OUTPUT": str(output)},
+        ["bash", "-e", "-c", f"sleep() {{ echo $1 >> '{slept}'; }}\n{wait['run']}"],
+        env={
+            "RUNNER_TEMP": str(tmp_path),
+            "GITHUB_OUTPUT": str(output),
+            "SECONDS_TO_WAIT": "30",
+        },
     )
+    naps = slept.read_text(encoding="utf-8").split()
+    assert sum(int(n) for n in naps) == (0 if stopped else 30)
     assert output.read_text(encoding="utf-8") == ("stopped=true\n" if stopped else "")
     assert upload["if"] == f"steps.{wait['id']}.outputs.stopped != 'true'"
 
 
-def test_the_beats_cover_the_first_hour() -> None:
+def test_the_beats_cover_the_first_hour_and_start_close_together() -> None:
     steps = _steps("runner-record")
     assert {s["uses"] for s in steps} == {_BEAT}
-    assert all(s["with"] == {"name": "${{ inputs.name }}"} for s in steps)
-    assert len(steps) * 4 == 60
+    assert {s["with"]["name"] for s in steps} == {"${{ inputs.name }}"}
+    waits = [int(s["with"].get("seconds", 120)) for s in steps]
+    assert waits == [30] * 5 + [120] * 14
+    assert sum(waits) * 2 >= 3600
 
 
 def test_the_rust_tests_run_beside_the_record_and_always_end_it() -> None:
