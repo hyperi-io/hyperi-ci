@@ -137,6 +137,8 @@ Only that run moves. Once the canary passes, the map entry changes and `hyperi-c
 
 Each Rust Quality, Test and Build job in the public pool adds a swap file in `$RUNNER_TEMP` before cargo runs. It brings swap up to twice the runner's RAM, at most 32 GiB and at most a quarter of the free disk, so a build that outgrows 15.6 GiB runs slower instead of being killed. The `cargo jobs:` log line and the runner-fit record carry the swap size. The private pool never adds swap.
 
+GitHub hosts some of these runners on AWS, where swapping to a file [freezes the whole machine](https://github.com/actions/runner-images/issues/15576) and the job is lost with its log. There the jobs add zram instead, compressed swap held in memory. It brings swap up to the size of the RAM, half what a swap file gives, and the pages it holds still take some.
+
 A job fits its runner when it has no OOM kills and its full memory stall is under about 1% of its time. Both are on every phase line. `memory.peak` is no guide, because it counts page cache, which a Rust build fills to the limit.
 
 Plan reads `.hyperi-ci.yaml` inside the `predict-version` composite, which runs every config reader in an environment it builds with PyYAML (version: `tools.pyyaml` in `versions.yaml`). No image needs PyYAML or yq. A config that exists and cannot be read raises a `::warning::` naming the file, and its settings take their defaults.

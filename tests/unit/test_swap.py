@@ -88,14 +88,20 @@ def test_swap_commands_create_lock_down_format_and_enable(monkeypatch):
 )
 def test_nothing_is_touched_off_a_free_runner(tmp_path, environ):
     table = _proc_swaps(tmp_path, "/mnt/swapfile file 4194300 0 -2")
-    assert swap.ensure_free_runner_swap(16 * GIB, environ, proc_swaps=table) is None
+    assert (
+        swap.ensure_free_runner_swap(16 * GIB, environ, proc_swaps=table, aws=False)
+        is None
+    )
 
 
 def test_a_free_runner_off_linux_is_not_touched(tmp_path, monkeypatch):
     monkeypatch.setattr(swap, "is_linux", lambda: False)
     environ = {**_FREE, "RUNNER_TEMP": str(tmp_path)}
     table = _proc_swaps(tmp_path)
-    assert swap.ensure_free_runner_swap(16 * GIB, environ, proc_swaps=table) is None
+    assert (
+        swap.ensure_free_runner_swap(16 * GIB, environ, proc_swaps=table, aws=False)
+        is None
+    )
 
 
 @_LINUX_ONLY
@@ -103,7 +109,7 @@ def test_an_active_swap_file_is_not_added_twice(tmp_path):
     path = tmp_path / swap.SWAP_FILE
     table = _proc_swaps(tmp_path, f"{path} file 1048576 0 -2")
     environ = {**_FREE, "RUNNER_TEMP": str(tmp_path)}
-    got = swap.ensure_free_runner_swap(16 * GIB, environ, proc_swaps=table)
+    got = swap.ensure_free_runner_swap(16 * GIB, environ, proc_swaps=table, aws=False)
     assert got == GIB
     assert not path.exists()
 
@@ -117,7 +123,7 @@ def test_a_failed_command_warns_and_builds_without_extra_swap(tmp_path, monkeypa
     )
     table = _proc_swaps(tmp_path, "/mnt/swapfile file 4194304 0 -2")
     environ = {**_FREE, "RUNNER_TEMP": str(tmp_path)}
-    got = swap.ensure_free_runner_swap(15 * GIB, environ, proc_swaps=table)
+    got = swap.ensure_free_runner_swap(15 * GIB, environ, proc_swaps=table, aws=False)
     assert got == 4 * GIB
 
 
@@ -125,6 +131,73 @@ def test_a_failed_command_warns_and_builds_without_extra_swap(tmp_path, monkeypa
 def test_enough_swap_already_adds_nothing(tmp_path):
     table = _proc_swaps(tmp_path, "/mnt/swapfile file 33554432 0 -2")
     environ = {**_FREE, "RUNNER_TEMP": str(tmp_path)}
-    got = swap.ensure_free_runner_swap(15 * GIB, environ, proc_swaps=table)
+    got = swap.ensure_free_runner_swap(15 * GIB, environ, proc_swaps=table, aws=False)
     assert got == 32 * GIB
+    assert not (tmp_path / swap.SWAP_FILE).exists()
+
+
+@pytest.mark.parametrize(
+    ("release", "aws"),
+    [
+        ("7.0.0-1018-aws", True),
+        ("6.8.0-1021-aws-64k", True),
+        ("7.0.0-1018-azure", False),
+        ("7.0.0-48-generic", False),
+    ],
+)
+def test_the_kernel_names_the_cloud(release: str, aws: bool) -> None:
+    assert swap.on_aws(release) is aws
+
+
+@_LINUX_ONLY
+@pytest.mark.parametrize(
+    ("broken", "active_gib", "ran", "total_gib"),
+    [
+        pytest.param(None, 3, ["zramctl", "mkswap", "swapon"], 15, id="added"),
+        pytest.param("zramctl", 3, ["zramctl"], 3, id="no-zramctl"),
+        pytest.param(
+            "swapon", 3, ["zramctl", "mkswap", "swapon", "zramctl"], 3, id="no-swapon"
+        ),
+        pytest.param(None, 15, [], 15, id="second-call"),
+    ],
+)
+def test_an_aws_host_gets_zram_and_never_a_swap_file(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    broken: str | None,
+    active_gib: int,
+    ran: list[str],
+    total_gib: int,
+) -> None:
+    """A swap file freezes the machine there (actions/runner-images#15576)."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    calls = tmp_path / "calls"
+    calls.touch()
+    row = f"/dev/zram0 partition {active_gib * GIB // 1024} 0 -1"
+    table = _proc_swaps(tmp_path, row)
+    does = {
+        "zramctl": "echo sudo: a warning >&2; echo /dev/zram1",
+        "mkswap": "",
+        "swapon": f"echo '/dev/zram1 partition {12 * GIB // 1024} 0 -2' >> '{table}'",
+    }
+    for name, action in does.items():
+        tool = bin_dir / name
+        action = "exit 1" if name == broken else action
+        tool.write_text(
+            f"#!/bin/sh\necho {name} \"$@\" >> '{calls}'\n{action}\n", encoding="utf-8"
+        )
+        tool.chmod(0o755)
+    monkeypatch.setenv("PATH", str(bin_dir))
+    monkeypatch.setattr(swap, "sudo_prefix", lambda: [])
+    environ = {**_FREE, "RUNNER_TEMP": str(tmp_path)}
+    monkeypatch.setattr(swap.platform, "release", lambda: "7.0.0-1018-aws")
+    got = swap.ensure_free_runner_swap(int(15.3 * GIB), environ, proc_swaps=table)
+    assert got == total_gib * GIB
+    called = calls.read_text(encoding="utf-8").splitlines()
+    assert [line.split()[0] for line in called] == ran
+    if ran:
+        assert called[0] == "zramctl --find --size 12G --algorithm zstd"
+    if broken == "swapon":
+        assert called[-1] == "zramctl --reset /dev/zram1"
     assert not (tmp_path / swap.SWAP_FILE).exists()

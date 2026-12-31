@@ -20,6 +20,7 @@ compresses the pages and keeps them in memory.
 
 import os
 import platform
+import re
 import shutil
 from collections.abc import Mapping
 from pathlib import Path
@@ -74,7 +75,7 @@ def target_total_bytes(ram_bytes: int, free_disk_bytes: int) -> int:
 
 def on_aws(release: str | None = None) -> bool:
     """Return whether the kernel is the AWS build, whose hosts freeze on a swap file."""
-    return (release or platform.release()).endswith("-aws")
+    return "aws" in (release or platform.release()).split("-")
 
 
 def swap_commands(path: Path, gib: int) -> list[list[str]]:
@@ -106,11 +107,17 @@ def _add_zram(gib: int) -> str | None:
     """Turn on a ``gib`` GiB zram swap device and return its path, None on failure."""
     sudo = sudo_prefix()
     size = ["--size", f"{gib}G", "--algorithm", "zstd"]
-    device = _run([*sudo, "zramctl", "--find", *size])
-    if device is None:
+    output = _run([*sudo, "zramctl", "--find", *size])
+    if output is None:
         return None
+    found = re.search(r"^/dev/zram\d+$", output, re.MULTILINE)
+    if found is None:
+        warn(f"  swap: zramctl named no device, building without it: {output}")
+        return None
+    device = found[0]
     for cmd in ([*sudo, "mkswap", device], [*sudo, "swapon", device]):
         if _run(cmd) is None:
+            _run([*sudo, "zramctl", "--reset", device])
             return None
     return device
 
@@ -149,7 +156,10 @@ def ensure_free_runner_swap(
         if gib < 1 or (device := _add_zram(gib)) is None:
             return existing
         total = swap_total_bytes(proc_swaps)
-        info(f"swap: added {gib} GiB of zram at {device}, {total / GIB:.1f} GiB active")
+        info(
+            f"swap: AWS host, so {gib} GiB of zram at {device}, not a file, "
+            f"{total / GIB:.1f} GiB active"
+        )
         return total
     if swap_active(path, proc_swaps):
         return existing
