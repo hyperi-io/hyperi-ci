@@ -2981,7 +2981,7 @@ def _install_each(
     from hyperi_ci.native_deps import print_needed
 
     if not dry_run:
-        # The installs' retry counts come from the loaded config.
+        # The installs' retry counts and time limits come from the loaded config.
         load_config(reload=True, project_dir=project_dir, report_removed=False)
     for name in names:
         if dry_run:
@@ -3150,6 +3150,10 @@ def install_all_cmd(
     if not plan:
         typer.echo("install-all found no toolchain or native-deps config", err=True)
         raise typer.Exit(1)
+
+    if not dry_run:
+        # The installs' retry counts and time limits come from the loaded config.
+        load_config(reload=True, report_removed=False)
 
     # Language toolchains first: the apt families below include the BOLT and
     # lld a Rust build links with.

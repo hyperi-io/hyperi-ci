@@ -330,6 +330,11 @@ class TestRepoSlug:
         with patch("hyperi_ci.description_source.run_cmd", return_value=result):
             assert repo_slug() is None
 
+    def test_git_not_installed_is_none(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """An image bake loads the config, and a slim base has no git."""
+        monkeypatch.setenv("PATH", "/nonexistent")
+        assert repo_slug() is None
+
 
 class TestGithubDescription:
     def test_reads_the_repo_blurb(self) -> None:

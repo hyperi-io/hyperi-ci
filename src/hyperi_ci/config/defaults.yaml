@@ -728,6 +728,9 @@ limits:
   download_retry_window_seconds: 600  # No retry starts later than this after the first try
   schema_fetch_seconds: 300           # One git call fetching kubeconform's schemas, 63 MB at most
   apt_update_attempts: 4
+  apt_stalled_attempts: 2             # Runs of an update or a download that hit the limits below
+  apt_update_seconds: 300             # apt gives up on a source that never answers in about 60
+  apt_download_seconds: 480           # Fetching the packages of one install. A second run resumes
   pgo_setup_seconds: 3600             # One run of `pgo.workload_setup_cmd`
   semgrep_rule_seconds: 30            # Per rule per file. 5 dropped rules on a 15K-line file
 
