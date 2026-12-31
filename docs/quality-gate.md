@@ -74,7 +74,7 @@ A tool may also fail the stage with **zero findings** when it cannot do its job,
 
 A `bench:` gungraun package that the workspace's `default-members` leaves out gets its own clippy pass on Linux (`cargo clippy --all-targets -p <package>`), with the source's features and the relaxations tests get. A bare cargo command never reaches it otherwise.
 
-`quality.rust.cargo_lock` runs `cargo metadata --locked` for every tracked `Cargo.lock`, nested ones included, before any other cargo command can rewrite one. CI builds without `--locked`, so a lock left stale by a version bump stays green there and breaks anyone who builds with `--locked`, such as `cargo install` or `maturin build --locked`. It ships `warn`. Fix a finding by running `cargo metadata` beside the lock and committing the rewritten file.
+`quality.rust.cargo_lock` runs `cargo metadata --locked` for every tracked `Cargo.lock`, nested ones included, before anything else in the stage, because one of the repo's `local_gates` that runs cargo would rewrite one. CI builds without `--locked`, so a lock left stale by a version bump stays green there and breaks anyone who builds with `--locked`, such as `cargo install` or `maturin build --locked`. It ships `warn`. Fix a finding by running `cargo metadata` beside the lock and committing the rewritten file.
 
 `quality.rust.rustdoc` runs `cargo doc --no-deps --lib --all-features` with the intra-doc link and codeblock lints at warn. It ships `warn`, and `blocking` fails the stage on any doc warning or a failed `cargo doc`. A link to an item behind a feature that is off shows only in a single-feature build, which this check does not run.
 

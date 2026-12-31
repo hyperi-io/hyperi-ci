@@ -12,7 +12,8 @@ build stays green. Anyone who builds with ``--locked`` (``cargo install``,
 checked, nested ones included, with a full ``cargo metadata --locked``:
 ``--no-deps`` skips the resolve and passes a stale lock.
 
-Run this before any other cargo command, which would rewrite the lock first.
+Run this before any other command that could run cargo, the repo's own included,
+because cargo rewrites a stale lock.
 """
 
 import shutil
@@ -23,6 +24,7 @@ from hyperi_ci.config import CIConfig
 from hyperi_ci.deps.surfaces import repo_files
 from hyperi_ci.languages.quality_common import resolve_tool_mode
 from hyperi_ci.quality import findings as fdg
+from hyperi_ci.tools import missing_tool
 
 _TOOL = "cargo-lock"
 _STALE = "--locked was passed"
@@ -73,6 +75,8 @@ def scan(root: Path) -> list[fdg.Finding]:
             check=False,
             capture=True,
             cwd=root,
+            # cargo asks rustc its version, and a repo's wrapper may not be up yet.
+            env={"RUSTC_WRAPPER": ""},
         )
         if result.returncode == 0:
             continue
@@ -108,8 +112,7 @@ def run(
         info(f"  {_TOOL}: disabled")
         return 0
     if shutil.which("cargo") is None:
-        info(f"  {_TOOL}: skipped (cargo not installed)")
-        return 0
+        return missing_tool("cargo", mode, purpose=f"the {_TOOL} check")
 
     found = scan(project_root or Path.cwd())
     fdg.report(_TOOL, found, mode, sarif_path=sarif_path)
