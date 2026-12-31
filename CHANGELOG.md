@@ -3,6 +3,14 @@
 Rendered by CI and committed back at the end of a release -- do not edit by
 hand. Release notes also appear on the GitHub Releases page, one per tag.
 
+## [2.17.91](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.90...v2.17.91) (2026-12-31)
+
+### Bug Fixes
+
+* **licenses:** move a repo to another licence with one command ([2ea7cd6](https://github.com/hyperi-io/hyperi-ci/commit/2ea7cd653a3ee867bf92aab9e9b89d1abc32d4cd))
+* **licenses:** skip a nested worktree or submodule ([04826d6](https://github.com/hyperi-io/hyperi-ci/commit/04826d69e6b75e34c168a95e59a33db9b502d535))
+* **rust:** name Quality and Test in the release tail's needs ([11e8296](https://github.com/hyperi-io/hyperi-ci/commit/11e8296aa32fb7e0e21fc749d1b1c7f412002fe5))
+
 ## [2.17.90](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.89...v2.17.90) (2026-12-31)
 
 ### Bug Fixes
