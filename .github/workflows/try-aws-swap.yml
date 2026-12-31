@@ -1,0 +1,81 @@
+name: Try AWS swap
+on:
+  push:
+    branches: [try/aws-swap]
+permissions:
+  contents: read
+jobs:
+  build:
+    name: ${{ matrix.swap }} ${{ matrix.n }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        swap: [fallocate, dd, none]
+        n: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30]
+    env:
+      HYPERCI: uvx --python 3.15 --exclude-newer P7D --exclude-newer-package hyperi-ci=P0D --exclude-newer-package scalo=P0D --exclude-newer-package grippo=P0D hyperi-ci
+      HYPERCI_RUNNER_MODE: ${{ matrix.swap != 'none' && 'free' || '' }}
+    steps:
+      - name: Leave unless this is an AWS host
+        id: cloud
+        run: |
+          case $(uname -r) in *-aws) echo "aws=true" >> "$GITHUB_OUTPUT" ;; esac
+          uname -r; grep -m1 "model name" /proc/cpuinfo; free -h; swapon --show
+          df -h / "$RUNNER_TEMP"; lsblk; sudo dmsetup table
+      - name: Mark the machine
+        if: steps.cloud.outputs.aws == 'true'
+        run: (uname -r; grep -m1 "model name" /proc/cpuinfo; swapon --show; sudo dmsetup table) > "$RUNNER_TEMP/machine.txt" 2>&1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.cloud.outputs.aws == 'true'
+        with:
+          name: aws-${{ matrix.swap }}-${{ matrix.n }}
+          path: ${{ runner.temp }}/machine.txt
+          retention-days: 3
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.cloud.outputs.aws == 'true'
+        with:
+          repository: hyperi-io/scalo-rs
+          ref: main
+          persist-credentials: false
+      - uses: hyperi-io/hyperi-ci/.github/actions/setup-runtime@main
+        if: steps.cloud.outputs.aws == 'true'
+        with:
+          language: rust
+          hyperci-install: ${{ env.HYPERCI }}
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        if: steps.cloud.outputs.aws == 'true'
+        with:
+          toolchain: stable
+      - uses: hyperi-io/hyperi-ci/.github/actions/setup-nextest@main
+        if: steps.cloud.outputs.aws == 'true'
+      - name: Write the swap file in full
+        if: steps.cloud.outputs.aws == 'true' && matrix.swap == 'dd'
+        run: |
+          f="$RUNNER_TEMP/hyperi-ci.swap"
+          time sudo dd if=/dev/zero of="$f" bs=1M count=16384 oflag=direct
+          sudo chmod 600 "$f"; sudo mkswap "$f"; sudo swapon "$f"; swapon --show
+      - name: Keep a test record off the runner
+        if: steps.cloud.outputs.aws == 'true'
+        background: true
+        continue-on-error: true
+        uses: hyperi-io/hyperi-ci/.github/actions/runner-record@main
+        with:
+          name: record-${{ matrix.swap }}-${{ matrix.n }}
+      - name: Build and test until the time runs out
+        if: steps.cloud.outputs.aws == 'true'
+        run: |
+          vmstat -t 15 & vmstat=$!
+          round=0
+          while [ $SECONDS -lt 1080 ]; do
+            round=$((round + 1)); echo "round $round at $SECONDS s"
+            $HYPERCI run test > "round-$round.log" 2>&1 || echo "round $round failed"
+            grep -nE "swap: added|cargo jobs|memory peak after test-compile|Summary" "round-$round.log" || tail -n 20 "round-$round.log"
+            touch $(git ls-files "*/scalo/src/lib.rs" "crates/*/src/lib.rs" "src/lib.rs")
+          done
+          kill $vmstat; swapon --show; echo "still here after $round rounds"
+      - name: Stop the test record
+        if: always() && steps.cloud.outputs.aws == 'true'
+        run: touch "$RUNNER_TEMP/hyperci-test-record.stop"
