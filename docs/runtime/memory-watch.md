@@ -1,6 +1,6 @@
 # Memory watch
 
-A hosted runner's tests share a cgroup with the runner agent, and the public pool gives them swap up to twice RAM ([runners.md](runners.md#the-public-pool)). Tests thrashing that swap starve the agent. GitHub then reports "The hosted runner lost communication with the server" and keeps no log of the step.
+A hosted runner's tests share a cgroup with the runner agent, and the public pool gives them swap up to twice RAM, or up to RAM on AWS hosts ([runners.md](runners.md#the-public-pool)). Tests thrashing that swap starve the agent. GitHub then reports "The hosted runner lost communication with the server" and keeps no log of the step.
 
 `test.memory_watch` fails the stage before that, so the log stays. It watches the Rust test command and each Python binding's wheel build and pytest run, on Linux only. The default `auto` turns it on for a free GitHub-hosted runner and leaves it off elsewhere:
 

@@ -11,9 +11,16 @@ rustc past it is killed. Swap turns that into a slower build. Paid runners are
 never touched: the workflow sets ``HYPERCI_RUNNER_MODE`` to ``free`` only in
 free mode. A public repo its override sends to ARC still runs free, so swap also
 needs ``RUNNER_ENVIRONMENT=github-hosted``: a pod can't ``swapon``.
+
+Some of those runners are AWS machines whose root disk is a device-mapper
+snapshot. Swapping to a file there freezes the whole machine, and GitHub loses
+the runner and its log (actions/runner-images#15576). They get zram, which
+compresses the pages and keeps them in memory.
 """
 
 import os
+import platform
+import re
 import shutil
 from collections.abc import Mapping
 from pathlib import Path
@@ -66,6 +73,11 @@ def target_total_bytes(ram_bytes: int, free_disk_bytes: int) -> int:
     return min(2 * ram_bytes, _MAX_TOTAL_GIB * GIB, free_disk_bytes // _DISK_SHARE)
 
 
+def on_aws(release: str | None = None) -> bool:
+    """Return whether the kernel is the AWS build, whose hosts freeze on a swap file."""
+    return "aws" in (release or platform.release()).split("-")
+
+
 def swap_commands(path: Path, gib: int) -> list[list[str]]:
     """Return the commands that create and enable a ``gib`` GiB swap file."""
     sudo = sudo_prefix()
@@ -77,11 +89,45 @@ def swap_commands(path: Path, gib: int) -> list[list[str]]:
     ]
 
 
+def _run(cmd: list[str]) -> str | None:
+    """Return what a command printed, or None after a warning when it failed."""
+    try:
+        result = run_cmd(cmd, check=False, capture=True, merge_stderr=True)
+    except OSError as exc:
+        output, failed = str(exc), True
+    else:
+        output, failed = (result.stdout or "").strip(), result.returncode != 0
+    if failed:
+        warn(f"  swap: `{' '.join(cmd)}` failed, building without it: {output}")
+        return None
+    return output
+
+
+def _add_zram(gib: int) -> str | None:
+    """Turn on a ``gib`` GiB zram swap device and return its path, None on failure."""
+    sudo = sudo_prefix()
+    size = ["--size", f"{gib}G", "--algorithm", "zstd"]
+    output = _run([*sudo, "zramctl", "--find", *size])
+    if output is None:
+        return None
+    found = re.search(r"^/dev/zram\d+$", output, re.MULTILINE)
+    if found is None:
+        warn(f"  swap: zramctl named no device, building without it: {output}")
+        return None
+    device = found[0]
+    for cmd in ([*sudo, "mkswap", device], [*sudo, "swapon", device]):
+        if _run(cmd) is None:
+            _run([*sudo, "zramctl", "--reset", device])
+            return None
+    return device
+
+
 def ensure_free_runner_swap(
     ram_bytes: int,
     environ: Mapping[str, str] | None = None,
     *,
     proc_swaps: Path = PROC_SWAPS,
+    aws: bool | None = None,
 ) -> int | None:
     """Add swap up to the target on a free Linux runner.
 
@@ -91,6 +137,7 @@ def ensure_free_runner_swap(
         ram_bytes: The runner's memory.
         environ: The environment, ``os.environ`` if None.
         proc_swaps: The kernel's swap table.
+        aws: The host is an AWS machine, read from the kernel if None.
 
     Returns:
         The active swap in bytes afterwards, or None when this is not a free
@@ -104,6 +151,16 @@ def ensure_free_runner_swap(
         return None
     path = Path(temp) / SWAP_FILE
     existing = swap_total_bytes(proc_swaps)
+    if on_aws() if aws is None else aws:
+        gib = int((ram_bytes - existing) // GIB)
+        if gib < 1 or (device := _add_zram(gib)) is None:
+            return existing
+        total = swap_total_bytes(proc_swaps)
+        info(
+            f"swap: AWS host, so {gib} GiB of zram at {device}, not a file, "
+            f"{total / GIB:.1f} GiB active"
+        )
+        return total
     if swap_active(path, proc_swaps):
         return existing
     try:
@@ -115,14 +172,7 @@ def ensure_free_runner_swap(
     if gib < 1:
         return existing
     for cmd in swap_commands(path, gib):
-        try:
-            result = run_cmd(cmd, check=False, capture=True, merge_stderr=True)
-            output = (result.stdout or "").strip()
-            failed = result.returncode != 0
-        except OSError as exc:
-            output, failed = str(exc), True
-        if failed:
-            warn(f"  swap: `{' '.join(cmd)}` failed, building without it: {output}")
+        if _run(cmd) is None:
             run_cmd([*sudo_prefix(), "rm", "-f", str(path)], check=False, capture=True)
             return existing
     total = swap_total_bytes(proc_swaps)
