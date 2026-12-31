@@ -62,6 +62,8 @@ _IMAGE_LABEL = re.compile(
     r"(org\.opencontainers\.image\.licenses[\"']?\s*[=:]\s*[\"']?)([\w.+-]+)"
 )
 _BADGE = re.compile(r"(shields\.io/badge/licen[cs]e-)((?:[^-\s)]|--)+)(-)", re.I)
+# What the template repo's own sync puts above a file, untrue in any other repo.
+_SYNC_LINE = re.compile(r"\A(?:<!--|#) DO NOT EDIT\. Published from [^\n]*\n")
 _YEAR = re.compile(r"\b(20\d{2})\b")
 
 # Past this a file is data, and no header or manifest is near it.
@@ -426,9 +428,13 @@ class Inspection:
             new = Template(licence.source, name, when, known[0])
             self.write("bundle", name, why, new)
         for name, source in licence.extras.items():
+            text = self.read(name) or ""
             if name not in self.files:
                 new = Template(source, name, self.year)
                 self.write("bundle", name, "is missing", new)
+            elif (own := _SYNC_LINE.sub("", text)) != text:
+                said = "says it's published from the template repo"
+                self.write("bundle", name, said, own)
         others = {
             name: other.name
             for other in self.rules.licenses.values()
@@ -1162,7 +1168,7 @@ def filled(template: Template, owners: Sequence[str], fetch: Fetch) -> str:
         text = text.replace("<year> <copyright holders>", owner)
     else:
         text = fetch(template.source, template.name)
-        text = text.replace("<YEAR>", str(template.year))
+        text = _SYNC_LINE.sub("", text).replace("<YEAR>", str(template.year))
     if template.known and text_hash(text, owners) != template.known:
         raise RepoReadError(
             f"{template.name} from {template.source} isn't the text "

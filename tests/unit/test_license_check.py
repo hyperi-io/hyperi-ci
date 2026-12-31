@@ -109,6 +109,21 @@ def test_a_repo_at_the_standard_is_left_as_it_is(make, files):
     assert _tree(root) == before
 
 
+_SYNC = "DO NOT EDIT. Published from o/private SECURITY.md. Change it there."
+
+
+@pytest.mark.parametrize("name", ["SECURITY.md", "robots.txt"])
+@pytest.mark.parametrize("has_it", [True, False])
+def test_the_template_repos_own_first_line_goes_nowhere_else(make, name, has_it):
+    above = f"<!-- {_SYNC} -->\n" if name.endswith(".md") else f"# {_SYNC}\n"
+    files = {**PRODUCT, name: f"{above}ours\n"}
+    root = make(files if has_it else {k: v for k, v in PRODUCT.items() if k != name})
+    report, written = align(root, fetch=lambda source, name: f"{above}theirs\n")
+    assert (report.status, written) == (Status.ALIGNED, [name])
+    text = (root / name).read_text(encoding="utf-8")
+    assert text == ("ours\n" if has_it else "theirs\n")
+
+
 @pytest.mark.parametrize("nested", ["worktree", "submodule"])
 def test_a_nested_repo_named_licence_is_not_a_licence_file(make, nested):
     root = make(APACHE_REPO)
