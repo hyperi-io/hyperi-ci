@@ -1386,7 +1386,8 @@ jobs:
 
   release-tail:
     name: Release tail
-    needs: [plan, commit-check, kani, build, build-os, build-pgo-profile, build-pgo-optimize, build-bolt]
+    needs: [plan, commit-check, quality, test, kani, build, build-os, build-pgo-profile, build-pgo-optimize, build-bolt]
+    # A failed Quality or Test only skips the builds, so the release waits for both by name.
     # A failed Kani run or commit message blocks the release. The arm64-parity build (issue #249) compiles one leg and ships nothing, so
     # the tail's container build would be cost with no deliverable. That build
     # has run-build false, so the tail skips it. One of the two build paths is
