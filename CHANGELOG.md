@@ -3,6 +3,13 @@
 Rendered by CI and committed back at the end of a release -- do not edit by
 hand. Release notes also appear on the GitHub Releases page, one per tag.
 
+## [2.17.92](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.91...v2.17.92) (2026-12-31)
+
+### Bug Fixes
+
+* **licenses:** leave out the template's do-not-edit line ([9deddc3](https://github.com/hyperi-io/hyperi-ci/commit/9deddc378a9a3d41b44a798999e42e49921d4a76))
+* **licenses:** use same-owner push remote for repo name ([7e192cd](https://github.com/hyperi-io/hyperi-ci/commit/7e192cd1aa2f6711142dd2220a8037dd0e207928))
+
 ## [2.17.91](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.90...v2.17.91) (2026-12-31)
 
 ### Bug Fixes
