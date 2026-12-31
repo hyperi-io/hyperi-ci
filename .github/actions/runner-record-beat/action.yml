@@ -1,6 +1,6 @@
 # Project:   HyperI CI
 # File:      .github/actions/runner-record-beat/action.yml
-# Purpose:   Upload the test record twice, two minutes apart
+# Purpose:   Upload the test record twice, with a wait before each
 #
 # License:   BUSL-1.1 -- HYPERI PTY LIMITED
 # Copyright: (c) 2026 HYPERI PTY LIMITED
@@ -9,12 +9,15 @@
 # before it uploads, so a runner lost in between still leaves the other one.
 
 name: Runner record beat
-description: Upload the test record twice, two minutes apart, until the stop file exists
+description: Upload the test record twice, with a wait before each, until the stop file exists
 
 inputs:
   name:
     description: Artifact name, before the -a or -b suffix
     required: true
+  seconds:
+    description: Wait before each upload, a multiple of 5
+    default: "120"
 
 runs:
   using: composite
@@ -22,8 +25,10 @@ runs:
     - name: Wait
       id: wait-a
       shell: bash
+      env:
+        SECONDS_TO_WAIT: ${{ inputs.seconds }}
       run: |
-        for _ in $(seq 24); do
+        for _ in $(seq $((SECONDS_TO_WAIT / 5))); do
           [ -e "$RUNNER_TEMP/hyperci-test-record.stop" ] && break
           sleep 5
         done
@@ -45,8 +50,10 @@ runs:
     - name: Wait
       id: wait-b
       shell: bash
+      env:
+        SECONDS_TO_WAIT: ${{ inputs.seconds }}
       run: |
-        for _ in $(seq 24); do
+        for _ in $(seq $((SECONDS_TO_WAIT / 5))); do
           [ -e "$RUNNER_TEMP/hyperci-test-record.stop" ] && break
           sleep 5
         done
