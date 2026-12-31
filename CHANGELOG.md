@@ -3,6 +3,14 @@
 Rendered by CI and committed back at the end of a release -- do not edit by
 hand. Release notes also appear on the GitHub Releases page, one per tag.
 
+## [2.17.90](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.89...v2.17.90) (2026-12-31)
+
+### Bug Fixes
+
+* **licenses:** recognise the usual Apache-2.0 text ([370e2d1](https://github.com/hyperi-io/hyperi-ci/commit/370e2d1fd739ff8e6174012c6a3b72893304927b))
+* **licenses:** ship every licence file in our wheel ([61edff6](https://github.com/hyperi-io/hyperi-ci/commit/61edff6f4c961e640cebe09d4d62454c6a92305a))
+* **licenses:** stop when NOTICE can't be read ([7bec782](https://github.com/hyperi-io/hyperi-ci/commit/7bec782429967f5e2063f4d8e597ccbcdb02fc2c))
+
 ## [2.17.89](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.88...v2.17.89) (2026-12-31)
 
 ### Bug Fixes
