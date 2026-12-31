@@ -297,6 +297,7 @@ class TestRecord:
             proc=proc,
             read_stall=_Feed(shares),
             read_refaults=lambda: None,
+            read_available=lambda: 8 << 30,
             read_total=lambda: 16 << 30,
             record=record,
             kill=lambda _pid, _signum: None,
