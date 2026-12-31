@@ -232,9 +232,8 @@ quality:
     # clippy again on beta Rust, so the next stable's lints show early. Opt in
     # with `warn`, which it never runs above. Scheduled runs on a free runner only.
     clippy_beta: disabled
-    # Every tracked Cargo.lock resolves under `cargo metadata --locked`. Ships
-    # `warn` per the ratchet, and goes blocking once the fleet is clean.
-    cargo_lock: warn
+    # Every tracked Cargo.lock resolves under `cargo metadata --locked`.
+    cargo_lock: blocking
     # Public-API break detector for library crates, at release and under
     # `check --strict` (issue #186).
     # `warn` covers a break only: a run that reaches no verdict fails in CI

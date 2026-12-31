@@ -192,7 +192,7 @@ def repo_files(root: Path) -> tuple[list[str], str]:
 
     """
     proc = subprocess.run(
-        ["git", "-C", str(root), "ls-files"],
+        ["git", "-C", str(root), "ls-files", "-z"],
         capture_output=True,
         text=True,
         encoding="utf-8",
@@ -200,7 +200,7 @@ def repo_files(root: Path) -> tuple[list[str], str]:
         check=False,
     )
     if proc.returncode == 0:
-        found = [line for line in proc.stdout.splitlines() if line.strip()]
+        found = [name for name in proc.stdout.split("\0") if name]
         return sorted(found), "git ls-files"
 
     walked: list[str] = []

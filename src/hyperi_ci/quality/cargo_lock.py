@@ -19,21 +19,32 @@ because cargo rewrites a stale lock.
 import shutil
 from pathlib import Path
 
-from hyperi_ci.common import info, run_cmd, warn
+from hyperi_ci.common import get_exclude_dirs, info, run_cmd
 from hyperi_ci.config import CIConfig
 from hyperi_ci.deps.surfaces import repo_files
 from hyperi_ci.languages.quality_common import resolve_tool_mode
 from hyperi_ci.quality import findings as fdg
+from hyperi_ci.quality.targets import exclude_set, is_pruned
 from hyperi_ci.tools import missing_tool
 
 _TOOL = "cargo-lock"
 _STALE = "--locked was passed"
 
 
-def _lock_paths(root: Path) -> list[str]:
-    """Return every tracked ``Cargo.lock`` under ``root``, repo-relative."""
+def _lock_paths(root: Path, config: CIConfig) -> list[str]:
+    """Return every tracked ``Cargo.lock`` the config doesn't exclude, repo-relative."""
+    prune = exclude_set(get_exclude_dirs(config._raw, root=root))
     paths, _ = repo_files(root)
-    return [p for p in paths if Path(p).name == "Cargo.lock"]
+    out = []
+    for name in paths:
+        lock = root / name
+        # git lists a deleted file until the deletion is staged.
+        if lock.name != "Cargo.lock" or not lock.is_file():
+            continue
+        parents = [lock, *(p for p in lock.parents if root in p.parents)]
+        if not any(is_pruned(p, root, prune) for p in parents):
+            out.append(name)
+    return out
 
 
 def _finding(lock: str, rule: str, message: str) -> fdg.Finding:
@@ -43,14 +54,18 @@ def _finding(lock: str, rule: str, message: str) -> fdg.Finding:
     )
 
 
-def scan(root: Path) -> list[fdg.Finding]:
-    """Return a finding for each tracked ``Cargo.lock`` cargo would have to rewrite.
+def scan(root: Path, config: CIConfig) -> tuple[list[fdg.Finding], list[str]]:
+    """Check each tracked ``Cargo.lock``.
 
-    A lock that cargo cannot resolve for another reason (no network, a broken
-    manifest) is logged and left to the steps that build it.
+    Returns:
+        A finding for each one cargo would have to rewrite, and a line for each
+        one it could not resolve for another reason (no network, a broken
+        manifest).
+
     """
     out: list[fdg.Finding] = []
-    for lock in _lock_paths(root):
+    unresolved: list[str] = []
+    for lock in _lock_paths(root, config):
         manifest = root / Path(lock).parent / "Cargo.toml"
         if not manifest.is_file():
             out.append(
@@ -69,12 +84,11 @@ def scan(root: Path) -> list[fdg.Finding]:
                 "--locked",
                 "--format-version",
                 "1",
-                "--manifest-path",
-                str(manifest),
             ],
             check=False,
             capture=True,
-            cwd=root,
+            # cargo reads its config and toolchain file from the directory it runs in.
+            cwd=manifest.parent,
             # cargo asks rustc its version, and a repo's wrapper may not be up yet.
             env={"RUSTC_WRAPPER": ""},
         )
@@ -93,8 +107,8 @@ def scan(root: Path) -> list[fdg.Finding]:
             )
         else:
             first = detail.splitlines()[0] if detail else f"exit {result.returncode}"
-            warn(f"  {_TOOL}: could not resolve {lock}: {first}")
-    return out
+            unresolved.append(f"could not resolve {lock}: {first}")
+    return out, unresolved
 
 
 def run(
@@ -105,15 +119,19 @@ def run(
 ) -> int:
     """Report committed ``Cargo.lock`` files a ``--locked`` build would reject.
 
-    Returns 0 unless a blocking mode found something.
+    Returns 0 unless a blocking mode found something, or in CI could not check a
+    lock.
     """
-    mode = resolve_tool_mode("cargo_lock", config, language="rust", default="warn")
+    mode = resolve_tool_mode("cargo_lock", config, language="rust")
     if mode == "disabled":
         info(f"  {_TOOL}: disabled")
         return 0
     if shutil.which("cargo") is None:
         return missing_tool("cargo", mode, purpose=f"the {_TOOL} check")
 
-    found = scan(project_root or Path.cwd())
+    found, unresolved = scan(project_root or Path.cwd(), config)
     fdg.report(_TOOL, found, mode, sarif_path=sarif_path)
+    if unresolved:
+        unchecked = fdg.checked_nothing(_TOOL, mode, "; ".join(unresolved))
+        return max(unchecked, fdg.verdict(_TOOL, len(found), mode, "") if found else 0)
     return fdg.verdict(_TOOL, len(found), mode, "every Cargo.lock matches its manifest")
