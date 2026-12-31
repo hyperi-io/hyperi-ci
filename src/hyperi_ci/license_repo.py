@@ -23,11 +23,8 @@ from hyperi_ci.project_config import read_project_config
 
 # LICENSE-MIT and LICENSE-2.0.rst are licence files too, and license.py isn't.
 _LICENSE_FILE = re.compile(
-    r"(?i:(LICEN[CS]E|COPYING|UNLICENSE)([-_]([\w-]|\.\d)*)?(\.(md|txt|rst|adoc|html))?)"
-    # In capitals any other ending is one too, such as LICENSE.GPL.
-    r"|(LICEN[CS]E|COPYING|UNLICENSE)(-[\w-]*)?"
-    r"\.(?!([\w-]+\.)*(py|js|ts|rs|go|c|h|json|ya?ml|toml|xml|svg|png|pdf|rtf|sig|asc)$)"
-    r"[\w.-]+"
+    r"(LICEN[CS]E|COPYING|UNLICENSE)([-_]([\w-]|\.\d)*)?(\.(md|txt|rst|adoc|html))?",
+    re.IGNORECASE,
 )
 
 # Classes that are a stage of a repo's life, and take no licence yet.

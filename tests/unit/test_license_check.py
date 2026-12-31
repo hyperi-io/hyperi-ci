@@ -246,8 +246,30 @@ _FAST = "\nFast, MIT\n  Files: lib/fast.json\n  Licence: LICENSES/fast-MIT.txt\n
         ({"lib/fast.LICENSE": _THEIRS}, "\nX, MIT\n  Licence: lib/fast.LICENSE\n", []),
         # REUSE's kind has no licence in it.
         ({"lib/fast.json.license": "SPDX-License-Identifier: _THEIRS\n"}, "", []),
+        (
+            {"lib/fast/a.c": "", "lib/fast.LICENSE": _THEIRS},
+            "\nF, MIT\n  Files: lib/fast/\n",
+            [],
+        ),
+        ({"lib/fast.LICENSE": "Keep out.\n", "lib/..LICENSE": _THEIRS}, "", []),
+        ({"lib/LICENSE.MIT": _THEIRS}, "", ["note lib/LICENSE.MIT"]),
+        ({"LICENSE.csv": "a,b\n", "lib/LICENSE.JSON": "{}\n"}, "", []),
         ({"data/x/LICENSE.GPL": _GPL}, "", ["error data/x/LICENSE.GPL"]),
-        ({"data/x/COPYING": _GPL, "data/x/a.c": "x\n"}, "", ["error data/x/COPYING"]),
+        ({"LICENSE.GPL": _GPL}, "", ["error LICENSE.GPL"]),
+        ({"LICENSE.GPL": f"Copyright 2020 Jo\n{_GPL}"}, "", ["error LICENSE.GPL"]),
+        (
+            {"lib/LICENSE.GPL": "GNU Affero General Public License v3.0\n"},
+            "",
+            ["error lib/LICENSE.GPL"],
+        ),
+        ({"lib/LICENSE.GPL": "GNU LESSER GENERAL PUBLIC LICENSE\n"}, "", []),
+        # Only a licence we can read is another one to take.
+        (
+            {"lib/LICENSE.GPL": _GPL, "lib/LICENSE.MIT": ""},
+            "",
+            ["error lib/LICENSE.GPL"],
+        ),
+        ({"data/x/COPYING": _GPL}, "", ["error data/x/COPYING", "note data/x/COPYING"]),
         ({"lib/fast.LICENSE": _GPL}, "", ["error lib/fast.LICENSE"]),
         ({"tests/x/LICENSE.GPL": _GPL}, "", []),
         # Either one will do, so taking the other is fine.
@@ -266,15 +288,16 @@ def test_a_licence_for_one_file_and_a_copyleft_one(make, files, notice, found):
     assert sorted(f"{f.level} {f.path}" for f in said) == found
 
 
-def test_a_licence_a_branch_copies_into_the_root_stays(make, monkeypatch):
-    theirs = {"COPYING": MIT, "NOTICE": f"{_OWNER}\n\nFast, MIT\n  Files: COPYING\n"}
+@pytest.mark.parametrize("notice", ["\nFast, MIT\n  Files: COPYING\n", ""])
+def test_a_licence_a_branch_copies_into_the_root_stays(make, monkeypatch, notice):
+    theirs = {"COPYING": _THEIRS, "NOTICE": f"{_OWNER}\n{notice}"}
     files = {k: v for k, v in APACHE_REPO.items() if k != "LICENSE"}
     root = make({**files, "LICENSE.md": APACHE_REPO["LICENSE"], **theirs})
     main = Published({"LICENSE": APACHE_REPO["LICENSE"]})
     monkeypatch.setattr(license_check, "published", lambda _root: main)
     report, _ = align(root, fetch=_template)
-    assert report.exit_code == 0, report
-    assert (root / "COPYING").read_text(encoding="utf-8") == MIT
+    assert _errors(report) == ([] if notice else [("license-file", "COPYING")])
+    assert (root / "COPYING").read_text(encoding="utf-8") == _THEIRS
     assert (root / "LICENSE").is_file() and not (root / "LICENSE.md").exists()
 
 

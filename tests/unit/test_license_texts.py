@@ -88,7 +88,13 @@ def test_a_text_is_recognised_over_its_look_alikes(name):
         # Older copies word the appendix their own way, and some leave it out.
         (APACHE.replace("[", "{").replace("]", "}"), "Apache-2.0"),
         (APACHE.partition("APPENDIX")[0], "Apache-2.0"),
+        (
+            APACHE.replace("[yyyy] [name of copyright owner]", "2015 IBM Corp."),
+            "Apache-2.0",
+        ),
         (f"{APACHE}\nYou may not sell it.\n", None),
+        (APACHE.replace("You may obtain", "You may not sell it. You may obtain"), None),
+        (f"No commercial use under this license.\n{APACHE}", None),
         (
             APACHE.replace("END OF TERMS", "10. You may not sell it.\nEND OF TERMS"),
             None,

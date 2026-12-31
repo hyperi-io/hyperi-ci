@@ -37,22 +37,21 @@ _HOLDER = re.compile(
 )
 # A licence's own title, and the line many projects put under the copyright.
 _TITLE_LINE = re.compile(
-    r"\W*(?:the )?[\w .-]{0,40}licen[cs]e\W*(?:\([\w .-]+\)\W*)?|"
-    r"\W*all rights reserved\W*",
-    re.IGNORECASE,
+    r"\W*(?:[Tt]he )?(?:(?:[A-Z0-9][\w.-]*|zlib) ){0,6}(?:Licen[cs]e|LICEN[CS]E)\W*"
+    r"(?:\([\w .-]+\)\W*)?|\W*(?i:all rights reserved)\W*"
 )
 _LINE_CHARS = 500
-# How to apply Apache-2.0 comes after its terms, and older copies word it their way.
-_APPENDIX = re.compile(
-    r"(?<=END OF TERMS AND CONDITIONS)\s+APPENDIX: How to apply the Apache License"
-    r".{0,1600}?limitations\s+under\s+the\s+License\.",
-    re.DOTALL,
-)
+_APACHE_END = "END OF TERMS AND CONDITIONS"
 _COPYLEFT = re.compile(
-    r"\W*(?:the )?(GNU (?:AFFERO )?GENERAL PUBLIC LICENSE|Server Side Public License)\W*",
+    r"\W*(?:the )?(GNU (?:AFFERO )?GENERAL PUBLIC LICENSE|Server Side Public License)"
+    r"\W*(?:\w*PL\W*)?(?:v(?:ersion)?\W*\d.*)?",
     re.IGNORECASE,
 )
-_FOR_ONE = re.compile(r"(.+)\.(?:LICEN[CS]E|COPYING)(?:\.(?:md|txt))?", re.IGNORECASE)
+_FOR_ONE = re.compile(
+    r"(.*[^.])\.(?:LICEN[CS]E|COPYING)(?:\.(?:md|txt))?", re.IGNORECASE
+)
+# By its capitals, because license.svg and licence.py aren't one.
+_ANY_ENDING = re.compile(r"(?:LICEN[CS]E|COPYING|UNLICENSE)[.-][\w.-]+")
 _PLACEHOLDER = re.compile(
     r"<(?:year|copyright holders?|owner)>|\[(?:year|yyyy|fullname|name of copyright owner)\]",
     re.IGNORECASE,
@@ -75,6 +74,10 @@ _RESEMBLES = 0.7
 
 # Where a changed file says so.
 _TOP_LINES = 30
+
+# Where a licence has its title, after a copyright line or two.
+_OPENS = 2000
+_TITLE_LINES = 8
 
 
 class TextError(ValueError):
@@ -189,11 +192,9 @@ def recognise_text(text: str) -> str | None:
 
 def copyleft(text: str) -> str:
     """Return the title of the GPL, AGPL or SSPL a text opens with, else ""."""
-    for line in text[:_LINE_CHARS].splitlines():
-        if line.strip():
-            title = _COPYLEFT.fullmatch(line)
-            return title[1] if title else ""
-    return ""
+    lines = [line for line in text[:_OPENS].splitlines() if line.strip()]
+    titles = (_COPYLEFT.fullmatch(line) for line in lines[:_TITLE_LINES])
+    return next((title[1] for title in titles if title), "")
 
 
 def covers(file_name: str) -> str:
@@ -202,12 +203,18 @@ def covers(file_name: str) -> str:
     return found[1] if found else ""
 
 
+def may_be_licence(file_name: str) -> bool:
+    """Return True for a name such as LICENSE.GPL, whose text has to say what it is."""
+    return _ANY_ENDING.fullmatch(file_name) is not None
+
+
 def _holder_line(line: str) -> bool:
     return len(line) <= _LINE_CHARS and _HOLDER.match(line) is not None
 
 
 def _terms(text: str) -> str:
-    lines = _APPENDIX.sub("", text, count=1).splitlines()
+    text, end, rest = text.partition(_APACHE_END)
+    lines = text.splitlines()
     # Only above the terms: a wrapped term can look like either kind of line.
     above = itertools.takewhile(
         lambda line: (
@@ -217,7 +224,21 @@ def _terms(text: str) -> str:
         ),
         lines,
     )
-    return text_hash("\n".join(lines[len(list(above)) :]), ())
+    kept = "\n".join(lines[len(list(above)) :])
+    # Copies fill in the appendix, change its brackets or leave it out.
+    known = not end or _appendix(rest) in ([], _appendix(_apache_rest()))
+    return text_hash(kept if known else f"{kept}\n{rest}", ())
+
+
+def _appendix(rest: str) -> list[str]:
+    """Return the words after Apache-2.0's terms, its copyright line set aside."""
+    return re.findall(
+        r"\w+", "\n".join(x for x in rest.splitlines() if not _holder_line(x))
+    )
+
+
+def _apache_rest() -> str:
+    return (spdx_text("Apache-2.0") or "").partition(_APACHE_END)[2]
 
 
 @functools.cache

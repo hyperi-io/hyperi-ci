@@ -146,10 +146,10 @@ def add_component(
         path = confine(name, root, key="its folder")
         if not path.is_file() or (old := path.read_bytes()) == body.encode("utf-8"):
             continue
-        if name == NOTICE and only_gains(old.decode("utf-8"), body):
-            continue
         # A write would go through a link to a file git knows by another name.
         linked = path != root.resolve() / name
+        if not linked and name == NOTICE and only_gains(old.decode("utf-8"), body):
+            continue
         if linked or uncommitted(root, name):
             why = "is a link" if linked else "has changes no commit has"
             raise NothingWrittenError(f"nothing is written here: {name} {why}")

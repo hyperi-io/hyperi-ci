@@ -147,10 +147,7 @@ def test_the_licence_comes_from_the_default_branch(repo, github, monkeypatch):
         (["LICENSE.rst", "Licence.txt"], ["LICENSE.rst", "Licence.txt"]),
         (["LICENSE-MITRE.txt", "LICENSE-APACHE-2.0"],
          ["LICENSE-APACHE-2.0", "LICENSE-MITRE.txt"]),
-        (["LICENSE.GPL", "COPYING.LESSER", "LICENSE.yaml-test-suite", "LICENSE-APACHE.old"],
-         ["COPYING.LESSER", "LICENSE-APACHE.old", "LICENSE.GPL", "LICENSE.yaml-test-suite"]),
         (["license.py", "licence_files.py", "LICENSES", "licensing.md"], []),
-        (["LICENSE.json", "LICENSE.tar.py", "license.svg", "licence.rtf", "LICENSE."], []),
     ],
 )  # fmt: skip
 def test_which_root_files_hold_a_licence(names, found):
