@@ -16,10 +16,12 @@ import re
 import tomllib
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import Any
 
 import tomlkit
+import yaml
 
 MANIFESTS = ("Cargo.toml", "pyproject.toml", "package.json")
 
@@ -29,7 +31,12 @@ _HEADER_LINES = 40
 _LINE_CHARS = 500
 
 _OURS = re.compile(r"copyright.*HYPERI PTY LIMITED", re.IGNORECASE)
-_COPYRIGHT = re.compile(r"\bcopyright\b.*(\d{4}|\(c\))", re.IGNORECASE)
+# A line that opens with a notice needs no year: `Copyright The Fast Authors`.
+_COPYRIGHT = re.compile(
+    r"\bcopyright\b.*(\d{4}|\(c\))"
+    r"|^\W*(SPDX-FileCopyrightText:|copyright\s+[^\W\d]|\u00a9|\(c\)\s*\d{4})",
+    re.IGNORECASE,
+)
 _FORMER_NAME = re.compile(r"copyright.*HYPERSEC", re.IGNORECASE)
 # The value is one id or a whole expression, and the rest of the line stays.
 _LICENSE_LINE = re.compile(
@@ -38,6 +45,9 @@ _LICENSE_LINE = re.compile(
 )
 # The right edge of a boxed header, or an aligned comment close.
 _EDGE = re.compile(r"\s{2,}([*#|/]+|-->)\s*")
+
+_LICENSING = re.compile(r"^licensing:[ \t]*(#.*)?\r?\n", re.MULTILINE)
+_MOVES = re.compile(r"^  moves:[ \t]*(\[\][ \t]*)?(#.*)?\r?\n", re.MULTILINE)
 
 # A value that points at the LICENSE file can't disagree with it.
 _FILE = "file:"
@@ -157,6 +167,21 @@ def manifest_values(name: str, text: str) -> list[str | None]:
     return [_value(table) for table in _tables(name, tomlkit.parse(text))]
 
 
+def identity(name: str, text: str) -> dict[str, Any]:
+    """Return the parts of a manifest's package that say whose it is."""
+    if name == "package.json":
+        document = json.loads(text)
+        package = document if isinstance(document, dict) else {}
+    else:
+        table = "package" if name == "Cargo.toml" else "project"
+        package = tomllib.loads(text).get(table, {})
+    says = {"name", "author", "authors", "maintainers", "homepage", "repository"}
+    says |= {"urls", "version", "edition", "license", "description"}
+    return {
+        key: value for key, value in package.items() if key in says - {"description"}
+    }
+
+
 def agrees(value: str, spellings: Collection[str]) -> bool:
     """Return True for a manifest value that names one of ``spellings`` or LICENSE."""
     pointed = value.startswith(_FILE) and Path(value[len(_FILE) :]).name == "LICENSE"
@@ -266,6 +291,33 @@ def set_license_files(text: str, files: Sequence[str], missing: Sequence[str]) -
     return new if same else wanted
 
 
+def drop_license_files(text: str, gone: Collection[str], kept: Collection[str]) -> str:
+    """Return a pyproject.toml whose ``license-files`` still match a file each.
+
+    PEP 639 fails a build on an entry that matches none.
+
+    Args:
+        text: The current pyproject.toml.
+        gone: The files beside it that go.
+        kept: The ones that stay.
+
+    """
+    document = tomlkit.parse(text)
+    table: Any = document.get("project")
+    listed = table.get("license-files") if table is not None else None
+    if not isinstance(listed, list):
+        return text
+    stale = [
+        i
+        for i, x in enumerate(listed)
+        if any(fnmatchcase(name, str(x)) for name in gone)
+        and not any(fnmatchcase(name, str(x)) for name in kept)
+    ]
+    for index in reversed(stale):
+        del listed[index]
+    return tomlkit.dumps(document) if stale else text
+
+
 def drop_license_classifiers(text: str) -> str:
     """Return a pyproject.toml without ``License ::`` classifiers.
 
@@ -342,6 +394,55 @@ def unpublish(member: str) -> str:
         return member
     package["publish"] = False
     return tomlkit.dumps(document)
+
+
+def drop_from_deny(text: str, ids: Collection[str]) -> str:
+    """Return a deny.toml that no longer allows ``ids``."""
+    document = tomlkit.parse(text)
+    allowed: Any = document.get("licenses", {}).get("allow", [])
+    stale = [i for i, x in enumerate(allowed) if str(x) in ids]
+    for index in reversed(stale):
+        del allowed[index]
+    return tomlkit.dumps(document) if stale else text
+
+
+def with_move(config: str, move: Mapping[str, str]) -> str:
+    """Return a ``.hyperi-ci.yaml`` with ``move`` first under ``licensing.moves``.
+
+    PyYAML would drop every comment on a rewrite, so it's inserted as text.
+
+    Raises:
+        ValueError: The file's layout has no place this can put it.
+
+    """
+    lines = [f"{key}: {json.dumps(value)}" for key, value in move.items()]
+    item = "".join(f"    {'- ' if not i else '  '}{x}\n" for i, x in enumerate(lines))
+    before = yaml.safe_load(config) or {}
+    licensing = before.get("licensing") or {}
+    listed = licensing.get("moves") if isinstance(licensing, Mapping) else 0
+    if not isinstance(listed or [], list) or listed == 0:
+        raise ValueError("the config's `licensing` isn't a block with a list of moves")
+    listed = listed or []
+    wanted = {**before, "licensing": {**licensing, "moves": [dict(move), *listed]}}
+    body = config if not config or config.endswith("\n") else f"{config}\n"
+    if "moves" in licensing:
+        new = _MOVES.sub(
+            lambda m: (m[0] if listed else "  moves:\n") + item, body, count=1
+        )
+    elif "licensing" in before:
+        new = _LICENSING.sub(lambda m: f"{m[0]}  moves:\n{item}", body, count=1)
+    else:
+        new = f"{body}\nlicensing:\n  moves:\n{item}"
+    try:
+        same = yaml.safe_load(new) == wanted
+    except yaml.YAMLError:
+        same = False
+    if not same:
+        raise ValueError(
+            "the config's `licensing` has no place for a record, so write it as a "
+            "plain block with two-space indents first"
+        )
+    return new
 
 
 def allow_in_deny(text: str, allow: str | None, *, private: bool) -> str:

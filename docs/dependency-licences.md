@@ -117,7 +117,23 @@ A header or manifest changes only from a licence we have used ourselves (`own` i
 
 A folder with a LICENSE of its own is a copied-in component, and nothing in it changes. Nor does any path on a NOTICE entry's `Files:` line. It gets a NOTICE entry when that LICENSE is a known text word for word. `add` names a text the same way, and any other needs `--license`.
 
-`check` lists an `x.LICENSE` as an error until NOTICE says what it's for, and a GPL, AGPL or SSPL text as an error unless another licence sits beside it. In a private internal repo both are notes.
+`check` lists an `x.LICENSE` as an error until NOTICE says what it's for, and a GPL, AGPL or SSPL text as an error unless another licence sits beside it. In a private internal repo both are notes. Where a repo's LICENSE is a known licence with some words changed, `check` prints each place that differs, and a person decides.
+
+### Moving a repo to another licence
+
+`hyperi-ci licenses change` moves repos to another licence, or gives them their first. It's a person's decision, so nothing else in hyperi-ci runs it.
+
+```bash
+hyperi-ci licenses change --from BUSL-1.1 --to Apache-2.0 --class general-oss ../one ../two
+```
+
+- `--from` is the licence `check` prints, or `none`. An unknown text goes by its whole `unknown:<hash>`.
+- Every repo is checked before any is written. One that has another licence, has uncommitted changes, is a fork or a shallow clone, names another holder, has licence files its default branch doesn't, or can't have that licence in that class stops them all. A failure part way puts back every file written, in every repo.
+- It runs only from a released hyperi-ci, and at a terminal it asks you to type each repo's name and the licence.
+- It writes LICENSE, takes out the old licence's files, sets the class, and then does what `align` does. An edited copy in a folder stays, and the files the new licence comes with get its words.
+- Leaving an open licence, a nested package with a LICENSE of its own keeps it, and the output names it. One with none stops the move unless its manifest names us or takes a value from the workspace.
+- It prints what can't be undone, such as the versions already released under the old licence.
+- It records the move under `licensing.moves` in `.hyperi-ci.yaml`, which is how `check` accepts the branch before it merges. Only the newest record counts, for that one move in that one repo. A repo with no `.hyperi-ci.yaml` exits 3 until the branch merges.
 
 `hyperi-ci licenses outbound [--json]` prints the licence the repo's class ships under, with its template repo and manifest values. It reads the repo's files alone, so a repo with no class in them reads as `internal`.
 

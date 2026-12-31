@@ -19,7 +19,7 @@ New commands keep these short flags: -n is only ever --dry-run, -C is only ever
 import json
 import os
 import sys
-from importlib.metadata import distribution
+from importlib.metadata import PackageNotFoundError, distribution
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated
 
@@ -2420,6 +2420,68 @@ def licenses_align_cmd(project_dir: ProjectDirOpt = None) -> None:
         typer.echo(f"wrote {path}")
     _print_license_report(report)
     raise typer.Exit(report.exit_code)
+
+
+@licenses_app.command(name="change")
+def licenses_change_cmd(
+    repos: Annotated[list[Path], typer.Argument(help="The checkouts to move")],
+    was: Annotated[
+        str,
+        typer.Option(
+            "--from", help="The licence they have, as `check` prints it, or none"
+        ),
+    ],
+    to: Annotated[str, typer.Option("--to", help="The licence they get")],
+    class_name: Annotated[
+        str, typer.Option("--class", help="The class they end up with")
+    ],
+) -> None:
+    """Move repos to another licence, or give them their first. A person decides.
+
+    Every repo is checked before any is written, and one that isn't as you said
+    stops them all.
+    """
+    from hyperi_ci import license_change
+    from hyperi_ci.license_repo import RepoReadError
+
+    # An edited copy could answer differently from the released one.
+    try:
+        released = not distribution("hyperi-ci").read_text("direct_url.json")
+    except PackageNotFoundError:
+        released = False
+    if not released:
+        typer.echo("licenses change runs only from a released hyperi-ci", err=True)
+        raise typer.Exit(2)
+    roots = [path.resolve() for path in repos]
+    for root in roots:
+        # A mistyped path inside another checkout would move that one.
+        if not (root / ".git").exists():
+            typer.echo(f"{root} isn't the top of a checkout", err=True)
+            raise typer.Exit(2)
+    if sys.stdin.isatty():
+        for root in roots:
+            typed = typer.prompt(f"To move {root.name}, type `{root.name} {to}`")
+            if typed.strip() != f"{root.name} {to}":
+                typer.echo("that isn't it, so nothing is written", err=True)
+                raise typer.Exit(2)
+    try:
+        moved = license_change.change(roots, was=was, to=to, class_name=class_name)
+    except (ValueError, OSError, RepoReadError) as exc:
+        for line in (str(exc), *getattr(exc, "__notes__", ())):
+            typer.echo(line, err=True)
+        raise typer.Exit(2) from exc
+    worst = 0
+    for item in moved:
+        typer.echo(f"{item.repo}:")
+        for line in item.said:
+            typer.echo(f"  {line}")
+        for path in item.written:
+            done = "wrote" if (item.root / path).exists() else "removed"
+            typer.echo(f"  {done} {path}")
+        if item.report is not None:
+            _print_license_report(item.report)
+            worst = max(worst, item.report.exit_code)
+    raise typer.Exit(worst)
 
 
 @licenses_app.command(name="add")

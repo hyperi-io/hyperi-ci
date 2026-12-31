@@ -62,6 +62,8 @@ classification: ""
 # so `licenses check` exits 3 on a change here.
 licensing:
   license: ""
+  # What `licenses change` did, newest first. Never written by hand.
+  moves: []
 
 # Runner selection is NOT configured here. The reusable workflows read it from
 # the HYPERCI_RUNNERS org variable (docs/runtime/runners.md). A `runners:` block

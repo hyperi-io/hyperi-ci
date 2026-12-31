@@ -311,6 +311,29 @@ def test_a_licence_for_one_file_and_a_copyleft_one(make, files, notice, found):
     assert sorted(f"{f.level} {f.path}" for f in said) == found
 
 
+@pytest.mark.parametrize(
+    ("old", "new", "said"),
+    [
+        (
+            "Accepting Warranty",
+            "Taking Warranty",
+            [
+                "reads like Apache-2.0, with other words in 1 place",
+                'has "9. Taking Warranty", and Apache-2.0 has "9. Accepting Warranty"',
+            ],
+        ),
+        ("work of authorship,", "work of authorship", ["and other punctuation"]),
+    ],
+)
+def test_an_unknown_text_says_where_it_differs(make, old, new, said):
+    text = APACHE_REPO["LICENSE"].replace(old, new, 1)
+    assert text != APACHE_REPO["LICENSE"]
+    report = inspect(make({**APACHE_REPO, "LICENSE": text}))
+    found = [f.text for f in report.findings if f.rule == "text"]
+    assert report.exit_code == 3 and len(found) == len(said)
+    assert all(x in y for x, y in zip(said, found, strict=True))
+
+
 @pytest.mark.parametrize("notice", ["\nFast, MIT\n  Licence: COPYING\n", ""])
 @pytest.mark.parametrize(
     "theirs",
