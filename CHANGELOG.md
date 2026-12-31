@@ -3,6 +3,12 @@
 Rendered by CI and committed back at the end of a release -- do not edit by
 hand. Release notes also appear on the GitHub Releases page, one per tag.
 
+## [2.17.94](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.93...v2.17.94) (2026-12-31)
+
+### Bug Fixes
+
+* **memory-watch:** name the machine at the top of the test record ([2e4a01f](https://github.com/hyperi-io/hyperi-ci/commit/2e4a01f65f7a181f44c79d0b5525948e3d90869c))
+
 ## [2.17.93](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.92...v2.17.93) (2026-12-31)
 
 ### Bug Fixes
