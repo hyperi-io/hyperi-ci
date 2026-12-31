@@ -96,7 +96,7 @@ Three commands bring a repo's licence files to the standard, and none of them ch
 - A text is known by a hash of its words and punctuation, so layout doesn't matter and one changed word does. The published licence matchers we tried still call Apache-2.0 with its warranty clause cut out "Apache-2.0".
 - A text `align` fetches must have a hash the policy lists, checked before the first write.
 - `align` writes nothing while a licence text it would replace has uncommitted changes, and names each file. Commit it or put it back first.
-- A fork, a spike, a repo with no class and a LICENSE in another holder's name alone are reported, and `align` writes nothing. `add` works in any repo. A repo is a fork when its files or the org property say so.
+- A fork, a spike, a repo with no class and a LICENSE in another holder's name alone are reported, and `align` writes nothing. `add` writes nothing in the first three either, because a fork keeps its upstream's files, and exits 1. A repo is a fork when its files or the org property say so.
 
 ### What it checks
 

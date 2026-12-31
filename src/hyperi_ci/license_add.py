@@ -12,6 +12,9 @@ from pathlib import Path
 
 from hyperi_ci.common import curl_read
 from hyperi_ci.description_source import remote_slug
+from hyperi_ci.license_check import only_reported
+from hyperi_ci.license_repo import declared_class
+from hyperi_ci.license_rules import load_rules
 from hyperi_ci.license_texts import (
     FOLDER,
     NOTICE,
@@ -25,6 +28,10 @@ from hyperi_ci.license_texts import (
 )
 from hyperi_ci.quality.dep_licenses import Mode, Verdict, judge, load_policy
 from hyperi_ci.repo_path import confine
+
+
+class NothingWrittenError(ValueError):
+    """The repo's class is one that is checked and never written."""
 
 
 def _decoded(body: bytes) -> str:
@@ -71,10 +78,16 @@ def add_component(
         The paths written, and what is left to do by hand.
 
     Raises:
+        NothingWrittenError: The repo is a fork, a spike or has no class.
         TextError: A text can't be read or recognised, or we can't ship it.
         RepoPathError: A copied file is outside the repo.
+        RepoReadError: The repo's class could not be read.
 
     """
+    slug = remote_slug(root) or ""
+    declared = declared_class(root, slug)
+    if why := only_reported(slug or root.name, declared, load_rules()):
+        raise NothingWrittenError(f"nothing is written here: {why}")
     text = _text(text_from)
     licence = component.licence or exact_licence(text)
     if licence is None:
@@ -100,7 +113,7 @@ def add_component(
         text,
         # read_text would turn CRLF into LF.
         ours.read_bytes().decode("utf-8") if ours.is_file() else None,
-        repo=(remote_slug(root) or root.resolve().name).rsplit("/", 1)[-1],
+        repo=(slug or root.resolve().name).rsplit("/", 1)[-1],
         year=datetime.now(UTC).year,
     )
     (root / FOLDER).mkdir(exist_ok=True)

@@ -179,6 +179,8 @@ def add(tmp_path):
     """Return a function that runs ``licenses add`` in a folder with a copied file."""
     (tmp_path / "src").mkdir()
     (tmp_path / "src/fast.py").write_text("x = 1\n", encoding="utf-8")
+    marker = tmp_path / ".hyperi-classification"
+    marker.write_text("product\n", encoding="utf-8")
     text = tmp_path / "text"
 
     def _add(body, *args):

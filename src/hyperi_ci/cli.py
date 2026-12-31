@@ -2448,14 +2448,18 @@ def licenses_add_cmd(
     project_dir: ProjectDirOpt = None,
 ) -> None:
     """Add a third-party component's licence text and its NOTICE entry."""
-    from hyperi_ci.license_add import add_component
+    from hyperi_ci.license_add import NothingWrittenError, add_component
+    from hyperi_ci.license_repo import RepoReadError
     from hyperi_ci.license_texts import Component
 
     root = checkout_root(Path(project_dir) if project_dir else None)
     copied = Component(component, licence, files or (), version, source, modified)
     try:
         written, notes = add_component(root, copied, text_from, notice_from)
-    except (ValueError, OSError) as exc:
+    except NothingWrittenError as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(1) from exc
+    except (ValueError, OSError, RepoReadError) as exc:
         typer.echo(str(exc), err=True)
         raise typer.Exit(2) from exc
     for path in written:

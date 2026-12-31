@@ -183,6 +183,38 @@ def test_an_edited_license_goes_back_to_the_one_given_out(make, edit, monkeypatc
     assert (root / "LICENSE").read_text(encoding="utf-8") == APACHE
 
 
+_PARTS = MIT.split("\n\n")
+
+
+@pytest.mark.parametrize(
+    "edited",
+    [
+        "\n\n".join(_PARTS[:-1]) + "\n",
+        "\n\n".join([*_PARTS[:-2], _PARTS[-1].rstrip(), _PARTS[-2]]) + "\n",
+    ],
+    ids=["a paragraph gone", "two paragraphs swapped"],
+)
+def test_text_taken_out_of_a_license_is_an_edit_too(make, edited):
+    root = make({**OSS, "LICENSE": MIT})
+    _write(root, {"LICENSE": edited})
+    report, written = align(root, fetch=_template)
+    assert (_errors(report), written) == ([("uncommitted", "LICENSE")], [])
+    assert (root / "LICENSE").read_text(encoding="utf-8") == edited
+
+
+@pytest.mark.parametrize("marker", ["fork", "spike", ""])
+def test_add_writes_nothing_where_align_only_reports(make, tmp_path, marker):
+    config = f"classification: {marker}\n" if marker else "x: 1\n"
+    root = make({".hyperi-ci.yaml": config, "a.py": "x\n"})
+    before = _tree(root)
+    (tmp_path / "text").write_text(MIT, encoding="utf-8")
+    options = ["--from", str(tmp_path / "text"), "--files", str(root / "a.py")]
+    command = ["licenses", "add", "fast", *options, "--project-dir", str(root)]
+    result = CliRunner().invoke(app, command)
+    assert result.exit_code == 1 and "nothing is written here" in result.output
+    assert _tree(root) == before
+
+
 def test_what_add_wrote_never_stops_align(make, tmp_path):
     root = make({**APACHE_REPO, "a.py": "x\n", "README.md": "x\n"})
     text = tmp_path / "text"

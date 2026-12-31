@@ -817,19 +817,26 @@ def _holder_is_another(text: str, rules: Rules) -> bool:
     return recognise(kept, rules.policy) is not None
 
 
-def _reported(
-    report: Report, declared: DeclaredClass, rules: Rules, given: Published
-) -> str:
-    """Return why a repo is only reported, "" when it can be aligned."""
+def only_reported(repo: str, declared: DeclaredClass, rules: Rules) -> str:
+    """Return why nothing is written in a repo, whatever its licence, "" when it can be."""
     if not declared.name:
         return "it declares no classification, so there is no licence to check"
-    if report.repo.casefold() in {name.casefold() for name in rules.reported_repos}:
+    if repo.casefold() in {name.casefold() for name in rules.reported_repos}:
         return "its LICENSE files are the templates"
     # The org property holds even where a branch edits the repo's own marker.
     if "fork" in (declared.name, declared.org):
         return "a fork keeps its upstream's licence"
     if declared.name in rules.reported_classes:
         return f"a {declared.name} takes no licence yet"
+    return ""
+
+
+def _reported(
+    report: Report, declared: DeclaredClass, rules: Rules, given: Published
+) -> str:
+    """Return why a repo is only reported, "" when it can be aligned."""
+    if why := only_reported(report.repo, declared, rules):
+        return why
     if report.has in ("", *rules.licenses):
         return ""
     if all(_holder_is_another(text, rules) for text in given.texts.values()):
@@ -944,8 +951,8 @@ def _uncommitted(root: Path) -> set[str]:
 def _would_lose(root: Path, report: Report, rules: Rules) -> list[str]:
     """Return each licence file whose uncommitted text a fix would lose.
 
-    A NOTICE only gains lines, and a header or manifest changes one, so neither
-    loses anything.
+    A fix that only adds lines to a NOTICE loses nothing. In any other text a
+    missing or moved line is somebody's edit too.
     """
     companions = {name for one in rules.licenses.values() for name in one.files}
     # A dangling link has no text to lose.
@@ -960,8 +967,10 @@ def _would_lose(root: Path, report: Report, rules: Rules) -> list[str]:
         ):
             continue
         old = _read(root / name)
-        kept = set() if isinstance(new, Template) else set(new.splitlines())
-        if old is not None and not set(old.splitlines()) <= kept:
+        adds = isinstance(new, str) and base == NOTICE
+        if old is not None and not (
+            adds and set(old.splitlines()) <= set(str(new).splitlines())
+        ):
             lost.append(name)
     return sorted(set(lost) & _uncommitted(root)) if lost else []
 
