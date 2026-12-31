@@ -1,0 +1,448 @@
+# Project:   HyperI CI
+# File:      src/hyperi_ci/license_texts.py
+# Purpose:   Check and add the third-party texts in LICENSES/ and their NOTICE
+#
+# License:   BUSL-1.1 - HYPERI PTY LIMITED
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+"""Check and add the third-party texts in LICENSES/ and their NOTICE entries.
+
+The layout is hyperi-io/licensing's LAYOUT.md: ``LICENSES/<component>-<id>.txt``
+and ``LICENSES/<component>-NOTICE``, each named in the root NOTICE.
+"""
+
+import functools
+import re
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass
+from fnmatch import fnmatch
+from pathlib import PurePosixPath
+
+from packaging.licenses import InvalidLicenseExpression, canonicalize_license_expression
+
+from hyperi_ci.license_move import text_hash
+from hyperi_ci.license_repo import license_names
+from hyperi_ci.license_rules import spdx_ids, spdx_text
+
+FOLDER = "LICENSES"
+_TITLE = "Third-party components"
+NOTICE = "NOTICE"
+OWNER = "HYPERI PTY LIMITED"
+
+# The copyright line is part of what these licences make us keep.
+NEEDS_HOLDER = frozenset({"MIT", "ISC", "BSD-2-Clause", "BSD-3-Clause", "BSD-4-Clause"})
+_HOLDER = re.compile(
+    r"\W*(?:.{0,40}\s)?(?:copyright|\(c\)|\u00a9)\s*(?!notice|holder|owner)\S",
+    re.IGNORECASE,
+)
+# A licence's own title, and the line many projects put under the copyright.
+_TITLE_LINE = re.compile(
+    r"\W*(?:the )?[\w .-]{0,40}licen[cs]e\W*(?:\([\w .-]+\)\W*)?|"
+    r"\W*all rights reserved\W*",
+    re.IGNORECASE,
+)
+_LINE_CHARS = 500
+_PLACEHOLDER = re.compile(
+    r"<(?:year|copyright holders?|owner)>|\[(?:year|yyyy|fullname|name of copyright owner)\]",
+    re.IGNORECASE,
+)
+_WORD = re.compile(r"[a-z]{3,}")
+# Not the middle of a URL or of a longer path.
+_NAMED_PATH = re.compile(
+    rf"(?<![\w./:-])(?:\./)?((?:{FOLDER}|third_party)/[^\s,;:()'\"`<>]+)"
+)
+# zlib's own terms say "altered source versions must be plainly marked".
+_SAYS_CHANGED = re.compile(
+    r"\b(modified|changed|adapted|altered(?! source versions))\b", re.IGNORECASE
+)
+_LABELS = ("Files", "Licence", "Notice")
+
+# Upstream's own wording is what we must ship, so a text only has to resemble
+# the licence it's named for.
+_RESEMBLES = 0.7
+
+# Where a changed file says so.
+_TOP_LINES = 30
+
+
+class TextError(ValueError):
+    """A third-party text can't be added as asked."""
+
+
+@dataclass(frozen=True, slots=True)
+class Component:
+    """One component to add.
+
+    Attributes:
+        name: Its name, as the file names and NOTICE carry it.
+        licence: The SPDX id of its text.
+        files: The copied files and folders, none for a part we ship and don't copy.
+        version: The version copied, "" when it has none.
+        source: Where it comes from, "" when unknown.
+        modified: We changed the copied files.
+        notice: The NOTICE it ships, "" when it ships none.
+
+    """
+
+    name: str
+    licence: str
+    files: Sequence[str] = ()
+    version: str = ""
+    source: str = ""
+    modified: bool = False
+    notice: str = ""
+
+
+def licence_id(file_name: str) -> str | None:
+    """Return the SPDX id a ``<component>-<id>.txt`` name ends with, else None.
+
+    Both halves can hold hyphens, so it's the longest ending that is an id.
+    """
+    stem, dot, extension = file_name.rpartition(".")
+    if not dot or extension != "txt":
+        return None
+    parts = stem.split("-")
+    for start in range(1, len(parts)):
+        name = "-".join(parts[start:]).replace("-WITH-", " WITH ")
+        try:
+            return canonicalize_license_expression(name)
+        except InvalidLicenseExpression:
+            continue
+    return None
+
+
+def is_text_name(file_name: str) -> bool:
+    """Return True for a file named as a licence, or by the SPDX id it's the text of."""
+    if license_names([file_name]):
+        return True
+    try:
+        canonicalize_license_expression(file_name.removesuffix(".txt"))
+    except InvalidLicenseExpression:
+        return False
+    return True
+
+
+def _words(text: str) -> set[str]:
+    return set(_WORD.findall(text.casefold()))
+
+
+def _resembles(text: str, licence: str) -> bool | None:
+    reference = spdx_text(licence)
+    if reference is None:
+        return None
+    wanted = _words(reference)
+    return len(wanted & _words(text)) / len(wanted) >= _RESEMBLES
+
+
+def text_problem(file_name: str, text: str) -> str:
+    """Return what is wrong with one LICENSES file, "" when nothing is."""
+    if not text.strip():
+        return "is empty"
+    if file_name.endswith(f"-{NOTICE}"):
+        return ""
+    if licence_id(file_name) is None:
+        return "is not named <component>-<SPDX id>.txt or <component>-NOTICE"
+    if _PLACEHOLDER.search(text) and licence_id(file_name) in NEEDS_HOLDER:
+        return "still has the template's placeholder for the copyright holder"
+    return ""
+
+
+def text_note(file_name: str, text: str) -> str:
+    """Return what is worth a look in a LICENSES file its release may really ship.
+
+    setuptools' MIT text names no holder, and some projects ship Apache-2.0's
+    short notice as their whole LICENSE.
+    """
+    licence = licence_id(file_name)
+    if licence is None or file_name.endswith(f"-{NOTICE}"):
+        return ""
+    if _resembles(text, licence) is False:
+        return f"is not the full {licence} text, so check its release ships it so"
+    if licence in NEEDS_HOLDER and not any(map(_holder_line, text.splitlines())):
+        return "names no copyright holder, so check its release names none"
+    reads = recognise_text(text)
+    return f"reads as {reads}, not {licence}" if reads not in (None, licence) else ""
+
+
+def recognise_text(text: str) -> str | None:
+    """Return the licence whose SPDX text ``text`` reads most like, None for none."""
+    have = _words(text)
+    scored = []
+    for name in spdx_ids():
+        wanted = _words(spdx_text(name) or "")
+        scored.append((len(have & wanted) / len(have | wanted or {""}), name))
+    score, best = max(scored, default=(0.0, ""))
+    return best if score >= _RESEMBLES else None
+
+
+def _holder_line(line: str) -> bool:
+    return len(line) <= _LINE_CHARS and _HOLDER.match(line) is not None
+
+
+def _terms(text: str) -> str:
+    kept = [
+        line
+        for line in text.splitlines()
+        if not _holder_line(line) and not _TITLE_LINE.fullmatch(line[:_LINE_CHARS])
+    ]
+    return text_hash("\n".join(kept), ())
+
+
+@functools.cache
+def _spdx_terms() -> Mapping[str, str]:
+    return {_terms(spdx_text(name) or ""): name for name in spdx_ids()}
+
+
+def exact_licence(text: str) -> str | None:
+    """Return the licence whose SPDX words ``text`` has, all of them and no more.
+
+    Its title and copyright lines are set aside. A look-alike such as the JSON
+    licence, which is MIT and one more sentence, is None.
+    """
+    return _spdx_terms().get(_terms(text))
+
+
+def _named_paths(notice: str) -> set[str]:
+    return {x.rstrip("./") for x in _NAMED_PATH.findall(notice)}
+
+
+def unnamed(notice: str, texts: Iterable[str]) -> list[str]:
+    """Return the licence texts the NOTICE doesn't name, by path, glob or folder."""
+    named = _named_paths(notice)
+    named |= {x for entry in _entries(notice) for x in entry["Licence"]}
+    return [
+        path
+        for path in texts
+        if not any(
+            path == x or fnmatch(path, x) or path.startswith(f"{x}/") for x in named
+        )
+    ]
+
+
+def unnamed_folders(notice: str, folders: Iterable[str]) -> list[str]:
+    """Return the copied-in folders whose component the NOTICE doesn't name."""
+    return [x for x in folders if not _says(notice, PurePosixPath(x).name)]
+
+
+def dead_paths(notice: str, paths: Iterable[str]) -> list[str]:
+    """Return the paths the NOTICE names that don't exist.
+
+    That is each licence path anywhere in it, and each path an entry lists.
+
+    Args:
+        notice: The NOTICE's text.
+        paths: Every file in the repo.
+
+    """
+    known = list(paths)
+    listed = {
+        path
+        for entry in _entries(notice)
+        for label in _LABELS
+        for path in entry.get(label, ())
+        if " " not in path
+    }
+    return [
+        name
+        for name in sorted(_named_paths(notice) | listed)
+        if not any(
+            path == name or path.startswith(f"{name}/") or fnmatch(path, name)
+            for path in known
+        )
+    ]
+
+
+def _paragraphs(text: str) -> list[str]:
+    return re.split(r"\n\s*\n", text)
+
+
+def _entry(paragraph: str) -> dict[str, list[str]]:
+    """Return the paths under each label of a NOTICE entry, {} for other text."""
+    found: dict[str, list[str]] = {}
+    for line in paragraph.strip().splitlines()[1:]:
+        label, colon, value = line.strip().partition(":")
+        if colon and label in _LABELS:
+            found[label] = [
+                x.strip().rstrip("/") for x in value.split(",") if x.strip()
+            ]
+    return found
+
+
+def _entries(notice: str) -> list[dict[str, list[str]]]:
+    return [entry for x in _paragraphs(notice) if "Licence" in (entry := _entry(x))]
+
+
+def missing_source(notice: str, texts: Iterable[str]) -> list[str]:
+    """Return the texts that no NOTICE paragraph naming them gives an address for.
+
+    Args:
+        notice: The NOTICE's text.
+        texts: The paths of the MPL-2.0 texts.
+
+    """
+    found = []
+    for path in texts:
+        naming = [x for x in _paragraphs(notice) if not unnamed(x, [path])]
+        if naming and not any("://" in x for x in naming):
+            found.append(path)
+    return found
+
+
+def modified_files(notice: str) -> list[str]:
+    """Return the paths NOTICE entries marked ``modified`` list on their Files line."""
+    found: list[str] = []
+    for paragraph in _paragraphs(notice):
+        first, _, rest = paragraph.strip().partition("\n")
+        if not first.rstrip().endswith(", modified"):
+            continue
+        found += _entry(f"\n{rest}").get("Files", [])
+    return found
+
+
+def says_changed(text: str) -> bool:
+    """Return True when a copied file says near its top that it was changed."""
+    return bool(_SAYS_CHANGED.search("\n".join(text.splitlines()[:_TOP_LINES])))
+
+
+def new_notice(name: str, year: int) -> str:
+    """Return the two lines every NOTICE of ours opens with."""
+    return f"{name}\nCopyright {year} {OWNER}\n"
+
+
+def add(
+    component: Component, text: str, notice: str | None, *, repo: str, year: int
+) -> Mapping[str, str]:
+    """Return the files adding ``component`` writes: its texts and the NOTICE.
+
+    Args:
+        component: What was copied in.
+        text: Its licence text, from its own release.
+        notice: The root NOTICE's text, None when the repo has none.
+        repo: The repo's name, for a new NOTICE.
+        year: This year, for a new NOTICE.
+
+    Returns:
+        Path to text. A second run returns a NOTICE that hasn't changed. NOTICE
+        is left out when it names the text in words of its own, which stay.
+
+    Raises:
+        TextError: The text isn't one we can ship under that name.
+
+    """
+    if not re.fullmatch(r"[\w.+-]+", component.name):
+        raise TextError(f"{component.name!r} can't be part of a file name")
+    if re.search(r" (?:AND|OR) ", component.licence):
+        raise TextError(f"{component.licence} is two texts, so add each by its own id")
+    path = f"{FOLDER}/{component.name}-{_in_file_name(component.licence)}.txt"
+    if problem := text_problem(path.removeprefix(f"{FOLDER}/"), text):
+        raise TextError(f"the text for {path} {problem}")
+    if component.licence == "MPL-2.0" and "://" not in component.source:
+        raise TextError("MPL-2.0 needs --source, the address of the source we ship")
+    writes = {path: text}
+    title = " ".join(x for x in (component.name, component.version) if x)
+    where = f" ({component.source})" if component.source else ""
+    entry = [f"{title}{where}, {component.licence}"]
+    if component.modified:
+        entry[0] += ", modified"
+    if component.files:
+        entry.append(f"  Files: {', '.join(component.files)}")
+    entry.append(f"  Licence: {path}")
+    if component.notice:
+        writes[f"{FOLDER}/{component.name}-{NOTICE}"] = component.notice
+        entry.append(f"  Notice: {FOLDER}/{component.name}-{NOTICE}")
+    new = _with_entry(notice or new_notice(repo, year), path, entry)
+    if new is not None:
+        writes[NOTICE] = new
+    return writes
+
+
+def _in_file_name(licence: str) -> str:
+    return licence.replace(" WITH ", "-WITH-")
+
+
+def with_owner(notice: str, year: int) -> str:
+    """Return a NOTICE with our copyright line under its title."""
+    title, _, rest = notice.partition("\n")
+    ending = "\r\n" if title.endswith("\r") else "\n"
+    return f"{title}\nCopyright {year} {OWNER}{ending}{rest}"
+
+
+def credited(notice: str, path: str) -> bool:
+    """Return True when the NOTICE already names a text's component in its prose."""
+    return _says(notice, _component(path))
+
+
+def _component(path: str) -> str:
+    """Return the component a LICENSES path is for, "" for one named otherwise."""
+    name = PurePosixPath(path).name
+    if name.endswith(f"-{NOTICE}"):
+        return name.removesuffix(f"-{NOTICE}")
+    licence = licence_id(name)
+    if licence is None:
+        return ""
+    # By length, because a file name can have the id in another letter case.
+    return name.removesuffix(".txt")[: -len(licence) - 1]
+
+
+def _says(notice: str, name: str) -> bool:
+    """Return True when the NOTICE has ``name`` as words, however it joins them.
+
+    The project's own title and copyright lines, and our section title, credit
+    nobody.
+    """
+    words = "[\\W_]*".join(re.findall(r"[a-z0-9]+", name.casefold()))
+    body = "\n".join(notice.splitlines()[2:]).replace(_TITLE, "").casefold()
+    found = re.search(rf"(?<![a-z0-9]){words}(?![a-z0-9])", body)
+    return bool(words) and found is not None
+
+
+def name_text(notice: str, path: str) -> str:
+    """Return the NOTICE with an entry for a component it doesn't credit.
+
+    The entry holds what the file name says. Which files came from the
+    component isn't in the name, so the entry has no Files line.
+    """
+    licence = licence_id(PurePosixPath(path).name)
+    entry = [f"{_component(path)}, {licence}", f"  Licence: {path}"]
+    return _with_entry(notice, path, entry) or notice
+
+
+def without_files(notice: str) -> list[str]:
+    """Return the licence path of each entry with no Files line."""
+    return [
+        path
+        for entry in _entries(notice)
+        if "Files" not in entry
+        for path in entry["Licence"]
+    ]
+
+
+def name_folder(notice: str, folder: str, licence_file: str, licence: str) -> str:
+    """Return the NOTICE with an entry for a folder copied in with its LICENSE."""
+    entry = [
+        f"{PurePosixPath(folder).name}, {licence}",
+        f"  Files: {folder}/",
+        f"  Licence: {licence_file}",
+    ]
+    return _with_entry(notice, licence_file, entry) or notice
+
+
+def _with_entry(notice: str, path: str, entry: Sequence[str]) -> str | None:
+    """Return the NOTICE with ``entry`` at its end, or in place of the one for ``path``.
+
+    Every other line stays as it was, byte for byte. An entry with a line that
+    isn't one of our labels was written by hand, so it stays and this is None.
+    """
+    ending = "\r\n" if "\r\n" in notice else "\n"
+    block = ending.join(entry)
+    here = f"  Licence: {path}"
+    for old in _paragraphs(notice):
+        if here in old.splitlines():
+            rest = old.strip().splitlines()[1:]
+            if not all(x.strip().partition(":")[0] in _LABELS for x in rest):
+                return None
+            return notice.replace(old.rstrip("\r\n"), block, 1)
+    if not notice.endswith("\n"):
+        notice += ending
+    if _TITLE not in notice:
+        block = f"{_TITLE}{ending}{ending}{block}"
+    return f"{notice}{ending}{block}{ending}"

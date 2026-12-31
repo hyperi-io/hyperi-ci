@@ -32,9 +32,3 @@ def test_every_canonical_classification_has_an_entry() -> None:
 
 def test_an_unknown_classification_has_no_entry() -> None:
     assert licenses.outbound("not-a-category") == {}
-
-
-def test_own_licences_are_the_ones_migrate_may_replace() -> None:
-    own = licenses.own_licences()
-    assert {"BUSL-1.1", "LicenseRef-HyperI-Proprietary"} <= own
-    assert "Apache-2.0" not in own

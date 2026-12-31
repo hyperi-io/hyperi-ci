@@ -21,7 +21,7 @@ import os
 import sys
 from importlib.metadata import distribution
 from pathlib import Path
-from typing import Annotated
+from typing import TYPE_CHECKING, Annotated
 
 import typer
 
@@ -32,9 +32,13 @@ from hyperi_ci.detect import detect_language
 from hyperi_ci.dispatch import VALID_STAGES, run_stage
 from hyperi_ci.languages.tiering import TIER_EXPORT_ENV, SuiteTier
 from hyperi_ci.memory_scope import run_in_memory_scope
+from hyperi_ci.repo_path import checkout_root
 from hyperi_ci.stamp import SKIP_STAMP_CMD_ENV
 from hyperi_ci.tools import could_not_run
 from hyperi_ci.version_source import build_version
+
+if TYPE_CHECKING:
+    from hyperi_ci import license_check
 
 app = typer.Typer(
     name="hyperi-ci",
@@ -2257,7 +2261,7 @@ def vendor_check_cmd(
     raise typer.Exit(run(load_config(project_dir=root), root))
 
 
-licenses_app = typer.Typer(help="Dependency licence policy")
+licenses_app = typer.Typer(help="The repo's own licence, and its dependencies'")
 app.add_typer(licenses_app, name="licenses")
 
 
@@ -2344,60 +2348,120 @@ def licenses_outbound_cmd(
     )
 
 
-@licenses_app.command(name="migrate")
-def licenses_migrate_cmd(
-    apply_changes: Annotated[
+# A rule with more findings than this is cut short on screen, never in --json.
+_SHOWN_PER_RULE = 10
+
+
+def _print_license_report(report: license_check.Report) -> None:
+    said = f"{report.repo} ({report.class_name or 'no class'}): {report.status}"
+    typer.echo(f"{said}, {report.wants}" if report.wants else said)
+    by_rule: dict[tuple[str, str], list[license_check.Finding]] = {}
+    for finding in report.findings:
+        by_rule.setdefault((finding.level, finding.rule), []).append(finding)
+    for (level, _), found in sorted(by_rule.items()):
+        for finding in found[:_SHOWN_PER_RULE]:
+            where = finding.path + (f":{finding.line}" if finding.line else "")
+            fixed = "  [align fixes it]" if finding.aligns else ""
+            typer.echo(
+                f"  {level}: {f'{where} ' if where else ''}{finding.text}{fixed}"
+            )
+        if (more := len(found) - _SHOWN_PER_RULE) > 0:
+            typer.echo(f"  {level}: {more} more like that, --json lists them")
+    if report.status == "needs-user":
+        typer.echo(f"  this is a licence change ({report.move}), so nothing is written")
+
+
+@licenses_app.command(name="check")
+def licenses_check_cmd(
+    as_json: Annotated[
         bool,
-        typer.Option("--apply", help="Write the changes. Without it, list them"),
+        typer.Option("--json", help="Print the report as JSON"),
     ] = False,
     project_dir: ProjectDirOpt = None,
 ) -> None:
-    """Bring this repo to the licence its declared classification ships under.
+    """Compare this repo's licence files with the standard. Writes nothing.
 
-    Syncs the bundle's licence files, sets License: and SPDX-License-Identifier
-    header lines under a HYPERI PTY LIMITED copyright, and the root manifest
-    licence fields. A Cargo repo also gets what cargo deny needs to pass its
-    own crates. Copied-in directories are left alone. Lines still naming the
-    old licence are listed for a human.
+    Exits 0 when it's aligned, 1 when something differs, 2 on an error and 3
+    when the licence itself would have to change.
     """
-    from hyperi_ci import licence_migrate, licenses
-    from hyperi_ci.classification import resolve_checkout
+    from hyperi_ci import license_check
+    from hyperi_ci.license_repo import RepoReadError
 
-    root = (Path(project_dir) if project_dir else Path.cwd()).resolve()
+    root = checkout_root(Path(project_dir) if project_dir else None)
     try:
-        resolution, _ = resolve_checkout(root)
-        settings = load_config(project_dir=root).setting("quality.dep_licenses")
-        vendored = [
-            str(item.get("path", ""))
-            for item in (
-                settings.get("vendored") or [] if isinstance(settings, dict) else []
-            )
-            if isinstance(item, dict)
-        ]
-        migration = licence_migrate.plan(
-            root,
-            licence_migrate.tracked_files(root),
-            licenses.outbound(resolution.effective),
-            licenses.own_licences(),
-            vendored,
-        )
-    except (ValueError, OSError, licence_migrate.MigrateError) as exc:
+        report = license_check.inspect(root)
+    except (ValueError, OSError, RepoReadError) as exc:
         typer.echo(str(exc), err=True)
         raise typer.Exit(2) from exc
-    typer.echo(
-        f"{resolution.effective} ({resolution.source}) ships under {migration.licence}"
-    )
-    for change in migration.changes:
-        typer.echo(f"  {change.path}: {change.before} -> {change.after}")
-    if not migration.changes:
-        typer.echo("  nothing to change")
-    for leftover in migration.leftovers:
-        typer.echo(f"  still names the old licence, not changed: {leftover}")
-    if apply_changes:
-        licence_migrate.apply(root, migration)
-        typer.echo(f"wrote {len(migration.writes)} files")
-    elif migration.writes:
-        typer.echo("dry run: --apply writes these")
+    if as_json:
+        typer.echo(json.dumps(report.as_json()))
+    else:
+        _print_license_report(report)
+    raise typer.Exit(report.exit_code)
+
+
+@licenses_app.command(name="align")
+def licenses_align_cmd(project_dir: ProjectDirOpt = None) -> None:
+    """Fix what `licenses check` can fix, the licence itself unchanged.
+
+    Exits as `licenses check` does after the fixes. When the licence would have
+    to change it writes nothing and exits 3.
+    """
+    from hyperi_ci import license_check
+    from hyperi_ci.license_repo import RepoReadError
+
+    root = checkout_root(Path(project_dir) if project_dir else None)
+    try:
+        report, written = license_check.align(root)
+    except (ValueError, OSError, RepoReadError) as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(2) from exc
+    for path in written:
+        typer.echo(f"wrote {path}")
+    _print_license_report(report)
+    raise typer.Exit(report.exit_code)
+
+
+@licenses_app.command(name="add")
+def licenses_add_cmd(
+    component: Annotated[str, typer.Argument(help="Its name, as NOTICE will have it")],
+    text_from: Annotated[
+        str, typer.Option("--from", help="Its licence text: an https URL or a path")
+    ],
+    files: Annotated[
+        list[str] | None,
+        typer.Option("--files", help="A file or folder copied from it. Repeatable"),
+    ] = None,
+    licence: Annotated[
+        str, typer.Option("--license", help="Its SPDX id, when the text can't tell")
+    ] = "",
+    version: Annotated[str, typer.Option("--version", help="Its version")] = "",
+    source: Annotated[
+        str, typer.Option("--source", help="Where its source is, needed for MPL-2.0")
+    ] = "",
+    notice_from: Annotated[
+        str, typer.Option("--notice", help="Its NOTICE: an https URL or a path")
+    ] = "",
+    modified: Annotated[
+        bool, typer.Option("--modified", help="We changed the copied files")
+    ] = False,
+    project_dir: ProjectDirOpt = None,
+) -> None:
+    """Add a third-party component's licence text and its NOTICE entry."""
+    from hyperi_ci.license_add import add_component
+    from hyperi_ci.license_texts import Component
+
+    root = checkout_root(Path(project_dir) if project_dir else None)
+    copied = Component(component, licence, files or (), version, source, modified)
+    try:
+        written, notes = add_component(root, copied, text_from, notice_from)
+    except (ValueError, OSError) as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(2) from exc
+    for path in written:
+        typer.echo(f"wrote {path}")
+    for note in notes:
+        typer.echo(f"  {note}")
 
 
 @licenses_app.command(name="notices")

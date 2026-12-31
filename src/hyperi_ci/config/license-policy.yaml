@@ -1,0 +1,144 @@
+# Project:   HyperI CI
+# File:      src/hyperi_ci/config/license-policy.yaml
+# Purpose:   The licence each class of repo takes, and which moves need a person
+#
+# License:   BUSL-1.1 - HYPERI PTY LIMITED
+#
+# Read by license_move.py. A licence not listed here is unknown, never guessed.
+
+# The first licence is a new repo's. A repo already on another one listed keeps it.
+classes:
+  internal: [LicenseRef-HyperI-Proprietary]
+  product: [BUSL-1.1]
+  general-oss: [Apache-2.0, MIT]
+
+# Reported and never written: a fork keeps upstream's licence, a spike has none yet.
+never_written:
+  classes: [fork, spike, alpha]
+  # Their LICENSE files are the templates.
+  repos: [hyperi-io/licensing, hyperi-io/hyperi-licensing]
+
+# level: 0 closed, 1 source available, 2 open. Moving between licences needs a person.
+# source: the repo folder its files come from, or `spdx` for the text in this package.
+# spellings: the manifest and header values that name it. manifest: the value written.
+# texts: the hash of each text it was published as, newest first (license_move.text_hash).
+# files: what ships beside LICENSE, with the hashes of its published texts, newest first.
+# extras: files a repo gets when it has none, and the folder each comes from.
+# notice: every repo under it has a NOTICE, not only one with third-party parts.
+licenses:
+  LicenseRef-HyperI-Proprietary:
+    level: 0
+    source: hyperi-io/hyperi-licensing/private/internal-template
+    spellings: [LicenseRef-HyperI-Proprietary, Proprietary]
+    manifest:
+      pyproject.toml: LicenseRef-HyperI-Proprietary
+      Cargo.toml: "file:LICENSE"
+      package.json: SEE LICENSE IN LICENSE
+    texts:
+      618bf0f9ca39ae99fc057f2f6dcb1a67e9d8983da7892992a251d13d6a5a757b: published 2026-10-31
+    files:
+      AI-TRAINING-POLICY.md:
+        f6f477dbc1676aa09e4386e615b3652924a6be0e29eabe8e983838e906bcc8d4: published 2026-10-31
+    extras:
+      CONTRIBUTING.md: hyperi-io/hyperi-licensing/private/internal-template
+      robots.txt: hyperi-io/hyperi-licensing/private/internal-template
+  BUSL-1.1:
+    level: 1
+    source: hyperi-io/licensing
+    spellings: [BUSL-1.1, LicenseRef-BUSL-1.1-HyperI]
+    manifest:
+      pyproject.toml: LicenseRef-BUSL-1.1-HyperI
+      Cargo.toml: LicenseRef-BUSL-1.1-HyperI
+      package.json: SEE LICENSE IN LICENSE
+    texts:
+      e25e7e1d30f2070df71e3ec6f880281a6a1f61e190cd542019767019599c5fad: published 2026-05-29
+      8da4d870d886ec4c4a37c534dc7eb30e79c48f49209b4c4919dec5336fa4dabb: published 2026-05-28
+    files:
+      COMMERCIAL.md:
+        dc762ce4cc7dc9e092d3edcea2699c42bb6389fb1cb5c35a1ea2e7baaae6e70e: published 2026-05-29
+        ea65c2803bbbaea0614531769f5ec8c8d304ac098f4ebbd3bb305fd4733550af: published 2026-05-28
+        160392799941d3ea27ace1965d4dcb98f19f1265b8ec86af7cbf8e98ec643e76: published 2026-02-09
+        085e865190c38c5964cfbc20bdbfa0ad25542a81b00f66da9c54f753b210d0dd: published 2026-02-06
+      AI-TRAINING-POLICY.md:
+        1292eaa8d9946db4ff61f34a70f40568c82f45f2981784086a45a1251fb8e04b: published 2026-05-28
+        92bdbe32d8c431748ebafef9482be3cd0e3e233c2429c607a6fca3ff0f695f87: published 2026-03-31
+    extras:
+      SECURITY.md: hyperi-io/licensing
+      robots.txt: hyperi-io/licensing
+  FSL-1.1-ALv2:
+    level: 1
+    spellings: [FSL-1.1-ALv2, FSL-1.1-Apache-2.0]
+    texts:
+      21e5c78fd677fd432d1bedb260443d12696124c98b854a95da7ce88f172462af: published 2026-10-31
+      18f689fd72fa4ca73601a145af6cf9f5546059113bc5142aa86de6706d268ac5: published 2026-03-31
+      3b87169618cb2a7edf8ac8a5ed3355b04e99c82927a0bf41ba467a9262f3fa24: published 2026-02-11
+      c0cd9949ca0736ff8c36936b2ef2cadf661d9b89b98394c8ad98037310bec1b7: published 2026-02-06
+  Apache-2.0:
+    level: 2
+    source: spdx
+    spellings: [Apache-2.0]
+    notice: true
+    manifest:
+      pyproject.toml: Apache-2.0
+      Cargo.toml: Apache-2.0
+      package.json: Apache-2.0
+    texts:
+      f8e084b307b2d5bbcfc652a79692189bf062e4e94007bebd34a3c008a059ec70: SPDX
+      8ba1188f9cec32758bcd7b9f1b2efeca009dc5a9beda5346fe5f37e66d96554a: SPDX, no appendix
+      46895c6674d99c618b921b128733552725ade28cbbf190b7c7ce2adedd6ff791: SPDX, notice alone
+    extras:
+      CONTRIBUTING.md: hyperi-io/hyperi-licensing/private/general-oss-template
+  MIT:
+    level: 2
+    source: spdx
+    spellings: [MIT]
+    manifest:
+      pyproject.toml: MIT
+      Cargo.toml: MIT
+      package.json: MIT
+    texts:
+      cf1454ac9d4d62b895efe9ff9a93717ade0d7198c9b9c997fc809d4be037782f: SPDX
+    extras:
+      CONTRIBUTING.md: hyperi-io/hyperi-licensing/private/general-oss-template
+
+# Every licence id we have used. A header or manifest is rewritten only from one
+# of these, so a file copied in under another licence is listed and left alone.
+own: [BUSL-1.1, LicenseRef-BUSL-1.1-HyperI, LicenseRef-HyperI-Proprietary, Proprietary, LicenseRef-Hyperi-EULA, FSL-1.1-ALv2, FSL-1.1-Apache-2.0, FSL-1.1-MIT]
+
+# Whole copyright lines that are ours or a licence's placeholder. Any other
+# holder's line makes the text unknown.
+owners:
+  - "Copyright {years} HYPERI PTY LIMITED"
+  - "Copyright (c) {years} HYPERI PTY LIMITED"
+  - "Copyright {years} HYPERI PTY LIMITED (ABN 31 622 581 748)"
+  - "Copyright (c) {years} HYPERI PTY LIMITED (ABN 31 622 581 748). All rights reserved."
+  - "Copyright (c) {years} HYPERI PTY LIMITED (https://hyperi.io)"
+  - "Formerly HyperSec (https://hypersec.io)"
+  - "Copyright (c) {years} HyperSec. All rights reserved."
+  - "Copyright {years} HyperSec"
+  - "Copyright {years} HyperI"
+  - "Copyright [yyyy] [name of copyright owner]"
+  - "Copyright (c) <year> <copyright holders>"
+  - "Copyright (c) <YEAR> HYPERI PTY LIMITED (ABN 31 622 581 748). All rights reserved."
+
+# Moves the decision must always get right: from, to, whether anything in the repo
+# names another licence, and the answer.
+cases:
+  - [Apache-2.0, Apache-2.0, true, same]
+  - [BUSL-1.1, BUSL-1.1, true, same]
+  - [LicenseRef-HyperI-Proprietary, LicenseRef-HyperI-Proprietary, true, same]
+  - [BUSL-1.1, Apache-2.0, true, widen]
+  - [LicenseRef-HyperI-Proprietary, BUSL-1.1, true, widen]
+  - [LicenseRef-HyperI-Proprietary, Apache-2.0, true, widen]
+  - [Apache-2.0, BUSL-1.1, true, tighten]
+  - [BUSL-1.1, LicenseRef-HyperI-Proprietary, true, tighten]
+  - [Apache-2.0, LicenseRef-HyperI-Proprietary, true, tighten]
+  - [FSL-1.1-ALv2, BUSL-1.1, true, swap]
+  - [Apache-2.0, MIT, true, swap]
+  - [MIT, Apache-2.0, true, swap]
+  - [null, LicenseRef-HyperI-Proprietary, false, first-closed]
+  - [null, LicenseRef-HyperI-Proprietary, true, first-given]
+  - [null, BUSL-1.1, false, first-given]
+  - [null, Apache-2.0, false, first-given]
+  - [GPL-3.0-only, Apache-2.0, true, unknown]
+  - [Apache-2.0, GPL-3.0-only, true, unknown]

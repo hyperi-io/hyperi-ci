@@ -202,7 +202,7 @@ REMOVED_KEYS: tuple[str, ...] = (
     "container",
     "deployment",
     "golang",
-    # The classification sets the licence (licensing.yaml `outbound`).
+    # The classification sets the licence (license-policy.yaml `classes`).
     "license",
     "license_allow",
     "quality.droast",

@@ -187,10 +187,11 @@ def repo_slug(cwd: Path | None = None) -> str | None:
     ``GITHUB_REPOSITORY`` exists only inside Actions, so a local
     ``describe --check`` reads the remote.
     """
-    from_env = os.environ.get("GITHUB_REPOSITORY", "").strip()
-    if from_env:
-        return from_env
+    return os.environ.get("GITHUB_REPOSITORY", "").strip() or remote_slug(cwd)
 
+
+def remote_slug(cwd: Path | None = None) -> str | None:
+    """Return the ``owner/name`` the git remote ``origin`` points at on GitHub."""
     result = run_cmd(
         ["git", "remote", "get-url", "origin"],
         capture=True,

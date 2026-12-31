@@ -1,0 +1,1023 @@
+# Project:   HyperI CI
+# File:      src/hyperi_ci/license_check.py
+# Purpose:   Compare a repo with the licence standard, and align what differs
+#
+# License:   BUSL-1.1 - HYPERI PTY LIMITED
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+"""Compare a repo with the licence standard, and align what differs.
+
+:func:`inspect` works out every difference and what would fix it, and writes
+nothing. :func:`align` writes those fixes. Neither ever changes a repo's
+licence: where the one it has isn't the one it should have, the report says so
+and holds no fix at all.
+"""
+
+import os
+import re
+import tomllib
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import asdict, dataclass, field, replace
+from datetime import UTC, datetime
+from enum import StrEnum
+from pathlib import Path, PurePosixPath
+
+from hyperi_ci import classification, license_files, license_packages, license_texts
+from hyperi_ci.common import run_cmd
+from hyperi_ci.gh import RepoFileError, read_repo_file
+from hyperi_ci.license_move import decide, is_owner_line, recognise, text_hash
+from hyperi_ci.license_repo import (
+    DeclaredClass,
+    Published,
+    RepoReadError,
+    declared_class,
+    history_texts,
+    license_names,
+    published,
+)
+from hyperi_ci.license_rules import SPDX_SOURCE, License, Rules, load_rules, spdx_text
+from hyperi_ci.project_config import find_config, lookup, read_project_config
+
+LICENSE = "LICENSE"
+NOTICE = license_texts.NOTICE
+
+# Test data and samples hold licence files and headers that aren't the repo's.
+_SAMPLES = frozenset({"tests", "test", "fixtures", "testdata", "examples"})
+_COPIED = frozenset({"third_party", "vendor", "node_modules"})
+
+# What was true when it was written stays as it was.
+_HISTORY = re.compile(r"(CHANGELOG|CHANGES|HISTORY|RELEASE)", re.IGNORECASE)
+
+_HOLDER_LINE = re.compile(r"\bcopyright\b.*(\d{4}|\(c\))", re.IGNORECASE)
+_NAMES_US = re.compile(r"\b(hyperi|hypersec)\b", re.IGNORECASE)
+_PLACEHOLDER = re.compile(r"[<\[]")
+# LICENSE-MICROSOFT.txt beside files of ours covers some of them, not all.
+_FOR_A_PART = re.compile(r"[a-z]+[-_]", re.IGNORECASE)
+_IMAGE_LABEL = re.compile(
+    r"(org\.opencontainers\.image\.licenses[\"']?\s*[=:]\s*[\"']?)([\w.+-]+)"
+)
+_BADGE = re.compile(r"(shields\.io/badge/licen[cs]e-)((?:[^-\s)]|--)+)(-)", re.I)
+_YEAR = re.compile(r"\b(20\d{2})\b")
+
+# Past this a file is data, and no header or manifest is near it.
+_MAX_BYTES = 2 * 1024 * 1024
+_PASSES = 4
+
+
+class Level(StrEnum):
+    """Whether a finding fails the check."""
+
+    ERROR = "error"
+    NOTE = "note"
+
+
+class Status(StrEnum):
+    """What the check says about the repo as a whole."""
+
+    ALIGNED = "aligned"
+    DIFFERS = "differs"
+    NEEDS_USER = "needs-user"
+    REPORTED = "reported"
+
+
+@dataclass(frozen=True, slots=True)
+class Finding:
+    """One difference from the standard.
+
+    Attributes:
+        rule: Which rule, as a short name.
+        path: The file, "" for the repo.
+        text: What is wrong.
+        line: Its line, 0 for the whole file.
+        level: Whether it fails the check.
+        aligns: ``licenses align`` fixes it.
+
+    """
+
+    rule: str
+    path: str
+    text: str
+    line: int = 0
+    level: Level = Level.ERROR
+    aligns: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class Template:
+    """A file whose text is fetched only when it's written.
+
+    Attributes:
+        source: The repo folder it comes from, or ``spdx``.
+        name: Its name there, or the SPDX id.
+        year: The year for the owner line.
+        known: The hash its text must have, "" for one the rules don't pin.
+
+    """
+
+    source: str
+    name: str
+    year: int
+    known: str = ""
+
+
+@dataclass(slots=True)
+class Report:
+    """What :func:`inspect` found.
+
+    Attributes:
+        repo: ``owner/name``, or the folder's name with no remote.
+        class_name: The class it declares, "" for none.
+        class_source: Where that was declared.
+        has: The licence it has, "" for none, a hash for an unknown text.
+        wants: The licence it should have, "" when it's only reported.
+        move: How the two compare, "" when it's only reported.
+        status: The answer.
+        findings: Every difference.
+        writes: Path to the text a fix gives it.
+        links: Path to the link target a fix gives it.
+        removes: Paths a fix deletes.
+
+    """
+
+    repo: str
+    class_name: str
+    class_source: str
+    has: str = ""
+    wants: str = ""
+    move: str = ""
+    status: Status = Status.ALIGNED
+    findings: list[Finding] = field(default_factory=list)
+    writes: dict[str, str | Template] = field(default_factory=dict)
+    links: dict[str, str] = field(default_factory=dict)
+    removes: list[str] = field(default_factory=list)
+
+    @property
+    def exit_code(self) -> int:
+        """0 aligned, 1 has differences, 3 a licence move that needs the user."""
+        if self.status is Status.NEEDS_USER:
+            return 3
+        return int(any(f.level is Level.ERROR for f in self.findings))
+
+    def as_json(self) -> dict[str, object]:
+        """Return the report without the texts a fix would write."""
+        keep = ("repo", "class_name", "class_source", "has", "wants", "move", "status")
+        return {
+            **{name: getattr(self, name) for name in keep},
+            "findings": [asdict(finding) for finding in self.findings],
+        }
+
+
+type Fetch = Callable[[str, str], str]
+
+
+def fetch_template(source: str, name: str) -> str:
+    """Return a template's text from ``source``, ``owner/repo[/folder]``.
+
+    Raises:
+        RepoReadError: GitHub didn't answer, or has no such file.
+
+    """
+    owner, repo, *folder = source.split("/")
+    path = "/".join([*folder, name])
+    try:
+        text = read_repo_file(f"{owner}/{repo}", path)
+    except RepoFileError as exc:
+        raise RepoReadError(str(exc)) from exc
+    if text is None:
+        raise RepoReadError(f"{source} has no {name}, or this login can't read it")
+    return text
+
+
+def _repo_files(root: Path) -> list[str]:
+    listed = run_cmd(
+        ["git", "-C", str(root), "ls-files", "-z"]
+        + ["--cached", "--others", "--exclude-standard"],
+        check=False,
+        capture=True,
+    )
+    if listed.returncode != 0:
+        raise RepoReadError(f"{root} is not a git checkout")
+    names = sorted({name for name in listed.stdout.split("\0") if name})
+    return [name for name in names if (root / name).exists()]
+
+
+class _Inspection:
+    """One repo's checks, each reading what the ones before it would write."""
+
+    def __init__(
+        self, root: Path, report: Report, licence: License, rules: Rules
+    ) -> None:
+        self.root = root
+        self.report = report
+        self.licence = licence
+        self.rules = rules
+        self.files = _repo_files(root)
+        self.own = rules.own - licence.spellings
+        self.year = datetime.now(UTC).year
+        self.owners = [x for x in rules.policy.owners if not _PLACEHOLDER.search(x)]
+        # The files that are neither copied in nor broken, once `sort_files` ran.
+        self.mine: tuple[str, ...] = ()
+        self.copied: set[str] = set(_copied_in(root))
+        # Each copied-in folder to the licence file in it.
+        self.components: dict[str, str] = {}
+        self._texts: dict[str, str | None] = {}
+
+    def add(self, rule: str, path: str, text: str, **more: object) -> None:
+        self.report.findings.append(Finding(rule, path, text, **more))  # ty: ignore[invalid-argument-type]
+
+    def write(self, rule: str, path: str, text: str, new: str | Template) -> bool:
+        """Record a finding and the text that fixes it.
+
+        A file that's there and can't be read, or that git ignores, is only
+        listed, and the answer is False: a write would lose what it holds.
+        """
+        if os.path.lexists(self.root / path):
+            held = "is a link or isn't UTF-8 text" if self.read(path) is None else ""
+            # By letter case too, because LICENSE and License can be one file.
+            if path.casefold() not in {name.casefold() for name in self.files}:
+                held = held or "is ignored by git"
+            if held:
+                self.add(rule, path, f"{held}, so it isn't touched")
+                return False
+        self.add(rule, path, text, aligns=True)
+        self.report.writes[path] = new
+        return True
+
+    def read(self, name: str) -> str | None:
+        """Return a file as the fixes so far leave it, None for data or no file."""
+        planned = self.report.writes.get(name)
+        if isinstance(planned, str):
+            return planned
+        if name not in self._texts:
+            self._texts[name] = _read(self.root / name)
+        return self._texts[name]
+
+    def _is_copied(self, name: str) -> bool:
+        return bool(_COPIED & set(PurePosixPath(name).parts)) or any(
+            name.startswith(f"{folder}/") for folder in self.copied
+        )
+
+    def sort_files(self) -> None:
+        """Set aside what was copied in, and each manifest that can't be read."""
+        self._find_components()
+        mine = []
+        for name in self.files:
+            if name.startswith(f"{license_texts.FOLDER}/") or self._is_copied(name):
+                continue
+            if not self._is_sample(name) and (problem := self._broken(name)):
+                # A template's manifest has placeholders in it.
+                level = Level.NOTE if "/" in name else Level.ERROR
+                self.add("manifest", name, problem, level=level)
+                continue
+            mine.append(name)
+        self.mine = tuple(mine)
+
+    @staticmethod
+    def _is_sample(name: str) -> bool:
+        return bool(_SAMPLES & set(PurePosixPath(name).parts[:-1]))
+
+    def _broken(self, name: str) -> str:
+        base = PurePosixPath(name).name
+        if base not in license_files.MANIFESTS and name != "deny.toml":
+            return ""
+        text = self.read(name)
+        if text is None:
+            return "is a link or isn't UTF-8 text, so it isn't checked"
+        try:
+            license_files.parse(base, text)
+        except ValueError as exc:
+            return f"can't be parsed: {exc}"
+        return ""
+
+    def root_file(self, name: str) -> str | None:
+        """Return a root file of ours as the fixes so far leave it."""
+        return self.read(name) if name in self.mine else None
+
+    def has_owner(self, text: str) -> bool:
+        """Return True when a text has a whole copyright line of ours."""
+        return any(is_owner_line(line, self.owners) for line in text.splitlines())
+
+    def class_marker(self, declared: DeclaredClass) -> None:
+        if declared.disagrees:
+            self.add(
+                "class",
+                declared.source,
+                f"says {declared.name}, and the org property says {declared.org}",
+                level=Level.NOTE,
+            )
+        if declared.source != classification.SOURCE_ORG:
+            return
+        text = "the class is only on the org property, so a clone can't see it"
+        config = find_config(self.root)
+        if config is None:
+            self.write("class", classification.DOTFILE_NAME, text, f"{declared.name}\n")
+            return
+        body = (self.read(config.name) or "").rstrip("\n")
+        line = f"classification: {declared.name}\n"
+        new = f"{body}\n\n{line}" if body else line
+        self.write("class", config.name, text, new)
+
+    def license_file(self, given: Published) -> None:
+        policy, licence = self.rules.policy, self.licence
+        named = license_names(name for name in self.files if "/" not in name)
+        for name in named[1:]:
+            self.add("license-file", name, "is a second licence file in the root")
+        current = named[0] if named else ""
+        text = self.read(current) if current else None
+        found = recognise(text, policy) if text is not None else None
+        newest = text is not None and text_hash(text, policy.owners) == licence.texts[0]
+        # SPDX's forms are all the same terms, so any of them stays.
+        right = found == licence.name and (newest or licence.source == SPDX_SOURCE)
+        nobodys = licence.name in license_texts.NEEDS_HOLDER and text is not None
+        if nobodys and right and not self.has_owner(text or ""):
+            right = False
+        if right and text is not None:
+            if current != LICENSE and self.write(
+                "license-file", LICENSE, f"is named {current}", text
+            ):
+                self.report.removes.append(current)
+            return
+        why = "is missing"
+        if found == licence.name:
+            why = f"is an older {licence.name}"
+            if licence.source == SPDX_SOURCE:
+                why = "names no copyright holder"
+        elif text is not None:
+            why = f"is not {licence.name} as the default branch has it"
+        new: str | Template = self._license_template(text)
+        kept = next(iter(given.texts.values()), "")
+        if licence.source == SPDX_SOURCE and found != licence.name and kept:
+            new = kept
+        if self.write("license-file", LICENSE, why, new) and named[:1] != [LICENSE]:
+            self.report.removes += named[:1]
+
+    def _license_template(self, text: str | None) -> Template:
+        year = _YEAR.search(text or "")
+        name = self.licence.name if self.licence.source == SPDX_SOURCE else LICENSE
+        when = int(year[1]) if year else self.year
+        return Template(self.licence.source, name, when, self.licence.texts[0])
+
+    def bundle_files(self) -> None:
+        licence, owners = self.licence, self.rules.policy.owners
+        for name, known in licence.files.items():
+            text = self.read(name) if name in self.files else None
+            digest = "" if text is None else text_hash(text, owners)
+            if digest == known[0]:
+                continue
+            why = "is missing" if text is None else "has other words than the template"
+            if digest in known:
+                why = "is an older version"
+            year = _YEAR.search(text or "")
+            when = int(year[1]) if year else self.year
+            new = Template(licence.source, name, when, known[0])
+            self.write("bundle", name, why, new)
+        for name, source in licence.extras.items():
+            if name not in self.files:
+                new = Template(source, name, self.year)
+                self.write("bundle", name, "is missing", new)
+        others = {
+            name: other.name
+            for other in self.rules.licenses.values()
+            for name in other.files
+            if name not in licence.files
+        }
+        for name, other in others.items():
+            if name in self.files:
+                self.add("bundle", name, f"goes with {other}, not {licence.name}")
+
+    def _find_components(self) -> None:
+        """Find each folder with a LICENSE of its own, which is a copied-in part."""
+        policy = self.rules.policy
+        old: set[str] = set()
+        for name in self.files:
+            path = PurePosixPath(name)
+            if len(path.parts) < 2 or not license_names([path.name]):
+                continue
+            if self._is_sample(name) or path.parts[0] == license_texts.FOLDER:
+                continue
+            if (self.root / name).is_symlink():
+                continue
+            folder = path.parent.as_posix()
+            text = self.read(name) or ""
+            found = recognise(text, policy)
+            if not self._is_copied(name):
+                ours = found is None and _NAMES_US.search(text) is not None
+                if ours or (found is not None and policy.levels[found] < 2):
+                    if found != self.licence.name:
+                        said = f"is {found}" if found else "names us and is unknown"
+                        said += ", so it looks like an old licence of ours"
+                        self.add("component", name, said)
+                        old.add(folder)
+                    continue
+                if found == self.licence.name and (
+                    self.has_owner(text) or self._claims(folder)
+                ):
+                    continue
+                if _FOR_A_PART.match(path.name):
+                    said = "covers something beside it, so NOTICE should say what"
+                    self.add("component", name, said, level=Level.NOTE)
+                    continue
+            beside = [x for x in self.files if x.startswith(f"{folder}/")]
+            if all(license_texts.is_text_name(PurePosixPath(x).name) for x in beside):
+                said = "is a licence with nothing beside it, so what is it for?"
+                self.add("component", name, said, level=Level.NOTE)
+                continue
+            above = [x.as_posix() for x in path.parent.parents]
+            same = any(
+                self.read(self.components[x]) == text
+                for x in above
+                if x in self.components
+            )
+            if not same:
+                self.components.setdefault(folder, name)
+        self.copied |= old | set(self.components)
+
+    def _claims(self, folder: str) -> bool:
+        """Return True when a manifest in ``folder`` names the repo's licence."""
+        for base in license_files.MANIFESTS:
+            text = self.read(f"{folder}/{base}")
+            if text is None or self._broken(f"{folder}/{base}"):
+                continue
+            values = license_files.manifest_values(base, text)
+            if any(
+                x and license_files.agrees(x, self.licence.spellings) for x in values
+            ):
+                return True
+        return False
+
+    def headers(self) -> None:
+        licence, own = self.licence, self.own
+        for name in self.mine:
+            text = self.read(name)
+            header = license_files.read_header(text) if text else None
+            if text is None or header is None:
+                continue
+            fix = []
+            for line, value in header.named:
+                if value in licence.spellings:
+                    continue
+                if value in own and not header.shared:
+                    fix.append(line)
+                    said = f"header says {value}"
+                    self.add("header", name, said, line=line, aligns=True)
+                elif value in own:
+                    said = f"header says {value} beside another holder's name"
+                    self.add("header", name, said, line=line)
+                else:
+                    said = f"header says {value}, so was it copied in?"
+                    self.add("header", name, said, line=line, level=Level.NOTE)
+            if fix:
+                new = license_files.set_header(text, fix, licence.name)
+                self.report.writes[name] = new
+
+    def manifests(self) -> None:
+        licence, own = self.licence, self.own
+        listed = license_packages.packages(self.root, self.mine)
+        published = {package.manifest for package in listed} - self._inheriting()
+        for path in self.mine:
+            name = PurePosixPath(path).name
+            text = self.read(path)
+            if name not in license_files.MANIFESTS or text is None:
+                continue
+            if self._is_sample(path):
+                continue
+            # A fuzz crate or a private helper needs no licence of its own.
+            fill = "/" not in path or path in published
+
+            def replaced(value: str | None, fill: bool = fill) -> bool:
+                return fill if value is None else value in own
+
+            values = license_files.manifest_values(name, text)
+            for value in values:
+                if replaced(value):
+                    said = f"names {value}" if value else "names no licence"
+                    self.add("manifest", path, said, aligns=True)
+                elif value is not None and not self._agrees(value):
+                    self.add("manifest", path, f"names {value}, not {licence.name}")
+            new = license_files.set_manifest(
+                name, text, licence.manifest[name], replaced
+            )
+            if name == "pyproject.toml":
+                new = self._pep639(path, new)
+            if new != text:
+                self.report.writes[path] = new
+        self._cargo()
+
+    def _pep639(self, path: str, text: str) -> str:
+        """Return a pyproject.toml whose licence is the string, and said once."""
+        [value] = license_files.manifest_values("pyproject.toml", text) or [None]
+        if value is None or not license_files.agrees(value, self.licence.spellings):
+            return text
+        new = license_files.plain_license(text, self.licence.manifest["pyproject.toml"])
+        if new != text:
+            said = "has its licence in a table, which PEP 639 deprecates"
+            self.add("manifest", path, said, aligns=True)
+        plain = license_files.drop_license_classifiers(new)
+        if plain != new:
+            said = "has a License classifier beside its licence"
+            self.add("manifest", path, said, aligns=True)
+        return plain
+
+    def _inheriting(self) -> set[str]:
+        """Return the workspace members a root ``[workspace.package]`` can serve."""
+        cargo = self.root_file("Cargo.toml")
+        if cargo is None:
+            return set()
+        shared = tomllib.loads(cargo).get("workspace", {})
+        if "package" not in shared:
+            return set()
+        return set(license_files.workspace_members(self.root, cargo, self.mine))
+
+    def _agrees(self, value: str) -> bool:
+        # A crate with a copied-in part names both, joined with AND.
+        spellings = self.licence.spellings
+        terms = value.split(" AND ")
+        return license_files.agrees(value, spellings) or bool(spellings & set(terms))
+
+    def _cargo(self) -> None:
+        cargo = self.root_file("Cargo.toml")
+        if cargo is None:
+            return
+        closed = self.licence.level == 0
+        members = license_files.workspace_members(self.root, cargo, self.mine)
+        for name in ["Cargo.toml", *members]:
+            text = self.read(name)
+            if text is None:
+                continue
+            new = text
+            if name != "Cargo.toml":
+                new = license_files.inherit_license(cargo, text)
+                if new != text:
+                    self.write("manifest", name, "doesn't inherit the licence", new)
+            if closed and (private := license_files.unpublish(new)) != new:
+                self.write("manifest", name, "can be published", private)
+        deny = self.root_file("deny.toml")
+        if deny is not None:
+            values = license_files.manifest_values("Cargo.toml", cargo)
+            allow = next((v for v in values if v in self.licence.spellings), None)
+            new = license_files.allow_in_deny(deny, allow, private=closed)
+            if new != deny:
+                self.write("deny", "deny.toml", "doesn't pass the repo's crates", new)
+
+    def fixed_forms(self) -> None:
+        """Check image labels and README badges, which have one form each."""
+        spdx = self.licence.name
+        for name in self.mine:
+            if _SAMPLES & set(PurePosixPath(name).parts):
+                continue
+            text = self.read(name)
+            if text is None:
+                continue
+            if "org.opencontainers.image.licenses" in text:
+                self._replace(name, text, _IMAGE_LABEL, "label", spdx)
+            if PurePosixPath(name).name.upper().startswith("README"):
+                self._replace(name, text, _BADGE, "badge", spdx.replace("-", "--"))
+
+    def _replace(
+        self, name: str, text: str, pattern: re.Pattern[str], rule: str, value: str
+    ) -> None:
+        new = text
+        for match in reversed(list(pattern.finditer(text))):
+            said = match[2].replace("--", "-").replace("_", " ")
+            line = text.count("\n", 0, match.start()) + 1
+            if said in self.own:
+                self.add(rule, name, f"says {said}", line=line, aligns=True)
+                new = new[: match.start(2)] + value + new[match.end(2) :]
+            elif said not in self.licence.spellings and re.search("[A-Z]", said):
+                # Lower case alone is a variable, or a badge for something else.
+                level = Level.ERROR if said in self.rules.licenses else Level.NOTE
+                self.add(rule, name, f"says {said}", line=line, level=level)
+        if new != text:
+            self.report.writes[name] = new
+
+    def texts(self) -> None:
+        """Check LICENSES/, copied-in folders and the root NOTICE."""
+        folder = f"{license_texts.FOLDER}/"
+        texts = [name for name in self.files if name.startswith(folder)]
+        for path in texts:
+            name = path.removeprefix(folder)
+            body = self.read(path) or ""
+            if problem := license_texts.text_problem(name, body):
+                self.add("texts", path, problem)
+            elif note := license_texts.text_note(name, body):
+                self.add("texts", path, note, level=Level.NOTE)
+        notice = self.read(NOTICE) if NOTICE in self.files else None
+        if notice is None:
+            if not (self.licence.notice or texts or self.components):
+                return
+            repo = self.report.repo.rsplit("/", 1)[-1]
+            notice = license_texts.new_notice(repo, self.year)
+            if not self.write("notice", NOTICE, "is missing", notice):
+                return
+        if self.licence.notice and not self.has_owner(notice):
+            notice = license_texts.with_owner(notice, self.year)
+            said = "has no copyright line of ours"
+            self.write("notice", NOTICE, said, notice)
+        new = notice
+        for path in license_texts.unnamed(notice, texts):
+            if license_texts.credited(notice, path):
+                said = f"credits a component without naming its text, {path}"
+                self.add("notice", NOTICE, said)
+                continue
+            known = license_texts.licence_id(path.removeprefix(folder)) is not None
+            self.add("notice", NOTICE, f"does not name {path}", aligns=known)
+            if known:
+                new = license_texts.name_text(new, path)
+        for folder in license_texts.unnamed_folders(notice, sorted(self.components)):
+            file = self.components[folder]
+            text = self.read(file) or ""
+            licence = recognise(text, self.rules.policy)
+            licence = licence or license_texts.exact_licence(text)
+            said = f"does not name {folder}"
+            if licence is None:
+                said += f", and {file} is no text known here, so read it and add it"
+            self.add("notice", NOTICE, said, aligns=licence is not None)
+            if licence is not None:
+                new = license_texts.name_folder(new, folder, file, licence)
+        if new != notice:
+            self.report.writes[NOTICE] = new
+        for path in license_texts.dead_paths(notice, self.files):
+            self.add("notice", NOTICE, f"names {path}, which does not exist")
+        for path in license_texts.without_files(notice):
+            said = f"doesn't say which files {path} is for"
+            self.add("notice", NOTICE, said, level=Level.NOTE)
+        mpl = [x for x in texts if license_texts.licence_id(x) == "MPL-2.0"]
+        for file in self.components.values():
+            if license_texts.exact_licence(self.read(file) or "") == "MPL-2.0":
+                mpl.append(file)
+        for path in license_texts.missing_source(new, mpl):
+            self.add("notice", NOTICE, f"doesn't say where the source of {path} is")
+        for path in license_texts.modified_files(notice):
+            text = self.read(path)
+            if text is not None and not license_texts.says_changed(text):
+                self.add("notice", path, "NOTICE says it's modified, and it doesn't")
+
+    def packages(self) -> None:
+        """Check that each published package ships the licence files."""
+        ship = [n for n in (LICENSE, *self.licence.files, NOTICE) if n in self.files]
+        found = license_packages.packages(self.root, self.mine)
+        if self.licence.level == 0:
+            # An internal npm package still goes to a registry.
+            found = [x for x in found if x.manifest.endswith("package.json")]
+        for package in found:
+            missing = license_packages.left_out(self.root, package, ship)
+            here = self.root / package.folder
+            # Which components one package of several holds is for a person to say.
+            shared = len(found) > 1 and (self.root / license_texts.FOLDER).is_dir()
+            parts = {NOTICE, f"{license_texts.FOLDER}/*"} if shared else set()
+            kind = PurePosixPath(package.manifest).name
+            wheel = kind == "pyproject.toml"
+            absent = [n for n in missing if not (here / n.removesuffix("/*")).exists()]
+            if package.listed is not None and not wheel:
+                # A crate's `include` and npm's `files` are lists of its own.
+                parts |= set(missing) - set(absent)
+            if kind == "package.json":
+                # npm leaves a link out of the package, so it takes copies.
+                parts.add(f"{license_texts.FOLDER}/*")
+            self._stale_copies(package, ship)
+            if left := [name for name in missing if name in parts]:
+                said = f"its package leaves out {', '.join(left)}"
+                self.add("package", package.manifest, said)
+            missing = [name for name in missing if name not in parts]
+            if not missing:
+                continue
+            said = f"its package leaves out {', '.join(missing)}"
+            self.add("package", package.manifest, said, aligns=True)
+            for name in absent:
+                if name in parts:
+                    continue
+                target = name.removesuffix("/*")
+                if kind == "package.json":
+                    path = (package.folder / target).as_posix()
+                    if (body := self.read(target)) is not None:
+                        self.report.writes[path] = body
+                    continue
+                up = os.path.relpath(self.root / target, here)
+                path = (package.folder / target).as_posix()
+                self.report.links[path] = Path(up).as_posix()
+            text = self.read(package.manifest) if wheel else None
+            if text is not None:
+                needs = license_packages.required(self.root, package, ship)
+                needs = [name for name in needs if name not in parts]
+                new = license_files.set_license_files(text, needs, missing)
+                self.report.writes[package.manifest] = new
+
+    def _stale_copies(
+        self, package: license_packages.Package, ship: Sequence[str]
+    ) -> None:
+        """Bring a package's own copies of our licence files up to the root's."""
+        for name in ship:
+            path = (package.folder / name).as_posix()
+            # A NOTICE of its own names only what the package holds.
+            if name == NOTICE or path == name or path not in self.files:
+                continue
+            copy, text = self.read(path), self.read(name)
+            if copy is None or text is None or copy == text:
+                continue
+            policy = self.rules.policy
+            old = recognise(copy, policy) == self.licence.name
+            if name != LICENSE:
+                old = text_hash(copy, policy.owners) in self.licence.files[name]
+            if old:
+                self.write("package", path, "is an old copy of the root's", text)
+            else:
+                self.add("package", path, "isn't the root's, and no text of ours")
+
+    def mentions(self) -> None:
+        """List each other line that names a licence of ours the repo isn't under."""
+        # "Proprietary" alone is an ordinary word.
+        other = self.own - {"Proprietary"}
+        names = "|".join(re.escape(name) for name in sorted(other, key=len)[::-1])
+        pattern = re.compile(rf"(?<![\w.-])(?:{names})(?![\w.-])")
+        bundle = {LICENSE, NOTICE, *self.licence.files, *self.licence.extras}
+        seen = {(f.path, f.line) for f in self.report.findings if f.line}
+        for name in self.mine:
+            if name in bundle or _HISTORY.match(PurePosixPath(name).name):
+                continue
+            if name.endswith(".lock"):
+                continue
+            for number, line in enumerate((self.read(name) or "").splitlines(), 1):
+                match = pattern.search(line)
+                if match and (name, number) not in seen:
+                    said = f"names {match[0]}"
+                    self.add("mention", name, said, line=number, level=Level.NOTE)
+
+    def names_another(self) -> bool:
+        """Return True when anything names a licence the repo isn't getting.
+
+        A repo with no LICENSE on GitHub can still have given one out, in its
+        history, a manifest or a header.
+        """
+        policy, spellings = self.rules.policy, self.licence.spellings
+        texts: list[str | None] = [*history_texts(self.root).values()]
+        root = [name for name in self.files if "/" not in name]
+        texts += [self.read(name) for name in license_names(root)]
+        if any(x is None or recognise(x, policy) != self.licence.name for x in texts):
+            return True
+        for name in self.mine:
+            text = self.read(name)
+            if text is None or self._is_sample(name):
+                continue
+            base = PurePosixPath(name).name
+            named = license_files.header_licenses(text)
+            if base in license_files.MANIFESTS:
+                named += [x for x in license_files.manifest_values(base, text) if x]
+            if any(not license_files.agrees(value, spellings) for value in named):
+                return True
+        return False
+
+
+def _read(path: Path) -> str | None:
+    # A link's target is read under its own name.
+    if path.is_symlink() or not path.is_file() or path.stat().st_size > _MAX_BYTES:
+        return None
+    try:
+        # read_text would turn CRLF into LF, and a fix would rewrite every line.
+        return path.read_bytes().decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+
+
+def _copied_in(root: Path) -> list[str]:
+    config = read_project_config(root).data
+    entries = lookup(config, "quality.dep_licenses.vendored")
+    if not isinstance(entries, list):
+        return []
+    paths = [str(x.get("path", "")) for x in entries if isinstance(x, Mapping)]
+    # `./third_party/x/` is written too.
+    folders = [PurePosixPath(path.strip("/")).as_posix() for path in paths]
+    return [folder for folder in folders if folder != "."]
+
+
+def _has(given: Published, rules: Rules) -> str:
+    """Return the licence a repo has given out, "" for none.
+
+    With more than one text they must all be the same licence.
+    """
+    policy = rules.policy
+    found = {recognise(text, policy) for text in given.texts.values()}
+    if len(found) == 1 and (one := found.pop()):
+        return one
+    if len(given.texts) == 1:
+        [text] = given.texts.values()
+        return f"unknown text {text_hash(text, policy.owners)[:12]}"
+    return f"more than one licence, {', '.join(given.texts)}" if given.texts else ""
+
+
+def _holder_is_another(text: str, rules: Rules) -> bool:
+    """Return True for a licence we know with only somebody else's copyright line."""
+    lines = text.splitlines()
+    holders = [
+        line
+        for line in lines
+        if _HOLDER_LINE.search(line) and not is_owner_line(line, rules.policy.owners)
+    ]
+    if not holders or any(_NAMES_US.search(line) for line in holders):
+        return False
+    kept = "\n".join(line for line in lines if line not in holders)
+    return recognise(kept, rules.policy) is not None
+
+
+def _reported(
+    report: Report, declared: DeclaredClass, rules: Rules, given: Published
+) -> str:
+    """Return why a repo is only reported, "" when it can be aligned."""
+    if not declared.name:
+        return "it declares no classification, so there is no licence to check"
+    if report.repo.casefold() in {name.casefold() for name in rules.reported_repos}:
+        return "its LICENSE files are the templates"
+    # The org property holds even where a branch edits the repo's own marker.
+    if "fork" in (declared.name, declared.org):
+        return "a fork keeps its upstream's licence"
+    if declared.name in rules.reported_classes:
+        return f"a {declared.name} takes no licence yet"
+    if report.has in ("", *rules.licenses):
+        return ""
+    if all(_holder_is_another(text, rules) for text in given.texts.values()):
+        return "its LICENSE names another holder"
+    return ""
+
+
+def _check_reported(
+    root: Path, report: Report, declared: DeclaredClass, rules: Rules, why: str
+) -> None:
+    report.status = Status.REPORTED
+    level = Level.NOTE if declared.name else Level.ERROR
+    report.findings.append(Finding("reported", "", why, level=level))
+    if "fork" not in (declared.name, declared.org):
+        return
+    ours = {name for lic in rules.licenses.values() for name in lic.files}
+    for name in sorted(ours):
+        if (root / name).is_file():
+            said = "is ours, and a fork keeps upstream's files"
+            report.findings.append(Finding("fork", name, said))
+
+
+def inspect(
+    root: Path, *, ref: str | None = None, given: Published | None = None
+) -> Report:
+    """Compare a repo with the licence standard. Nothing is written.
+
+    Args:
+        root: The repo root.
+        ref: Compare with the licence at this commit on GitHub, not with the
+            default branch's.
+        given: The licence it has, already read.
+
+    Returns:
+        Every difference, with the text that fixes each one ``align`` can.
+
+    Raises:
+        RepoReadError: The class or the licence it has could not be read.
+        LicenseChoiceError: Its config names a licence its class can't take.
+
+    """
+    rules = load_rules()
+    given = given or published(root, ref=ref)
+    declared = declared_class(root, given.slug)
+    report = Report(given.slug or root.name, declared.name, declared.source)
+    report.has = _has(given, rules)
+    if why := _reported(report, declared, rules, given):
+        _check_reported(root, report, declared, rules, why)
+        return report
+
+    chosen = str(lookup(read_project_config(root).data, "licensing.license") or "")
+    report.wants = rules.wanted(declared.name, chosen, report.has or None)
+    checks = _Inspection(root, report, rules.licenses[report.wants], rules)
+    checks.sort_files()
+    # Only a closed licence can be a first one nobody has to approve.
+    named = bool(report.has) or checks.licence.level > 0 or checks.names_another()
+    move = decide(report.has or None, report.wants, rules.policy, named=named)
+    report.move = move.value
+    if move.needs_user:
+        report.status = Status.NEEDS_USER
+        said = f"has {report.has or 'no licence'} and should have {report.wants}"
+        report.findings = [Finding("move", "", said)]
+        return report
+
+    checks.class_marker(declared)
+    checks.license_file(given)
+    checks.bundle_files()
+    checks.headers()
+    checks.manifests()
+    checks.fixed_forms()
+    checks.texts()
+    checks.packages()
+    checks.mentions()
+    if checks.licence.level == 0 and given.private:
+        # An internal repo ships nothing, so only its LICENSE is pressing.
+        report.findings = [
+            f if f.rule == "license-file" else replace(f, level=Level.NOTE)
+            for f in report.findings
+        ]
+    if any(f.level is Level.ERROR for f in report.findings):
+        report.status = Status.DIFFERS
+    return report
+
+
+def _filled(template: Template, owners: Sequence[str], fetch: Fetch) -> str:
+    if template.source == SPDX_SOURCE:
+        text = spdx_text(template.name) or ""
+        owner = f"{template.year} {license_texts.OWNER}"
+        text = text.replace("<year> <copyright holders>", owner)
+    else:
+        text = fetch(template.source, template.name)
+        text = text.replace("<YEAR>", str(template.year))
+    if template.known and text_hash(text, owners) != template.known:
+        raise RepoReadError(
+            f"{template.name} from {template.source} isn't the text "
+            "license-policy.yaml has the hash of, so nothing is written"
+        )
+    return text
+
+
+def _uncommitted(root: Path) -> set[str]:
+    """Return every file with a change, or a whole text, that no commit has."""
+    command = ["git", "-C", str(root), "status", "--porcelain", "-z", "--no-renames"]
+    result = run_cmd(
+        [*command, "--untracked-files=all", "."], check=False, capture=True
+    )
+    if result.returncode != 0:
+        raise RepoReadError(f"git status failed: {result.stderr.strip()}")
+    return {entry[3:] for entry in result.stdout.split("\0") if entry}
+
+
+def _would_lose(root: Path, report: Report, rules: Rules) -> list[str]:
+    """Return each licence file whose uncommitted text a fix would lose.
+
+    A NOTICE only gains lines, and a header or manifest changes one, so neither
+    loses anything.
+    """
+    companions = {name for one in rules.licenses.values() for name in one.files}
+    # A dangling link has no text to lose.
+    replaced = [*report.links, *report.removes]
+    lost = [name for name in replaced if _read(root / name) is not None]
+    for name, new in report.writes.items():
+        base = PurePosixPath(name).name
+        if not (
+            license_names([base])
+            or base in {NOTICE, *companions}
+            or license_texts.FOLDER in PurePosixPath(name).parts
+        ):
+            continue
+        old = _read(root / name)
+        kept = set() if isinstance(new, Template) else set(new.splitlines())
+        if old is not None and not set(old.splitlines()) <= kept:
+            lost.append(name)
+    return sorted(set(lost) & _uncommitted(root)) if lost else []
+
+
+def _apply(root: Path, report: Report, fetch: Fetch) -> list[str]:
+    """Write the report's fixes, each text fetched and checked before the first."""
+    owners = load_rules().policy.owners
+    texts = {
+        name: _filled(new, owners, fetch) if isinstance(new, Template) else new
+        for name, new in report.writes.items()
+    }
+    # First, because LICENSE and License are one file on some disks.
+    for name in report.removes:
+        (root / name).unlink()
+    for name in (*texts, *report.links):
+        # Only a dangling link gets this far, and a write would go through it.
+        if (root / name).is_symlink():
+            (root / name).unlink()
+    for name, text in texts.items():
+        (root / name).write_bytes(text.encode("utf-8"))
+    for name, target in report.links.items():
+        (root / name).symlink_to(target)
+    return [*texts, *report.links, *report.removes]
+
+
+def align(root: Path, *, fetch: Fetch = fetch_template) -> tuple[Report, list[str]]:
+    """Write every fix that keeps the licence as it is.
+
+    A fix can bring up the next one, such as a new NOTICE that a wheel must then
+    ship, so it checks again until nothing is left to write.
+
+    Args:
+        root: The repo root.
+        fetch: Returns a template's text from its source and name.
+
+    Returns:
+        The last check, and the paths written. Nothing is written when the
+        licence itself would change, or while it would lose somebody's
+        uncommitted licence text.
+
+    Raises:
+        RepoReadError: The repo or a template could not be read.
+        LicenseChoiceError: Its config names a licence its class can't take.
+
+    """
+    changed: list[str] = []
+    rules = load_rules()
+    given = published(root)
+    for _ in range(_PASSES):
+        report = inspect(root, given=given)
+        if not (report.writes or report.links or report.removes):
+            break
+        # What an earlier pass wrote isn't somebody's edit.
+        if unsaved := set(_would_lose(root, report, rules)) - set(changed):
+            said = "has changes no commit has, so align writes nothing. Commit it or put it back, then run align again"
+            report.findings = [Finding("uncommitted", x, said) for x in sorted(unsaved)]
+            break
+        changed += _apply(root, report, fetch)
+    return report, sorted(set(changed))

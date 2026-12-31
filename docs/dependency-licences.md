@@ -73,16 +73,50 @@ Our own packages (dfe-schemas and the like declare BUSL-1.1, which the table hol
 
 ## The repo's own licence
 
-`hyperi-ci licenses outbound [--json]` prints the licence the repo's declared classification ships under, from the `outbound` table in `licensing.yaml`, with its bundle and root manifest values. An undeclared repo reads as `internal`.
+Three commands bring a repo's licence files to the standard, and none of them changes its licence. The layout they check is [LAYOUT.md](https://github.com/hyperi-io/licensing/blob/main/LAYOUT.md).
 
-`hyperi-ci licenses migrate` brings the repo to that licence and lists what it would change. `--apply` writes it. A repo whose LICENSE is another licence its classification accepts, such as MIT for `general-oss`, keeps it.
+| Command | What it does |
+|---|---|
+| `hyperi-ci licenses check [--json]` | Lists what differs and writes nothing |
+| `hyperi-ci licenses align` | Fixes what `check` marks `[align fixes it]` |
+| `hyperi-ci licenses add <component> --from <url or path>` | Adds a copied-in component's licence text and its NOTICE entry |
 
-- The bundle's licence files (LICENSE, COMMERCIAL.md, AI-TRAINING-POLICY.md) are synced, keeping the year a matching copy already has.
-- `License:` and `SPDX-License-Identifier:` header lines change only in a file whose header copyright names HYPERI PTY LIMITED, and only from one of our own licences (`own`), so an Apache-2.0 file copied from an OSS repo stays as it is. A header still under the former name, HyperSec Pty Ltd, is listed in the summary and not changed.
-- Root manifest fields (`Cargo.toml`, `pyproject.toml`, `package.json`) take the outbound values, comments kept. `license-files` keeps the repo's other entries, such as `LICENSES/*`, and gets `NOTICE` when the repo has one in its root.
-- So that `cargo deny check licenses` passes the repo's own crates, a product crate gets `license = "LicenseRef-BUSL-1.1-HyperI"` and `deny.toml` gets that id in `[licenses] allow`. An internal crate keeps `license-file`, which has no SPDX id, so every crate without its own `publish` gets `publish = false` and `deny.toml` gets `private = { ignore = true }`.
-- Copied-in directories under `quality.dep_licenses.vendored` are never touched. Every other line still naming a replaced licence is listed for a human.
+| Exit | Meaning |
+|---|---|
+| 0 | Aligned, or only reported. Notes don't count |
+| 1 | Something differs, or `align` stopped on a licence text no commit has |
+| 2 | The class, the licence or a template could not be read |
+| 3 | The licence itself would have to change, which is a person's decision, so `align` wrote nothing |
 
-It covers FSL to BUSL and Proprietary to BUSL. The classification is the human's choice, so migrate only ever conforms a repo to it.
+### How it decides
+
+- The licence a repo has is the one on GitHub's default branch, so an edit on a branch can't pass as the starting point. With no remote, every version in the local history counts. Two root licence files that differ are unknown, and a repo that doesn't answer is an error, never "no licence".
+- The class comes from `.hyperi-ci.yaml`, then `.hyperi-classification`, then the org property. No environment variable changes it. `align` writes a class found only on the org property into the repo.
+- The licence it should have is the first one its class lists in `src/hyperi_ci/config/license-policy.yaml`, or the one it has when the class lists that too. `licensing.license` in `.hyperi-ci.yaml` picks another from the list.
+- A text is known by a hash of its words and punctuation, so layout doesn't matter and one changed word does. The published licence matchers we tried still call Apache-2.0 with its warranty clause cut out "Apache-2.0".
+- A text `align` fetches must have a hash the policy lists, checked before the first write.
+- `align` writes nothing while a licence text it would replace has uncommitted changes, and names each file. Commit it or put it back first.
+- A fork, a spike, a repo with no class and a LICENSE in another holder's name alone are reported, and `align` writes nothing. `add` works in any repo. A repo is a fork when its files or the org property say so.
+
+### What it checks
+
+- LICENSE, and the files its licence has in the table below
+- `License:` and `SPDX-License-Identifier:` headers under our copyright, manifest licence fields, image labels, README badges and `deny.toml`
+- NOTICE and `LICENSES/`: each text is named, each path exists, and an MPL-2.0 entry says where the source is
+- What each published crate, wheel and npm package leaves out. For an internal repo, only npm packages
+- Other lines naming one of our licences the repo isn't under, as notes
+
+| Licence | Kept at the template's words | Added when missing |
+|---|---|---|
+| BUSL-1.1 | COMMERCIAL.md, AI-TRAINING-POLICY.md | SECURITY.md, robots.txt |
+| LicenseRef-HyperI-Proprietary | AI-TRAINING-POLICY.md | CONTRIBUTING.md, robots.txt |
+| Apache-2.0 | | CONTRIBUTING.md, NOTICE |
+| MIT | | CONTRIBUTING.md |
+
+A header or manifest changes only from a licence we have used ourselves (`own` in the policy), so a file copied in under another one is listed and stays. A manifest that names no licence gets the repo's. `align` adds to a NOTICE and leaves every line already there as it was. A private internal repo fails on its LICENSE alone, and the rest are notes.
+
+A folder with a LICENSE of its own is a copied-in component, and nothing in it changes. It gets a NOTICE entry when that LICENSE is a known text word for word. `add` names a text the same way, and any other needs `--license`.
+
+`hyperi-ci licenses outbound [--json]` prints the licence the repo's class ships under, with its template repo and manifest values. It reads the repo's files alone, so a repo with no class in them reads as `internal`.
 
 `hyperi-ci licenses notices [-o FILE]` writes THIRD-PARTY-NOTICES for the shipped dependencies, held licences included. It fails only when the language's licence tool did not run.
