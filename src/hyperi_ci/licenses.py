@@ -4,36 +4,50 @@
 #
 # License:   BUSL-1.1
 # Copyright: (c) 2026 HYPERI PTY LIMITED
-"""The licence each classification ships under, read from ``config/licensing.yaml``.
+"""The licence each classification ships under, from ``config/license-policy.yaml``.
 
 A repo's licence comes from its classification's outbound entry. A fork keeps
 its upstream licence, sniffed from its LICENSE file or source headers.
 """
 
-import functools
+import json
 from collections.abc import Mapping
-from pathlib import Path
 from typing import Any
 
-import yaml
-
-_TABLE = Path(__file__).resolve().parent / "config" / "licensing.yaml"
+from hyperi_ci.license_rules import License, load_rules
 
 # A fork's outbound entry: it keeps its upstream's licence.
 INHERIT = "inherit"
 
+_CONTRIBUTING = "CONTRIBUTING.md"
 
-@functools.cache
+
+def _entry(licences: tuple[str, ...], first: License) -> dict[str, Any]:
+    crate = first.manifest["Cargo.toml"]
+    key = "license-file" if crate.startswith("file:") else "license"
+    crate = crate.removeprefix("file:")
+    return {
+        "licences": list(licences),
+        # An SPDX licence has no template repo, only the files that go with it.
+        "bundle": first.extras.get(_CONTRIBUTING, first.source),
+        "manifest": {
+            "project.license": first.manifest["pyproject.toml"],
+            "project.license-files": json.dumps(["LICENSE", *first.files]),
+            f"package.{key}": crate,
+            f"workspace.package.{key}": crate,
+            ".license": first.manifest["package.json"],
+        },
+    }
+
+
 def outbound_table() -> dict[str, Mapping[str, Any]]:
     """Return classification to its outbound licences, bundle and manifest values."""
-    raw = yaml.safe_load(_TABLE.read_text(encoding="utf-8"))
-    return dict(raw.get("outbound") or {})
-
-
-def own_licences() -> frozenset[str]:
-    """Return HyperI's own licences, past and present, the only ones migrate replaces."""
-    raw = yaml.safe_load(_TABLE.read_text(encoding="utf-8"))
-    return frozenset(str(licence) for licence in raw.get("own") or ())
+    rules = load_rules()
+    table: dict[str, Mapping[str, Any]] = {
+        name: _entry(licences, rules.licenses[licences[0]])
+        for name, licences in rules.classes.items()
+    }
+    return {**table, "fork": {"licences": [INHERIT]}}
 
 
 def outbound(classification: str) -> Mapping[str, Any]:

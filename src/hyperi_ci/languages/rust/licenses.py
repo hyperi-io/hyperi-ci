@@ -25,7 +25,7 @@ from hyperi_ci.common import error, info, run_cmd, warn
 from hyperi_ci.config import CIConfig
 from hyperi_ci.languages.quality_common import emit_tool_output, resolve_tool_mode
 from hyperi_ci.languages.rust.targets import cargo_metadata
-from hyperi_ci.licenses import own_licences
+from hyperi_ci.license_rules import load_rules
 from hyperi_ci.quality.dep_licenses import (
     Finding,
     Mode,
@@ -276,7 +276,7 @@ def own_entries(
     """
     root = checkout_root()
     shared = package_files(root, root.name, [root]).folder
-    ours = own_licences()
+    ours = load_rules().own
     listed: set[Path] = set()
     entries = []
     for package in sorted(packages, key=lambda p: str(p["name"])):

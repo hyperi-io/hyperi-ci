@@ -56,6 +56,13 @@ project:
 # an undeclared repo is never read as public OSS.
 classification: ""
 
+# The licence this repo takes, when its class lists more than one in
+# license-policy.yaml, such as MIT for general-oss. Empty keeps the one it has,
+# else the class's first. Moving a repo to another licence is a person's call,
+# so `licenses check` exits 3 on a change here.
+licensing:
+  license: ""
+
 # Runner selection is NOT configured here. The reusable workflows read it from
 # the HYPERCI_RUNNERS org variable (docs/runtime/runners.md). A `runners:` block
 # in .hyperi-ci.yaml is read by nothing.

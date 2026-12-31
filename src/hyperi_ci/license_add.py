@@ -1,0 +1,128 @@
+# Project:   HyperI CI
+# File:      src/hyperi_ci/license_add.py
+# Purpose:   Fetch a third-party component's licence text and add it to a repo
+#
+# License:   BUSL-1.1 - HYPERI PTY LIMITED
+# Copyright: (c) 2026 HYPERI PTY LIMITED
+"""Fetch a third-party component's licence text and add it to a repo."""
+
+from dataclasses import replace
+from datetime import UTC, datetime
+from pathlib import Path
+
+from hyperi_ci.common import curl_read
+from hyperi_ci.description_source import remote_slug
+from hyperi_ci.license_texts import (
+    FOLDER,
+    NOTICE,
+    Component,
+    TextError,
+    add,
+    exact_licence,
+    recognise_text,
+    says_changed,
+    text_note,
+)
+from hyperi_ci.quality.dep_licenses import Mode, Verdict, judge, load_policy
+from hyperi_ci.repo_path import confine
+
+
+def _decoded(body: bytes) -> str:
+    # Older releases have Latin-1 texts, and a holder's name must survive.
+    try:
+        return body.decode("utf-8")
+    except UnicodeDecodeError:
+        return body.decode("latin-1")
+
+
+def _text(source: str) -> str:
+    """Return the text at an https URL or a path.
+
+    Raises:
+        TextError: It could not be read, or it's a web page.
+
+    """
+    if "://" not in source:
+        return _decoded(Path(source).read_bytes())
+    if not source.startswith("https://"):
+        raise TextError(f"{source}: only https")
+    code, body = curl_read(source)
+    if code or not body:
+        raise TextError(f"{source} could not be fetched (curl exit {code})")
+    text = _decoded(body)
+    if text.lstrip()[:15].casefold().startswith(("<!doctype", "<html")):
+        raise TextError(f"{source} is a web page, so give the raw file's address")
+    return text
+
+
+def add_component(
+    root: Path, component: Component, text_from: str, notice_from: str = ""
+) -> tuple[list[str], list[str]]:
+    """Add a component's licence text, its NOTICE and our NOTICE entry.
+
+    Args:
+        root: The repo root.
+        component: What was copied in. With no licence, a text with exactly the
+            SPDX words decides it.
+        text_from: Its licence text, an https URL or a path.
+        notice_from: The NOTICE it ships, "" when it ships none.
+
+    Returns:
+        The paths written, and what is left to do by hand.
+
+    Raises:
+        TextError: A text can't be read or recognised, or we can't ship it.
+        RepoPathError: A copied file is outside the repo.
+
+    """
+    text = _text(text_from)
+    licence = component.licence or exact_licence(text)
+    if licence is None:
+        like = recognise_text(text)
+        said = (
+            f"reads like {like} and has other words" if like else "is one unknown here"
+        )
+        raise TextError(f"the text {said}, so read it and name it: --license")
+    mode = Mode.MODIFIED if component.modified else Mode.VENDORED
+    _, verdict, _, rule = judge(licence, mode, load_policy())
+    if verdict is Verdict.DENY:
+        raise TextError(f"{licence} can't ship in a repo of ours ({rule})")
+    paths = [confine(path, root, key="--files") for path in component.files]
+    if missing := [str(path) for path in paths if not path.exists()]:
+        raise TextError(f"no such file: {', '.join(missing)}")
+    files = [path.relative_to(root.resolve()).as_posix() for path in paths]
+    notice = _text(notice_from) if notice_from else ""
+    component = replace(component, licence=licence, files=files, notice=notice)
+
+    ours = root / NOTICE
+    writes = add(
+        component,
+        text,
+        # read_text would turn CRLF into LF.
+        ours.read_bytes().decode("utf-8") if ours.is_file() else None,
+        repo=(remote_slug(root) or root.resolve().name).rsplit("/", 1)[-1],
+        year=datetime.now(UTC).year,
+    )
+    (root / FOLDER).mkdir(exist_ok=True)
+    for name, body in writes.items():
+        (root / name).write_bytes(body.encode("utf-8"))
+
+    notes = []
+    if NOTICE not in writes:
+        notes.append(
+            f"{NOTICE} has an entry for it in other words, so edit that by hand"
+        )
+    if verdict is Verdict.ASK:
+        notes.append(f"{licence} is on no list ({rule}), so a person decides on it")
+    if note := text_note(f"{component.name}-{licence}.txt", text):
+        notes.append(f"its text {note}")
+    if licence == "Apache-2.0" and not notice:
+        notes.append("if its release has a NOTICE, add it with --notice")
+    if component.modified:
+        notes += [
+            f"{name} doesn't say near its top that it was changed"
+            for name, path in zip(files, paths, strict=True)
+            if path.is_file()
+            and not says_changed(path.read_text(encoding="utf-8", errors="replace"))
+        ]
+    return list(writes), notes
