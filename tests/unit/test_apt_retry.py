@@ -16,8 +16,8 @@ limit and a stopped one is run again.
 """
 
 import os
-import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -134,7 +134,7 @@ def test_apt_update_retries_only_sources_in_use(
     assert logs == logged
 
 
-@pytest.mark.skipif(shutil.which("timeout") is None, reason="needs timeout(1)")
+@pytest.mark.skipif(sys.platform != "linux", reason="apt-get is Linux only")
 @pytest.mark.parametrize(
     ("hangs", "times", "exit_code", "installs", "expected_calls"),
     [
