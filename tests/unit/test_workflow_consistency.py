@@ -2284,6 +2284,17 @@ def test_the_release_waits_for_the_commit_check(workflow_name: str) -> None:
         assert f"!contains(needs.*.result, '{result}')" in condition
 
 
+@pytest.mark.parametrize("workflow_name", LANGUAGE_WORKFLOWS)
+def test_the_release_waits_for_quality_and_test(workflow_name: str) -> None:
+    """Either one failing skips the build, and a skip isn't a failure."""
+    jobs = _load_workflow(workflow_name)["jobs"]
+    tail = jobs["release-tail"]
+    if "needs.build.result == 'success'" in str(tail["if"]):
+        assert {"quality", "test"} <= set(jobs["build"]["needs"])
+    else:
+        assert {"quality", "test"} <= set(tail["needs"])
+
+
 def test_the_fixture_token_reaches_the_fixture_repos_only() -> None:
     root = Path(__file__).resolve().parents[2]
     fleet = yaml.safe_load((root / "config/fixtures.yaml").read_text(encoding="utf-8"))
