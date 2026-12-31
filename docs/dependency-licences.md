@@ -117,6 +117,8 @@ A header or manifest changes only from a licence we have used ourselves (`own` i
 
 A folder with a LICENSE of its own is a copied-in component, and nothing in it changes. Nor does any path on a NOTICE entry's `Files:` line. It gets a NOTICE entry when that LICENSE is a known text word for word. `add` names a text the same way, and any other needs `--license`.
 
+`check` lists an `x.LICENSE` as an error until NOTICE says what it's for, and a GPL, AGPL or SSPL text as an error unless another licence sits beside it. In a private internal repo both are notes.
+
 `hyperi-ci licenses outbound [--json]` prints the licence the repo's class ships under, with its template repo and manifest values. It reads the repo's files alone, so a repo with no class in them reads as `internal`.
 
 `hyperi-ci licenses notices [-o FILE]` writes THIRD-PARTY-NOTICES for the shipped dependencies, held licences included. It fails only when the language's licence tool did not run.

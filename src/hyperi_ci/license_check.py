@@ -52,7 +52,7 @@ _HOLDER_LINE = re.compile(r"\bcopyright\b.*(\d{4}|\(c\))", re.IGNORECASE)
 _NAMES_US = re.compile(r"\b(hyperi|hypersec)\b", re.IGNORECASE)
 _PLACEHOLDER = re.compile(r"[<\[]")
 # LICENSE-MICROSOFT.txt beside files of ours covers some of them, not all.
-_FOR_A_PART = re.compile(r"[a-z]+[-_]", re.IGNORECASE)
+_FOR_A_PART = re.compile(r"[a-z]+([-_]|\.(?!(md|txt|rst|adoc|html)$))", re.IGNORECASE)
 _IMAGE_LABEL = re.compile(
     r"(org\.opencontainers\.image\.licenses[\"']?\s*[=:]\s*[\"']?)([\w.+-]+)"
 )
@@ -217,7 +217,8 @@ class _Inspection:
         self.owners = [x for x in rules.policy.owners if not _PLACEHOLDER.search(x)]
         # The files that are neither copied in nor broken, once `sort_files` ran.
         self.mine: tuple[str, ...] = ()
-        self.copied: set[str] = set(_copied_in(root))
+        self.vendored = _copied_in(root)
+        self.copied: set[str] = set(self.vendored)
         self.copied |= set(license_texts.copied_paths(_read(root / NOTICE) or ""))
         # Each copied-in folder to the licence file in it.
         self.components: dict[str, str] = {}
@@ -264,6 +265,7 @@ class _Inspection:
     def sort_files(self) -> None:
         """Set aside what was copied in, and each manifest that can't be read."""
         self._find_components()
+        self._part_texts()
         mine = []
         for name in self.files:
             if name.startswith(f"{license_texts.FOLDER}/") or self._is_copied(name):
@@ -404,6 +406,10 @@ class _Inspection:
                 continue
             folder = path.parent.as_posix()
             text = self.read(name) or ""
+            if license_texts.copyleft(text):
+                # `_part_texts` says what it is.
+                old.add(folder)
+                continue
             found = recognise(text, policy)
             if not self._is_copied(name):
                 ours = found is None and _NAMES_US.search(text) is not None
@@ -436,6 +442,49 @@ class _Inspection:
             if not same:
                 self.components.setdefault(folder, name)
         self.copied |= old | set(self.components)
+
+    def _part_texts(self) -> None:
+        """Check for a copyleft text, and for an ``x.LICENSE`` NOTICE doesn't cover."""
+        notice = self.read(NOTICE) or ""
+        for name in self.files:
+            path = PurePosixPath(name)
+            thing = license_texts.covers(path.name)
+            nested = "/" in name and license_names([path.name])
+            if not (thing or nested or path.parts[0] == license_texts.FOLDER):
+                continue
+            if self._is_sample(name) or (self.root / name).is_symlink():
+                continue
+            text = self.read(name) or ""
+            if title := license_texts.copyleft(text):
+                self._copyleft(path, title)
+                continue
+            named = not license_texts.unnamed(notice, [name])
+            if not thing or named or _NAMES_US.search(text):
+                continue
+            beside = path.with_name(thing).as_posix()
+            its = [x for x in self.files if x == beside or x.startswith(f"{beside}.")]
+            if any(map(self._is_copied, its)):
+                continue
+            if reads := license_texts.recognise_text(text):
+                said = f"reads as {reads}, and NOTICE doesn't say what it's for"
+                self.add("component", name, f"{said}. Add it with `licenses add`")
+
+    def _copyleft(self, path: PurePosixPath, title: str) -> None:
+        # The dependency licence gate judges what the config lists.
+        if any(path.is_relative_to(folder) for folder in self.vendored):
+            return
+        beside = [x for x in self.files if PurePosixPath(x).parent == path.parent]
+        names = license_names(PurePosixPath(x).name for x in beside)
+        other = [
+            x
+            for x in names
+            if not license_texts.copyleft(self.read(path.with_name(x).as_posix()) or "")
+        ]
+        said = f"is the {title}, so what it covers can't be in a repo of ours"
+        if other:
+            said = f"is the {title}, so NOTICE should say we took it under {other[0]}"
+        level = Level.NOTE if other else Level.ERROR
+        self.add("component", path.as_posix(), said, level=level)
 
     def _claims(self, folder: str) -> bool:
         """Return True when a manifest in ``folder`` names the repo's licence."""

@@ -11,6 +11,7 @@ and ``LICENSES/<component>-NOTICE``, each named in the root NOTICE.
 """
 
 import functools
+import itertools
 import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
@@ -41,6 +42,17 @@ _TITLE_LINE = re.compile(
     re.IGNORECASE,
 )
 _LINE_CHARS = 500
+# How to apply Apache-2.0 comes after its terms, and older copies word it their way.
+_APPENDIX = re.compile(
+    r"(?<=END OF TERMS AND CONDITIONS)\s+APPENDIX: How to apply the Apache License"
+    r".{0,1600}?limitations\s+under\s+the\s+License\.",
+    re.DOTALL,
+)
+_COPYLEFT = re.compile(
+    r"\W*(?:the )?(GNU (?:AFFERO )?GENERAL PUBLIC LICENSE|Server Side Public License)\W*",
+    re.IGNORECASE,
+)
+_FOR_ONE = re.compile(r"(.+)\.(?:LICEN[CS]E|COPYING)(?:\.(?:md|txt))?", re.IGNORECASE)
 _PLACEHOLDER = re.compile(
     r"<(?:year|copyright holders?|owner)>|\[(?:year|yyyy|fullname|name of copyright owner)\]",
     re.IGNORECASE,
@@ -175,17 +187,37 @@ def recognise_text(text: str) -> str | None:
     return best if score >= _RESEMBLES else None
 
 
+def copyleft(text: str) -> str:
+    """Return the title of the GPL, AGPL or SSPL a text opens with, else ""."""
+    for line in text[:_LINE_CHARS].splitlines():
+        if line.strip():
+            title = _COPYLEFT.fullmatch(line)
+            return title[1] if title else ""
+    return ""
+
+
+def covers(file_name: str) -> str:
+    """Return ``x`` for ``x.LICENSE``, the licence of the ``x`` beside it, else ""."""
+    found = _FOR_ONE.fullmatch(file_name)
+    return found[1] if found else ""
+
+
 def _holder_line(line: str) -> bool:
     return len(line) <= _LINE_CHARS and _HOLDER.match(line) is not None
 
 
 def _terms(text: str) -> str:
-    kept = [
-        line
-        for line in text.splitlines()
-        if not _holder_line(line) and not _TITLE_LINE.fullmatch(line[:_LINE_CHARS])
-    ]
-    return text_hash("\n".join(kept), ())
+    lines = _APPENDIX.sub("", text, count=1).splitlines()
+    # Only above the terms: a wrapped term can look like either kind of line.
+    above = itertools.takewhile(
+        lambda line: (
+            not line.strip()
+            or _holder_line(line)
+            or _TITLE_LINE.fullmatch(line[:_LINE_CHARS])
+        ),
+        lines,
+    )
+    return text_hash("\n".join(lines[len(list(above)) :]), ())
 
 
 @functools.cache

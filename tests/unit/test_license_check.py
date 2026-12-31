@@ -231,6 +231,41 @@ def test_a_notice_nobody_can_read_is_fine_with_nothing_to_write(make):
     assert (report.status, report.exit_code, written) == (Status.ALIGNED, 0, [])
 
 
+_THEIRS = MIT.replace("HYPERI PTY LIMITED", "Jane Doe")
+_GPL = "      GNU GENERAL PUBLIC LICENSE\n       Version 3, 29 June 2007\n"
+_FAST = "\nFast, MIT\n  Files: lib/fast.json\n  Licence: LICENSES/fast-MIT.txt\n"
+
+
+@pytest.mark.parametrize(
+    ("files", "notice", "found"),
+    [
+        ({"lib/fast.LICENSE": _THEIRS}, "", ["error lib/fast.LICENSE"]),
+        ({"lib/fast.licence.txt": _THEIRS}, "", ["error lib/fast.licence.txt"]),
+        # NOTICE says what it's for, by the file beside it or by its own name.
+        ({"lib/fast.LICENSE": _THEIRS, "LICENSES/fast-MIT.txt": _THEIRS}, _FAST, []),
+        ({"lib/fast.LICENSE": _THEIRS}, "\nX, MIT\n  Licence: lib/fast.LICENSE\n", []),
+        # REUSE's kind has no licence in it.
+        ({"lib/fast.json.license": "SPDX-License-Identifier: _THEIRS\n"}, "", []),
+        ({"data/x/LICENSE.GPL": _GPL}, "", ["error data/x/LICENSE.GPL"]),
+        ({"data/x/COPYING": _GPL, "data/x/a.c": "x\n"}, "", ["error data/x/COPYING"]),
+        ({"lib/fast.LICENSE": _GPL}, "", ["error lib/fast.LICENSE"]),
+        ({"tests/x/LICENSE.GPL": _GPL}, "", []),
+        # Either one will do, so taking the other is fine.
+        (
+            {"lib/LICENSE.GPL": _GPL, "lib/LICENSE.MIT": _THEIRS},
+            "",
+            ["note lib/LICENSE.GPL", "note lib/LICENSE.MIT"],
+        ),
+    ],
+)
+def test_a_licence_for_one_file_and_a_copyleft_one(make, files, notice, found):
+    notice = f"{APACHE_REPO['NOTICE']}{notice}"
+    extra = {"lib/fast.json": "{}\n", "NOTICE": notice, **files}
+    report = inspect(make({**APACHE_REPO, **extra}))
+    said = [f for f in report.findings if f.rule == "component"]
+    assert sorted(f"{f.level} {f.path}" for f in said) == found
+
+
 def test_a_licence_a_branch_copies_into_the_root_stays(make, monkeypatch):
     theirs = {"COPYING": MIT, "NOTICE": f"{_OWNER}\n\nFast, MIT\n  Files: COPYING\n"}
     files = {k: v for k, v in APACHE_REPO.items() if k != "LICENSE"}

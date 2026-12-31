@@ -6,6 +6,8 @@
 # Copyright: (c) 2026 HYPERI PTY LIMITED
 """Third-party licence texts, their NOTICE entries and ``licenses add``."""
 
+import textwrap
+
 import pytest
 from typer.testing import CliRunner
 
@@ -19,6 +21,7 @@ MIT_TEMPLATE = spdx_text("MIT") or ""
 MIT = MIT_TEMPLATE.replace("<year> <copyright holders>", "2019 Jane Doe")
 MPL = spdx_text("MPL-2.0") or ""
 APACHE = spdx_text("Apache-2.0") or ""
+WRAPPED = "\n".join(textwrap.fill(line, 72) for line in APACHE.splitlines())
 
 
 @pytest.mark.parametrize(
@@ -79,6 +82,17 @@ def test_a_text_is_recognised_over_its_look_alikes(name):
         (MIT, "MIT"),
         (MIT.replace("MIT License", "The MIT License (MIT)"), "MIT"),
         (MIT.replace("Jane Doe", "Jane Doe\nAll rights reserved."), "MIT"),
+        # Wrapped, a term can start like a copyright line, and it's still a term.
+        (WRAPPED, "Apache-2.0"),
+        (WRAPPED.replace("(c) You must", "(c) You need not"), None),
+        # Older copies word the appendix their own way, and some leave it out.
+        (APACHE.replace("[", "{").replace("]", "}"), "Apache-2.0"),
+        (APACHE.partition("APPENDIX")[0], "Apache-2.0"),
+        (f"{APACHE}\nYou may not sell it.\n", None),
+        (
+            APACHE.replace("END OF TERMS", "10. You may not sell it.\nEND OF TERMS"),
+            None,
+        ),
         # The JSON licence is MIT and one more sentence.
         (f"{MIT}\nThe Software shall be used for Good, not Evil.\n", None),
         (MIT.replace("sublicense, ", ""), None),
