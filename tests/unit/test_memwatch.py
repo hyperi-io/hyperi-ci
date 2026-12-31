@@ -6,6 +6,7 @@
 # Copyright: (c) 2026 HYPERI PTY LIMITED
 """Tests for :mod:`hyperi_ci.memwatch`."""
 
+import os
 import signal
 from pathlib import Path
 from typing import Any
@@ -232,7 +233,12 @@ class TestRecord:
             assert len(warned) == 1
             return
         kept = record.read_text(encoding="utf-8").splitlines()
-        assert [line.partition(" ")[2] for line in kept] == [s.strip() for s in said]
+        machine = (
+            f"memory watch 0s: {os.cpu_count()} CPUs, AMD EPYC 9V45, 16.0 GiB memory,"
+            " image 20261111.635"
+        )
+        lines = [line.partition(" ")[2] for line in kept]
+        assert lines == [machine, *(s.strip() for s in said)]
         assert all(line[10] == "T" and line[19:21] == "Z " for line in kept)
         assert warned == []
 
@@ -277,6 +283,8 @@ class TestRecord:
         rows += [(pid, 10, "t", 1) for pid in tests]
         (tmp_path / "proc").mkdir()
         proc = _proc(tmp_path / "proc", rows)
+        (proc / "cpuinfo").write_text("model name\t: AMD EPYC 9V45\n", encoding="utf-8")
+        monkeypatch.setenv("ImageVersion", "20261111.635")
         for pid in tests:
             _start(proc, pid, 10, pid, "deps/a", "--exact", f"t{pid}", "--nocapture")
         said: list[str] = []
@@ -289,6 +297,7 @@ class TestRecord:
             proc=proc,
             read_stall=_Feed(shares),
             read_refaults=lambda: None,
+            read_total=lambda: 16 << 30,
             record=record,
             kill=lambda _pid, _signum: None,
         )
