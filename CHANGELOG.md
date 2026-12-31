@@ -3,6 +3,12 @@
 Rendered by CI and committed back at the end of a release -- do not edit by
 hand. Release notes also appear on the GitHub Releases page, one per tag.
 
+## [2.17.93](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.92...v2.17.93) (2026-12-31)
+
+### Bug Fixes
+
+* **native-deps:** stop a stalled apt fetch and run it again ([0c29c70](https://github.com/hyperi-io/hyperi-ci/commit/0c29c7065b596bb9f6c2878dcc0744e8df26c952))
+
 ## [2.17.92](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.91...v2.17.92) (2026-12-31)
 
 ### Bug Fixes
