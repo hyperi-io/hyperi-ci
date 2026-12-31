@@ -17,7 +17,7 @@ test:
 Every 30s it logs:
 
 ```text
-memory watch 90s: 1.2 GiB available, swap 6.3 GiB used, full stall 62%, refaults 48211 anon, 9032 file, disk 9.1 GiB free; largest: <5 processes by RSS>
+memory watch 90s: 1.2 GiB available, swap 6.3 GiB used, full stall 62%, refaults 48211 anon, 9032 file, cpu wait 71%, io stall 3%, disk 9.1 GiB free; largest: <5 processes by RSS>
 memory watch 90s: running <8 tests, longest-running first>
 ```
 
@@ -26,6 +26,8 @@ Available is the smaller of the host's `MemAvailable` and the cgroup's headroom 
 Full stall is the share of the interval every task in the cgroup was waiting on memory (PSI "full"), read from the cgroup's `memory.pressure`. A kernel without PSI logs `no PSI` and never stops.
 
 Refaults are the pages the cgroup faulted back in over the interval, from `workingset_refault_anon` and `workingset_refault_file` in its `memory.stat`. Anon pages come back from swap, so a climb there is thrash. File pages come back from disk, and a climb there alone is page-cache reclaim, which a link step under rust-lld stalls on with swap flat.
+
+CPU wait and IO stall are the whole machine's, from `/proc/pressure`: the share of the interval some task waited for a CPU, and every task waited on the disk. They never stop a run. They are there for a lost runner whose last line shows memory to spare.
 
 A stalled heartbeat counts toward a stop only when both hold:
 

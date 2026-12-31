@@ -23,6 +23,7 @@ import mmap
 import os
 import shutil
 import signal
+import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -37,6 +38,7 @@ from hyperi_ci.memory import (
     cgroup_v2_memory_stall,
     cgroup_v2_refaults,
     memory_limit,
+    psi_total_seconds,
     swap_used,
 )
 from hyperi_ci.swap import HOST_ENV, MODE_ENV
@@ -47,6 +49,9 @@ _TOP = 5
 _RUNNING = 8
 _KEY = "test.memory_watch"
 _MIB = 1024**2
+# What each line says of the whole machine: a runner agent starved of CPU or disk
+# goes quiet with memory to spare.
+_HOST_PRESSURE = {"cpu": ("some", "cpu wait"), "io": ("full", "io stall")}
 
 
 @dataclass(frozen=True, slots=True)
@@ -218,6 +223,17 @@ def _disk_free() -> int | None:
         return None
 
 
+def _host_pressure(proc: Path) -> dict[str, float]:
+    """Return the machine's CPU wait and disk stall so far, in seconds."""
+    found = {}
+    for name, (kind, _said) in _HOST_PRESSURE.items():
+        text = _read(proc / "pressure" / name) or ""
+        seconds = psi_total_seconds(text, kind)
+        if seconds is not None:
+            found[name] = seconds
+    return found
+
+
 def _gib(value: int | None) -> str:
     return "unknown" if value is None else f"{value / GIB:.1f} GiB"
 
@@ -258,6 +274,7 @@ class MemoryWatch:
         read_refaults: Callable[[], Refaults | None] = cgroup_v2_refaults,
         read_disk: Callable[[], int | None] = _disk_free,
         record: Path | None = None,
+        clock: Callable[[], float] = time.monotonic,
         kill: Callable[[int, int], None] = os.kill,
     ) -> None:
         """Take the stall and refault baselines the first heartbeat measures from.
@@ -274,6 +291,7 @@ class MemoryWatch:
                 or None where the kernel does not split anon from file.
             read_disk: Free space on the checkout's disk, in bytes.
             record: File each line is appended to, or None to log only.
+            clock: The time in seconds, for the machine's CPU and disk waits.
             kill: Sends a signal to a pid.
 
         """
@@ -291,6 +309,8 @@ class MemoryWatch:
         self._last_elapsed = 0.0
         self._last_stall = read_stall()
         self._last_refaults = read_refaults()
+        self._clock = clock
+        self._last_pressure = (clock(), _host_pressure(proc))
         self._run = 0
         self.aborted = False
 
@@ -321,6 +341,7 @@ class MemoryWatch:
         self._say(
             f"memory watch {elapsed:.0f}s: {_gib(available)} available,"
             f" swap {_gib(self._read_swap())} used, {stall}, {faulted},"
+            f"{self._host_shares()}"
             f" disk {_gib(self._read_disk())} free; largest: {top}"
         )
         limit = self._settings.abort_stall_percent
@@ -392,6 +413,26 @@ class MemoryWatch:
         if now is None or before is None:
             return None
         return Refaults(max(0, now.anon - before.anon), max(0, now.file - before.file))
+
+    def _host_shares(self) -> str:
+        """Say how much of the time since the last line the machine waited.
+
+        Timed here, not by the heartbeat: a starved machine is slow to list its
+        processes, and that wait would count against too short an interval.
+        """
+        was, before = self._last_pressure
+        now, waited = self._last_pressure = (self._clock(), _host_pressure(self._proc))
+        if now <= was:
+            return ""
+        shares = {
+            name: (waited[name] - before[name]) / (now - was) * 100
+            for name in waited
+            if name in before
+        }
+        return "".join(
+            f" {_HOST_PRESSURE[name][1]} {min(100.0, max(0.0, share)):.0f}%,"
+            for name, share in shares.items()
+        )
 
     def _stall_share(self, elapsed: float) -> float | None:
         now = self._read_stall()
