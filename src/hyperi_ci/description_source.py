@@ -200,17 +200,38 @@ def repo_slug(cwd: Path | None = None) -> str | None:
 
 
 def remote_slug(cwd: Path | None = None) -> str | None:
-    """Return the ``owner/name`` the git remote ``origin`` points at on GitHub."""
-    result = run_cmd(
-        ["git", "remote", "get-url", "origin"],
-        capture=True,
-        check=False,
-        cwd=str(cwd) if cwd else None,
-    )
-    if result.returncode != 0:
-        return None
-    found = _GITHUB_REMOTE.fullmatch(result.stdout.strip())
+    """Return the ``owner/name`` on GitHub this checkout belongs to.
+
+    It's ``origin``, or the remote git is set to push to when both have the same
+    owner, as after a repo is replaced. Another owner's is a fork.
+    """
+    origin = _github_slug(_git_line(["remote", "get-url", "origin"], cwd))
+    branch = _git_line(["symbolic-ref", "--quiet", "--short", "HEAD"], cwd)
+    # Not the remote a branch tracks, which can be a template's.
+    remote = branch and _git_line(["config", f"branch.{branch}.pushRemote"], cwd)
+    remote = remote or _git_line(["config", "remote.pushDefault"], cwd)
+    # git takes a URL there too, and one can hold a password.
+    if not origin or remote not in _git_line(["remote"], cwd).split():
+        return origin
+    pushed = _github_slug(_git_line(["remote", "get-url", "--push", remote], cwd))
+    same = pushed is not None and _owner(pushed) == _owner(origin)
+    return pushed if same else origin
+
+
+def _github_slug(url: str) -> str | None:
+    found = _GITHUB_REMOTE.fullmatch(url)
     return found["slug"] if found else None
+
+
+def _owner(slug: str) -> str:
+    return slug.partition("/")[0].casefold()
+
+
+def _git_line(args: list[str], cwd: Path | None) -> str:
+    """Return what a git command prints, "" when it fails."""
+    where = str(cwd) if cwd else None
+    result = run_cmd(["git", *args], capture=True, check=False, cwd=where)
+    return result.stdout.strip() if result.returncode == 0 else ""
 
 
 def github_description(

@@ -184,7 +184,21 @@ def text_note(file_name: str, text: str) -> str:
     if licence in NEEDS_HOLDER and not any(map(_holder_line, text.splitlines())):
         return "names no copyright holder, so check its release names none"
     reads = recognise_text(text)
-    return f"reads as {reads}, not {licence}" if reads not in (None, licence) else ""
+    if reads in (None, licence):
+        return ""
+    if _has_all_of(text, licence):
+        return f"has the {licence} text and more, and reads as {reads}"
+    return f"reads as {reads}, not {licence}"
+
+
+def _has_all_of(text: str, licence: str) -> bool:
+    """Return True when a licence's terms are in ``text``, whole and in order."""
+    # No spaces or hyphens, as copies write NONINFRINGEMENT either way.
+    wanted, has = (
+        re.sub(r"\W+", "", x.casefold())
+        for x in (_bare(spdx_text(licence) or ""), text)
+    )
+    return bool(wanted) and wanted in has
 
 
 def recognise_text(text: str) -> str | None:

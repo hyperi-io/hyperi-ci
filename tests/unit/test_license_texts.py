@@ -20,6 +20,8 @@ from hyperi_ci.license_rules import spdx_ids, spdx_text
 
 MIT_TEMPLATE = spdx_text("MIT") or ""
 MIT = MIT_TEMPLATE.replace("<year> <copyright holders>", "2019 Jane Doe")
+HYPHENED = MIT.replace("NONINFRINGEMENT", "NON-INFRINGEMENT")
+CC0 = spdx_text("CC0-1.0") or ""
 MPL = spdx_text("MPL-2.0") or ""
 APACHE = spdx_text("Apache-2.0") or ""
 _END = "END OF TERMS AND CONDITIONS"
@@ -62,6 +64,9 @@ def test_a_file_name_ends_with_its_licence(name, licence):
         ("s-MIT.txt", MIT.replace("Copyright (c) 2019 Jane Doe", ""), "", "no copyright"),
         ("uap-Apache-2.0.txt", "Apache License, Version 2.0\n", "", "not the full"),
         ("fast-BSD-3-Clause.txt", MIT, "", "not the full"),
+        ("fast-MIT-0.txt", MIT, "", "reads as MIT, not MIT-0"),
+        ("site-MIT.txt", f"{MIT}\n{CC0}", "", "has the MIT text and more, and reads as CC0"),
+        ("site-MIT.txt", f"{HYPHENED}\n{CC0}", "", "has the MIT text and more"),
         ("x-LicenseRef-odd.txt", "Do what you like.\n", "", ""),
         ("fast-NOTICE", "Fast\n", "", ""),
         ("fast.md", MIT, "is not named", None),

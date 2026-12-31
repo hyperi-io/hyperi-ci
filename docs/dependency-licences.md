@@ -90,7 +90,7 @@ Three commands bring a repo's licence files to the standard, and none of them ch
 
 ### How it decides
 
-- The licence a repo has is the one on GitHub's default branch, so an edit on a branch can't pass as the starting point. With no remote, every version in the local history counts. Two root licence files that differ are unknown, and a repo that doesn't answer is an error, never "no licence".
+- The licence a repo has is the one on GitHub's default branch, so an edit on a branch can't pass as the starting point. The repo is the one `origin` names. Where `origin` is a repo you've replaced, run `git config remote.pushDefault <remote>` to use the new one, which needs the same owner. With no remote, every version in the local history counts. Two root licence files that differ are unknown, and a repo that doesn't answer is an error, never "no licence".
 - The class comes from `.hyperi-ci.yaml`, then `.hyperi-classification`, then the org property. No environment variable changes it. `align` writes a class found only on the org property into the repo.
 - The licence it should have is the first one its class lists in `src/hyperi_ci/config/license-policy.yaml`, or the one it has when the class lists that too. `licensing.license` in `.hyperi-ci.yaml` picks another from the list.
 - A text is known by a hash of its words and punctuation, so layout doesn't matter and one changed word does. The published licence matchers we tried still call Apache-2.0 with its warranty clause cut out "Apache-2.0".
