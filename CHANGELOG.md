@@ -3,6 +3,19 @@
 Rendered by CI and committed back at the end of a release -- do not edit by
 hand. Release notes also appear on the GitHub Releases page, one per tag.
 
+## [2.17.89](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.88...v2.17.89) (2026-12-31)
+
+### Bug Fixes
+
+* **ci:** allow 90 minutes for rehearsals and isolate tests ([dd0f41b](https://github.com/hyperi-io/hyperi-ci/commit/dd0f41b9db137feb202125aaf973bf96acbb6893))
+* **licenses:** check and align a repo's own licence files ([375d469](https://github.com/hyperi-io/hyperi-ci/commit/375d4691c9801f7cbd902b1fb88dc6b51c2f5ba9))
+* **licenses:** stop at any uncommitted licence edit ([e79f461](https://github.com/hyperi-io/hyperi-ci/commit/e79f46193d3acd6c9c6af5e5d71c09446f80466a))
+* **rust:** check Cargo.lock before a repo's own gates run ([d29acb9](https://github.com/hyperi-io/hyperi-ci/commit/d29acb95226cfa4dc2a77009ff699972017b857e))
+* **rust:** compile Kani proofs on a pull request ([289bb2a](https://github.com/hyperi-io/hyperi-ci/commit/289bb2a03e2a63420886608e1504cb007bb07719))
+* **rust:** fail the build on a stale Cargo.lock ([a22efac](https://github.com/hyperi-io/hyperi-ci/commit/a22efacf36df89b0baf705cfd3b2b8c7c5361653))
+* **rust:** leave out Kani flags the manifest gives ([d74c36f](https://github.com/hyperi-io/hyperi-ci/commit/d74c36f14966eae521f70bbae160b5b77c7bb976))
+* **rust:** log CPU wait and disk stall in the test record ([77553d8](https://github.com/hyperi-io/hyperi-ci/commit/77553d8190ae69f1cc0ae49276b362108edddf0c))
+
 ## [2.17.88](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.87...v2.17.88) (2026-12-30)
 
 ### Bug Fixes
