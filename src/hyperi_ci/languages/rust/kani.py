@@ -26,7 +26,7 @@ from hyperi_ci.common import env_true, error, info, run_cmd, success, warn
 from hyperi_ci.config import CIConfig
 from hyperi_ci.crate_shape import kani_in_tests, uses_kani
 from hyperi_ci.languages.quality_common import resolve_tool_mode
-from hyperi_ci.languages.rust._manifest import is_workspace
+from hyperi_ci.languages.rust._manifest import is_workspace, kani_flags
 from hyperi_ci.native_tools import fetch_verified
 from hyperi_ci.tools import matches_pin
 from hyperi_ci.versions import tool_sha256, tool_version
@@ -114,10 +114,13 @@ def run(config: CIConfig, extra_env: dict[str, str] | None = None) -> int:
 
     cmd = ["cargo", "kani"]
     # cargo kani exits 0 over a harness it skipped, so name every place one can
-    # be: a crate outside `default-members`, and a crate's `tests/`.
-    if is_workspace():
+    # be: a crate outside `default-members`, and a crate's `tests/`. Kani puts the
+    # manifest's own flags on the same command, and refuses `--package` beside
+    # `--workspace` or a flag given twice.
+    own = kani_flags()
+    if is_workspace() and not own & {"package", "workspace"}:
         cmd.append("--workspace")
-    if kani_in_tests(Path.cwd()):
+    if kani_in_tests(Path.cwd()) and "tests" not in own:
         cmd.append("--tests")
     compile_only = env_true(_COMPILE_ONLY)
     if compile_only:

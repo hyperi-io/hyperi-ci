@@ -208,7 +208,7 @@ build:
 
 A repo with Kani harnesses gets a `Kani` job. A release run proves them, and so does a push to main unless it changes only docs. A PR and a merge queue compile them with `cargo kani --only-codegen` and prove nothing, so one that no longer builds fails there. Plan looks for `#[kani::proof]` or `cfg(kani)` under a crate's `src` or `tests`, or a `[package.metadata.kani]` or `[workspace.metadata.kani]` table. A repo with none gets no job and installs nothing.
 
-The job runs `hyperi-ci run kani`. It installs the pinned `kani-verifier` (versions.yaml), checks the verifier bundle's sha256, and runs `cargo kani`. It adds `--workspace` in a workspace, and `--tests` where a harness is under `tests/`, because Kani skips those otherwise and still exits 0. A failed harness blocks the release. `quality.rust.kani: warn` reports it and passes, and `disabled` skips the job's work.
+The job runs `hyperi-ci run kani`. It installs the pinned `kani-verifier` (versions.yaml), checks the verifier bundle's sha256, and runs `cargo kani`. It adds `--workspace` in a workspace, and `--tests` where a harness is under `tests/`, because Kani skips those otherwise and still exits 0. Where the manifest's Kani `flags` name a `package`, `workspace` or `tests`, the manifest decides. A failed harness blocks the release. `quality.rust.kani: warn` reports it and passes, and `disabled` skips the job's work.
 
 Kani reads its features and options from Cargo.toml, so a harness behind a feature needs no hyperi-ci setting. It reads the Cargo.toml the job runs in, so a workspace sets `[workspace.metadata.kani]` in the root one:
 
