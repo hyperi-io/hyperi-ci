@@ -31,6 +31,7 @@ from pathlib import Path
 
 from hyperi_ci.common import error, info, is_linux, warn
 from hyperi_ci.config import CIConfig
+from hyperi_ci.cpu import cpu_model
 from hyperi_ci.memory import (
     GIB,
     Refaults,
@@ -234,6 +235,13 @@ def _host_pressure(proc: Path) -> dict[str, float]:
     return found
 
 
+def _machine(proc: Path, total: int | None) -> str:
+    """Name the CPU, memory and image, to compare one lost runner with another."""
+    cpu = cpu_model(proc / "cpuinfo") or "unknown"
+    image = os.environ.get("ImageVersion") or "unknown"
+    return f"{os.cpu_count()} CPUs, {cpu}, {_gib(total)} memory, image {image}"
+
+
 def _gib(value: int | None) -> str:
     return "unknown" if value is None else f"{value / GIB:.1f} GiB"
 
@@ -313,6 +321,7 @@ class MemoryWatch:
         self._last_pressure = (clock(), _host_pressure(proc))
         self._run = 0
         self.aborted = False
+        self._keep(f"memory watch 0s: {_machine(proc, read_total())}")
 
     def __call__(self, elapsed: float, pid: int) -> None:
         """Log one sample, and stop the command once the stall has held.
