@@ -12,7 +12,7 @@ from pathlib import Path
 
 from hyperi_ci.common import curl_read
 from hyperi_ci.description_source import remote_slug
-from hyperi_ci.license_check import only_reported
+from hyperi_ci.license_check import only_reported, uncommitted
 from hyperi_ci.license_repo import RepoReadError, declared_class
 from hyperi_ci.license_rules import load_rules
 from hyperi_ci.license_texts import (
@@ -22,6 +22,7 @@ from hyperi_ci.license_texts import (
     TextError,
     add,
     exact_licence,
+    only_gains,
     recognise_text,
     says_changed,
     text_note,
@@ -31,7 +32,7 @@ from hyperi_ci.repo_path import confine
 
 
 class NothingWrittenError(ValueError):
-    """The repo's class is one that is checked and never written."""
+    """The repo's class is never written, or a write would lose an edit."""
 
 
 def _decoded(body: bytes) -> str:
@@ -101,7 +102,8 @@ def add_component(
         The paths written, and what is left to do by hand.
 
     Raises:
-        NothingWrittenError: The repo is a fork, a spike or has no class.
+        NothingWrittenError: The repo is a fork, a spike or has no class, or a text
+            already there has an edit no commit has.
         TextError: A text can't be read or recognised, or we can't ship it.
         RepoPathError: A copied file is outside the repo.
         RepoReadError: The repo's class could not be read anywhere.
@@ -125,6 +127,9 @@ def add_component(
     if missing := [str(path) for path in paths if not path.exists()]:
         raise TextError(f"no such file: {', '.join(missing)}")
     files = [path.relative_to(root.resolve()).as_posix() for path in paths]
+    if odd := [name for name in files if {",", "\n"} & set(name)]:
+        said = f"NOTICE lists files on one line with commas between, so rename {odd[0]}"
+        raise TextError(said)
     notice = _text(notice_from) if notice_from else ""
     component = replace(component, licence=licence, files=files, notice=notice)
 
@@ -137,8 +142,17 @@ def add_component(
         repo=(slug or root.resolve().name).rsplit("/", 1)[-1],
         year=datetime.now(UTC).year,
     )
-    for name in writes:
-        confine(name, root, key="its folder")
+    for name, body in writes.items():
+        path = confine(name, root, key="its folder")
+        if not path.is_file() or (old := path.read_bytes()) == body.encode("utf-8"):
+            continue
+        if name == NOTICE and only_gains(old.decode("utf-8"), body):
+            continue
+        # A write would go through a link to a file git knows by another name.
+        linked = path != root.resolve() / name
+        if linked or uncommitted(root, name):
+            why = "is a link" if linked else "has changes no commit has"
+            raise NothingWrittenError(f"nothing is written here: {name} {why}")
     (root / FOLDER).mkdir(exist_ok=True)
     for name, body in writes.items():
         (root / name).write_bytes(body.encode("utf-8"))

@@ -237,6 +237,8 @@ class _Inspection:
             # By letter case too, because LICENSE and License can be one file.
             if path.casefold() not in {name.casefold() for name in self.files}:
                 held = held or "is ignored by git"
+            if self._is_copied(path):
+                held = held or "was copied in, NOTICE says"
             if held:
                 self.add(rule, path, f"{held}, so it isn't touched")
                 return False
@@ -321,7 +323,8 @@ class _Inspection:
 
     def license_file(self, given: Published) -> None:
         policy, licence = self.rules.policy, self.licence
-        named = license_names(name for name in self.files if "/" not in name)
+        at_root = (name for name in self.files if "/" not in name)
+        named = [x for x in license_names(at_root) if not self._is_copied(x)]
         for name in named[1:]:
             self.add("license-file", name, "is a second licence file in the root")
         current = named[0] if named else ""
@@ -650,9 +653,11 @@ class _Inspection:
         for path in license_texts.missing_source(new, mpl):
             self.add("notice", NOTICE, f"doesn't say where the source of {path} is")
         for path in license_texts.modified_files(notice):
-            text = self.read(path)
+            text = self.read(path) if path in self.files else None
             if text is not None and not license_texts.says_changed(text):
-                self.add("notice", path, "NOTICE says it's modified, and it doesn't")
+                # A JSON file, for one, has nowhere to say so.
+                said = "NOTICE says it's modified, and it doesn't"
+                self.add("notice", path, said, level=Level.NOTE)
 
     def packages(self) -> None:
         """Check that each published package ships the licence files."""
@@ -940,11 +945,18 @@ def _filled(template: Template, owners: Sequence[str], fetch: Fetch) -> str:
     return text
 
 
-def _uncommitted(root: Path) -> set[str]:
-    """Return every file with a change, or a whole text, that no commit has."""
+def uncommitted(root: Path, path: str = "") -> set[str]:
+    """Return every file with a change, or a whole text, that no commit has.
+
+    Args:
+        root: The repo root.
+        path: Look at this one alone, and count it when git ignores it.
+
+    """
     command = ["git", "-C", str(root), "status", "--porcelain", "-z", "--no-renames"]
+    where = ["--ignored", "--", f":(literal,icase){path}"] if path else ["."]
     result = run_cmd(
-        [*command, "--untracked-files=all", "."], check=False, capture=True
+        [*command, "--untracked-files=all", *where], check=False, capture=True
     )
     if result.returncode != 0:
         raise RepoReadError(f"git status failed: {result.stderr.strip()}")
@@ -964,7 +976,7 @@ class _Before:
     def __init__(self, root: Path) -> None:
         self.root = root
         self.files: dict[str, bytes | Path | None] = {}
-        self.dirty = {name.casefold() for name in _uncommitted(root)}
+        self.dirty = {name.casefold() for name in uncommitted(root)}
 
     def read(self, name: str) -> bytes | Path | None:
         if name in self.files:
@@ -1000,9 +1012,8 @@ class _Before:
             base = PurePosixPath(name).name
             if base == NOTICE and isinstance(new, str):
                 old = self.read(name)
-                added = iter(new.splitlines())
                 was = old.decode("utf-8", "replace") if isinstance(old, bytes) else ""
-                if not all(line in added for line in was.splitlines()):
+                if not license_texts.only_gains(was, new):
                     lost.append(name)
             elif (
                 license_names([base])
@@ -1015,6 +1026,19 @@ class _Before:
             for name in set(lost)
             if name.casefold() in self.dirty and isinstance(self.read(name), bytes)
         )
+
+
+def _stops(root: Path, report: Report, rules: Rules, before: _Before) -> list[Finding]:
+    """Return why the report's fixes can't be written, [] when they can."""
+    if os.path.lexists(root / NOTICE) and _read(root / NOTICE) is None:
+        said = "can't be read, so align doesn't know what was copied in"
+        return [Finding("notice", NOTICE, f"{said} and writes nothing")]
+    said = (
+        "has changes no commit has, so align writes nothing. Commit it or put it "
+        "back, then run align again"
+    )
+    lost = before.would_lose(report, rules)
+    return [Finding("uncommitted", name, said) for name in lost]
 
 
 def _apply(root: Path, report: Report, fetch: Fetch, before: _Before) -> None:
@@ -1067,14 +1091,9 @@ def align(root: Path, *, fetch: Fetch = fetch_template) -> tuple[Report, list[st
             if not (report.writes or report.links or report.removes):
                 break
             # A later pass can find one that the first did not.
-            if unsaved := before.would_lose(report, rules):
+            if stops := _stops(root, report, rules, before):
                 before.put_back()
-                said = (
-                    "has changes no commit has, so align writes nothing. Commit it "
-                    "or put it back, then run align again"
-                )
-                report.findings = [Finding("uncommitted", x, said) for x in unsaved]
-                report.status = Status.DIFFERS
+                report.findings, report.status = stops, Status.DIFFERS
                 return report, []
             _apply(root, report, fetch, before)
     except BaseException:

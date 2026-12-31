@@ -211,6 +211,59 @@ def test_an_edit_that_is_not_utf_8_is_never_deleted(make):
     assert (root / "COPYING").read_bytes() == b"Copyright Zo\xeb\n"
 
 
+def test_a_notice_nobody_can_read_stops_before_a_write(make):
+    root = make({**APACHE_REPO, "package.json": '{"name": "x"}\n'})
+    (root / "NOTICE").write_bytes(b"Zo\xeb\n  Files: lib\n")
+    before = _tree(root)
+    assert "package.json" in inspect(root).writes
+    report, written = align(root, fetch=_template)
+    assert (report.exit_code, written, _tree(root)) == (1, [], before)
+    assert (report.status, _errors(report)) == (
+        Status.DIFFERS,
+        [("notice", "NOTICE")],
+    )
+
+
+def test_a_notice_nobody_can_read_is_fine_with_nothing_to_write(make):
+    root = make(PRODUCT)
+    (root / "NOTICE").write_bytes(b"Zo\xeb\n")
+    report, written = align(root, fetch=_template)
+    assert (report.status, report.exit_code, written) == (Status.ALIGNED, 0, [])
+
+
+def test_a_licence_a_branch_copies_into_the_root_stays(make, monkeypatch):
+    theirs = {"COPYING": MIT, "NOTICE": f"{_OWNER}\n\nFast, MIT\n  Files: COPYING\n"}
+    files = {k: v for k, v in APACHE_REPO.items() if k != "LICENSE"}
+    root = make({**files, "LICENSE.md": APACHE_REPO["LICENSE"], **theirs})
+    main = Published({"LICENSE": APACHE_REPO["LICENSE"]})
+    monkeypatch.setattr(license_check, "published", lambda _root: main)
+    report, _ = align(root, fetch=_template)
+    assert report.exit_code == 0, report
+    assert (root / "COPYING").read_text(encoding="utf-8") == MIT
+    assert (root / "LICENSE").is_file() and not (root / "LICENSE.md").exists()
+
+
+def test_a_file_notice_says_was_copied_in_is_never_a_template(make):
+    entry = "Fast, MIT\n  Files: COMMERCIAL.md\n  Licence: LICENSES/fast-MIT.txt\n"
+    theirs = {"COMMERCIAL.md": "Fast's terms.\n", "LICENSES/fast-MIT.txt": MIT}
+    root = make({**PRODUCT, **theirs, "NOTICE": f"{_OWNER}\n\n{entry}"})
+    report, _ = align(root, fetch=_template)
+    assert ("bundle", "COMMERCIAL.md") in _errors(report)
+    assert (root / "COMMERCIAL.md").read_text(encoding="utf-8") == "Fast's terms.\n"
+
+
+@pytest.mark.parametrize(
+    ("text", "found"),
+    [("x = 1\n", 1), ("# Modified\nx\n", 0), ("# Modifications (c) 2026 Us\n", 0)],
+)
+def test_a_file_notice_says_we_changed_has_to_say_so(make, text, found):
+    entry = "Fast, MIT, modified\n  Files: a.py\n  Licence: LICENSES/fast-MIT.txt\n"
+    notice = f"{APACHE_REPO['NOTICE']}\n{entry}"
+    files = {"a.py": text, "LICENSES/fast-MIT.txt": MIT, "NOTICE": notice}
+    report = inspect(make({**APACHE_REPO, **files}))
+    assert [f.level for f in report.findings if f.path == "a.py"] == ["note"] * found
+
+
 def test_a_stop_in_a_later_pass_puts_back_what_the_first_wrote(make):
     policy = "AI-TRAINING-POLICY.md"
     root = make({k: v for k, v in PRODUCT.items() if k != policy})

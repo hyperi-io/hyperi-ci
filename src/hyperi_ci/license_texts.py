@@ -52,7 +52,8 @@ _NAMED_PATH = re.compile(
 )
 # zlib's own terms say "altered source versions must be plainly marked".
 _SAYS_CHANGED = re.compile(
-    r"\b(modified|changed|adapted|altered(?! source versions))\b", re.IGNORECASE
+    r"\b(modif(?:ied|ications?)|change[ds]|adapted|altered(?! source versions))\b",
+    re.IGNORECASE,
 )
 _LABELS = ("Files", "Licence", "Notice")
 
@@ -272,8 +273,11 @@ def _entries(notice: str) -> list[dict[str, list[str]]]:
 
 
 def copied_paths(notice: str) -> list[str]:
-    """Return the files, folders and globs the entries say were copied in."""
-    listed = [path for entry in _entries(notice) for path in entry.get("Files", ())]
+    """Return the files, folders and globs a ``Files:`` line says were copied in.
+
+    Any paragraph's counts, because an entry by hand can lack the other labels.
+    """
+    listed = [x for part in _paragraphs(notice) for x in _entry(part).get("Files", ())]
     paths = [PurePosixPath(path).as_posix() for path in listed]
     # One that covers the whole repo says nothing.
     return [path for path in paths if path.strip("*/.")]
@@ -299,11 +303,17 @@ def modified_files(notice: str) -> list[str]:
     """Return the paths NOTICE entries marked ``modified`` list on their Files line."""
     found: list[str] = []
     for paragraph in _paragraphs(notice):
-        first, _, rest = paragraph.strip().partition("\n")
-        if not first.rstrip().endswith(", modified"):
-            continue
-        found += _entry(f"\n{rest}").get("Files", [])
-    return found
+        first = paragraph.strip().partition("\n")[0]
+        entry = _entry(paragraph)
+        if "Licence" in entry and first.rstrip().endswith(", modified"):
+            found += entry.get("Files", [])
+    return list(dict.fromkeys(found))
+
+
+def only_gains(old: str, new: str) -> bool:
+    """Return True when ``new`` still has every line of ``old``, in order."""
+    lines = iter(new.splitlines())
+    return all(line in lines for line in old.splitlines())
 
 
 def says_changed(text: str) -> bool:
