@@ -76,6 +76,12 @@ def test_what_the_stage_runs_and_returns(
 _MEMBER = {"a/Cargo.toml": "[package]\n"}
 
 
+def _flags(table: str, flag: str) -> dict[str, str]:
+    """Return a workspace with a proof under ``tests/`` and one Kani flag."""
+    manifest = f"[workspace]\n[package]\n[{table}]\nflags = {{ {flag} }}\n"
+    return {"Cargo.toml": manifest, "tests/k.rs": "#[kani::proof]"}
+
+
 @pytest.mark.parametrize(
     ("files", "args"),
     [
@@ -83,6 +89,16 @@ _MEMBER = {"a/Cargo.toml": "[package]\n"}
         ({"tests/k.rs": "#[kani::proof]"}, ["--tests"]),
         ({"tests/i.rs": "#[test]"}, []),
         ({"Cargo.toml": "[package]\n[workspace]\n"}, ["--workspace"]),
+        # The manifest's own flags go on the same command.
+        (_flags("workspace.metadata.kani", 'package = "a"'), ["--tests"]),
+        (_flags("package.metadata.kani", "workspace = true"), ["--tests"]),
+        (_flags("kani", "tests = true"), ["--workspace"]),
+        # Kani takes an `exclude` only beside `--workspace`.
+        (
+            _flags("workspace.metadata.kani", 'exclude = ["a"]'),
+            ["--workspace", "--tests"],
+        ),
+        ({"Cargo.toml": '[workspace]\nmetadata.kani = "x"\n'}, ["--workspace"]),
         (
             {
                 "Cargo.toml": '[workspace]\nmembers = ["a", "b"]\ndefault-members = ["b"]\n',
