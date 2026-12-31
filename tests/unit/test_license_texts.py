@@ -228,6 +228,41 @@ def test_add_works_offline_and_still_finds_a_fork(
     assert asked == ([] if marker == "fork" else ["o/r"])
 
 
+def test_add_again_never_loses_an_edit(add, tmp_path):
+    assert add(MIT, "--files", "src/fast.py").exit_code == 0
+    # The same text again changes nothing.
+    assert add(MIT, "--files", "src/fast.py").exit_code == 0
+    [text] = (tmp_path / "LICENSES").iterdir()
+    text.write_text(f"{MIT}Ours too.\n", encoding="utf-8")
+    result = add(MIT, "--files", "src/fast.py")
+    assert result.exit_code == 1 and "changes no commit has" in result.output
+    assert text.read_text(encoding="utf-8").endswith("Ours too.\n")
+    # An ignored file is in no commit either.
+    (tmp_path / ".gitignore").write_text("LICENSES/\n", encoding="utf-8")
+    assert add(MIT, "--files", "src/fast.py").exit_code == 1
+    text.write_text(MIT, encoding="utf-8")
+    notice = tmp_path / "NOTICE"
+    edited = notice.read_text(encoding="utf-8").replace("fast.py", "fast.py, src/b.py")
+    notice.write_text(edited, encoding="utf-8")
+    result = add(MIT, "--files", "src/fast.py")
+    assert result.exit_code == 1 and "NOTICE has changes" in result.output
+    assert notice.read_text(encoding="utf-8") == edited
+
+
+def test_add_never_writes_through_a_link_in_the_repo(add, tmp_path):
+    (tmp_path / "LICENSES").mkdir()
+    (tmp_path / "LICENSES/fast-MIT.txt").symlink_to("../src/fast.py")
+    result = add(MIT)
+    assert result.exit_code == 1 and "is a link" in result.output
+    assert (tmp_path / "src/fast.py").read_text(encoding="utf-8") == "x = 1\n"
+
+
+def test_add_refuses_a_name_notice_cannot_list(add, tmp_path):
+    (tmp_path / "src/a,b.py").write_text("x\n", encoding="utf-8")
+    result = add(MIT, "--files", "src/a,b.py")
+    assert result.exit_code == 2 and "commas" in result.output
+
+
 def test_add_never_writes_through_a_link_out_of_the_repo(add, tmp_path):
     outside = tmp_path.parent / f"{tmp_path.name}-other"
     outside.mkdir()
@@ -264,7 +299,8 @@ def test_add_keeps_what_was_there_as_it_was(add, tmp_path):
     notice = tmp_path / "NOTICE"
     before = b"x\r\nCopyright 2026 HyperI\r\n"
     notice.write_bytes(before)
-    result = add(MIT.replace("Jane Doe", "Zo\u00eb").encode("latin-1"))
+    body = MIT.replace("Jane Doe", "Zo\u00eb").encode("latin-1")
+    result = add(body)
     assert result.exit_code == 0, result.output
     text = (tmp_path / "LICENSES/fast-MIT.txt").read_text(encoding="utf-8")
     assert "2019 Zo\u00eb" in text
@@ -273,7 +309,7 @@ def test_add_keeps_what_was_there_as_it_was(add, tmp_path):
     # An entry written by hand stays, and the person is told.
     by_hand = after.replace(b"fast, MIT\r\n", b"fast, MIT\r\n  Used by the parser.\r\n")
     notice.write_bytes(by_hand)
-    result = add(MIT)
+    result = add(body)
     assert result.exit_code == 0 and "by hand" in result.output
     assert notice.read_bytes() == by_hand
 
