@@ -228,9 +228,12 @@ def _owner(slug: str) -> str:
 
 
 def _git_line(args: list[str], cwd: Path | None) -> str:
-    """Return what a git command prints, "" when it fails."""
+    """Return what a git command prints, "" when it fails or git isn't installed."""
     where = str(cwd) if cwd else None
-    result = run_cmd(["git", *args], capture=True, check=False, cwd=where)
+    try:
+        result = run_cmd(["git", *args], capture=True, check=False, cwd=where)
+    except FileNotFoundError:
+        return ""
     return result.stdout.strip() if result.returncode == 0 else ""
 
 

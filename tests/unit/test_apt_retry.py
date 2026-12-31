@@ -10,9 +10,15 @@ A mirror caught mid-sync serves an index whose size disagrees with its Release
 file. apt 2.8.3 fails that fetch once and exits 100 without honouring
 ``Acquire::Retries``, so the update itself has to be re-run after a pause. A
 failure confined to a source hyperi-ci installs nothing from is not retried.
+
+apt can also hang for good part-way through a fetch, so each fetch has a time
+limit and a stopped one is run again.
 """
 
+import os
 import subprocess
+import sys
+from pathlib import Path
 
 import pytest
 
@@ -66,6 +72,17 @@ def _failed(*urls: str) -> str:
             [],
             id="archive-and-unused",
         ),
+        pytest.param(
+            [(124, _failed(_MICROSOFT)), (0, "")], (), 2, [15], ["info"], id="stalled"
+        ),
+        pytest.param(
+            [(137, ""), (-9, "")],
+            (),
+            2,
+            [15],
+            ["info", "info", "warning"],
+            id="stalled-every-time",
+        ),
     ],
 )
 def test_apt_update_retries_only_sources_in_use(
@@ -79,11 +96,15 @@ def test_apt_update_retries_only_sources_in_use(
     from hyperi_ci import native_deps
 
     update_calls: list[list[str]] = []
+    download_calls: list[list[str]] = []
     install_calls: list[list[str]] = []
     sleeps: list[float] = []
     logs: list[str] = []
 
     def fake_stream_cmd(cmd: list[str], **_: object) -> tuple[int, str]:
+        if cmd[-1] == "--download-only":
+            download_calls.append(cmd)
+            return 0, ""
         update_calls.append(cmd)
         return updates[min(len(update_calls), len(updates)) - 1]
 
@@ -91,10 +112,10 @@ def test_apt_update_retries_only_sources_in_use(
         install_calls.append(cmd)
         return subprocess.CompletedProcess(cmd, 0)
 
-    monkeypatch.setattr(native_deps, "sudo_prefix", lambda: [])
+    monkeypatch.setattr(native_deps, "sudo_prefix", lambda: ["sudo"])
     monkeypatch.setattr(native_deps, "stream_cmd", fake_stream_cmd)
     monkeypatch.setattr(native_deps, "run_cmd", fake_run_cmd)
-    monkeypatch.setattr(native_deps, "_ensure_ubuntu_archive", lambda _apt: None)
+    monkeypatch.setattr(native_deps, "_ensure_ubuntu_archive", lambda: None)
     monkeypatch.setattr(native_deps.time, "sleep", sleeps.append)
     monkeypatch.setattr(native_deps, "info", lambda _m: logs.append("info"))
     monkeypatch.setattr(
@@ -103,9 +124,75 @@ def test_apt_update_retries_only_sources_in_use(
 
     assert native_deps.apt_install(["curl"], repo_urls) == 0
     assert len(update_calls) == expected_updates
-    assert all(
-        c == ["apt-get", "-o", "Acquire::Retries=5", "update"] for c in update_calls
-    )
-    assert [c[3] for c in install_calls] == ["install"]
+    apt_get = ["apt-get", "-o", "Acquire::Retries=5"]
+    bounded = ["sudo", "timeout", "-k", "10"]
+    assert all(c == [*bounded, "300", *apt_get, "update"] for c in update_calls)
+    install = [*apt_get, "install", "-y", "--no-install-recommends", "curl"]
+    assert download_calls == [[*bounded, "480", *install, "--download-only"]]
+    assert install_calls == [["sudo", *install]]
     assert sleeps == slept
     assert logs == logged
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="apt-get is Linux only")
+@pytest.mark.parametrize(
+    ("hangs", "times", "exit_code", "installs", "expected_calls"),
+    [
+        pytest.param(
+            "update", 1, 0, True, "update update download install", id="update"
+        ),
+        pytest.param(
+            "download", 1, 0, True, "update download download install", id="download"
+        ),
+        pytest.param(
+            "download", 9, 0, False, "update download download", id="download-each-time"
+        ),
+        pytest.param("", 0, 100, False, "update download", id="no-such-package"),
+    ],
+)
+def test_a_hung_fetch_is_stopped_and_run_again(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    hangs: str,
+    times: int,
+    exit_code: int,
+    installs: bool,
+    expected_calls: str,
+) -> None:
+    """A stand-in apt-get hangs on the first runs of one step, ignoring SIGTERM."""
+    from hyperi_ci import native_deps
+
+    calls = tmp_path / "calls"
+    apt_get = tmp_path / "apt-get"
+    apt_get.write_text(
+        f"""#!/bin/sh
+case "$*" in
+    *--download-only) step=download ;;
+    *install*) step=install ;;
+    *) step=update ;;
+esac
+echo "$step" >> "{calls}"
+if [ "$step" = "{hangs}" ] && [ "$(grep -c "$step" "{calls}")" -le {times} ]; then
+    trap "" TERM
+    while :; do sleep 0.1; done
+fi
+[ "$step" = update ] || exit {exit_code}
+""",
+        encoding="utf-8",
+    )
+    apt_get.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
+    limits = {
+        "limits.apt_update_attempts": 4,
+        "limits.apt_stalled_attempts": 2,
+        "limits.apt_update_seconds": 3 if hangs == "update" else 30,
+        "limits.apt_download_seconds": 3 if hangs == "download" else 30,
+    }
+    monkeypatch.setattr(native_deps, "limit", limits.__getitem__)
+    monkeypatch.setattr(native_deps, "APT_KILL_AFTER", "1")
+    monkeypatch.setattr(native_deps, "APT_UPDATE_BACKOFF_SECONDS", 0)
+    monkeypatch.setattr(native_deps, "sudo_prefix", lambda: [])
+    monkeypatch.setattr(native_deps, "_ensure_ubuntu_archive", lambda: None)
+
+    assert (native_deps.apt_install(["curl"]) == 0) is installs
+    assert calls.read_text(encoding="utf-8").split() == expected_calls.split()

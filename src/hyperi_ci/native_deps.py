@@ -32,7 +32,9 @@ import yaml
 from scalo import logger
 
 from hyperi_ci.apt_retry import (
+    APT_KILL_AFTER,
     APT_RETRY_OPTION,
+    APT_STOPPED,
     APT_UPDATE_BACKOFF_SECONDS,
 )
 from hyperi_ci.common import (
@@ -600,7 +602,27 @@ def _unused_failures(output: str, used_urls: Sequence[str]) -> list[str]:
     return failed
 
 
-def _apt_update(apt_get: list[str], used_urls: Sequence[str] = ()) -> None:
+def _apt_get(*args: str, seconds: int) -> tuple[int, str]:
+    """Run apt-get, stopping it after ``seconds``.
+
+    ``timeout`` runs inside the sudo, because a runner user can't signal root's
+    apt-get. Never for a step that runs dpkg, which must not be cut short.
+    """
+    rc, output = stream_cmd(
+        [
+            *sudo_prefix(),
+            *("timeout", "-k", APT_KILL_AFTER, str(seconds)),
+            *("apt-get", *APT_RETRY_OPTION.split(), *args),
+        ],
+        on_line=None,
+        on_chunk=echo_chunk,
+    )
+    if rc in APT_STOPPED:
+        info(f"apt-get {args[0]} was still fetching after {seconds}s and was stopped")
+    return rc, output
+
+
+def _apt_update(used_urls: Sequence[str] = ()) -> None:
     """Run apt-get update on the ``apt_retry`` schedule.
 
     A mirror mid-sync fails the fetch outright (see that module). A failure
@@ -608,18 +630,23 @@ def _apt_update(apt_get: list[str], used_urls: Sequence[str] = ()) -> None:
     image's packages.microsoft.com entry, is logged once and not retried.
     """
     attempts = limit("limits.apt_update_attempts")
+    stalls_left = limit("limits.apt_stalled_attempts")
     for attempt in range(1, attempts + 1):
-        rc, output = stream_cmd([*apt_get, "update"], on_line=None, on_chunk=echo_chunk)
+        rc, output = _apt_get("update", seconds=limit("limits.apt_update_seconds"))
         if rc == 0:
             return
-        unused = _unused_failures(output, used_urls)
+        if rc in APT_STOPPED:
+            stalls_left -= 1
+            unused = []
+        else:
+            unused = _unused_failures(output, used_urls)
         if unused:
             info(
                 f"apt-get update could not fetch {', '.join(unused)}. hyperi-ci "
                 "installs nothing from there, so the install goes ahead."
             )
             return
-        if attempt == attempts:
+        if attempt == attempts or stalls_left == 0:
             logger.warning("apt-get update failed -- continuing anyway")
             return
         time.sleep(attempt * APT_UPDATE_BACKOFF_SECONDS)
@@ -660,7 +687,7 @@ def _ubuntu_archive_sources(codename: str, arch: str) -> str:
     return f"{main}\n{security}"
 
 
-def _ensure_ubuntu_archive(apt_get: list[str]) -> None:
+def _ensure_ubuntu_archive() -> None:
     """Add the Ubuntu archive when an Ubuntu runner's APT sources lack it.
 
     Some GitHub-hosted image builds configure only third-party repos, so every
@@ -697,7 +724,7 @@ def _ensure_ubuntu_archive(apt_get: list[str]) -> None:
     if write.returncode != 0:
         logger.error(f"Failed to write {_UBUNTU_SOURCES}")
         return
-    _apt_update(apt_get)
+    _apt_update()
     if not _ubuntu_archive_indexed():
         logger.error(
             "apt-get update fetched nothing from the Ubuntu archive after adding "
@@ -706,19 +733,27 @@ def _ensure_ubuntu_archive(apt_get: list[str]) -> None:
 
 
 def apt_install(packages: list[str], repo_urls: Sequence[str] = ()) -> int:
-    """Run apt-get update then install packages. Returns exit code.
+    """Run apt-get update, download the packages, then install them.
 
     ``repo_urls`` are the APT repos the packages come from besides the distro.
+    The download is its own step so a stalled one can be stopped and run again.
+    Returns the exit code of the step that failed, else 0.
     """
-    apt_get = [*sudo_prefix(), "apt-get", *APT_RETRY_OPTION.split()]
-    _apt_update(apt_get, repo_urls)
-    _ensure_ubuntu_archive(apt_get)
+    _apt_update(repo_urls)
+    _ensure_ubuntu_archive()
 
-    install = run_cmd(
-        [*apt_get, "install", "-y", "--no-install-recommends", *packages],
-        check=False,
-    )
-    return install.returncode
+    install = ["install", "-y", "--no-install-recommends", *packages]
+    for _attempt in range(limit("limits.apt_stalled_attempts")):
+        rc, _output = _apt_get(
+            *install, "--download-only", seconds=limit("limits.apt_download_seconds")
+        )
+        if rc not in APT_STOPPED:
+            break
+    if rc != 0:
+        return rc
+    return run_cmd(
+        [*sudo_prefix(), "apt-get", *APT_RETRY_OPTION.split(), *install], check=False
+    ).returncode
 
 
 # ---------------------------------------------------------------------------
