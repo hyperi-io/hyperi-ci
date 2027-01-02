@@ -3,6 +3,13 @@
 Rendered by CI and committed back at the end of a release -- do not edit by
 hand. Release notes also appear on the GitHub Releases page, one per tag.
 
+## [2.17.95](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.94...v2.17.95) (2027-01-02)
+
+### Bug Fixes
+
+* **static-libs:** patch librdkafka's dropped partition starts ([d27b5db](https://github.com/hyperi-io/hyperi-ci/commit/d27b5db9397b8f34f9e04f96f4afc6dad8b9baa3)), references [confluentinc/librdkafka#5591](https://github.com/confluentinc/librdkafka/issues/5591) [confluentinc/librdkafka#5614](https://github.com/confluentinc/librdkafka/issues/5614)
+* **static-libs:** pin the release with the patched librdkafka ([5f8f845](https://github.com/hyperi-io/hyperi-ci/commit/5f8f8451bf445615ff3f19bae6e4fce5ab9b64be)), closes [confluentinc/librdkafka#5591](https://github.com/confluentinc/librdkafka/issues/5591)
+
 ## [2.17.94](https://github.com/hyperi-io/hyperi-ci/compare/v2.17.93...v2.17.94) (2026-12-31)
 
 ### Bug Fixes
