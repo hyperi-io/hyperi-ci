@@ -427,8 +427,10 @@ def _baseline_sysroot(packages: Sequence[str]) -> Path | str:
     return root
 
 
-def _userland(qemu: str, binary: Path) -> tuple[Path | None, str | None]:
+def _userland(qemu: str, binary: Path, *also: Path) -> tuple[Path | None, str | None]:
     """Return the sysroot to run ``binary`` in, or why no valid one exists.
+
+    ``also`` names modules it will load, whose libraries the sysroot holds too.
 
     The host's libc is the control: when it runs on the below-floor CPU the
     host userland is used. Otherwise a baseline sysroot of the packages that
@@ -439,7 +441,9 @@ def _userland(qemu: str, binary: Path) -> tuple[Path | None, str | None]:
         ``(None, problem)`` when the harness itself can't run below the floor.
 
     """
-    libs = _shared_libs(binary)
+    libs = list(
+        dict.fromkeys(lib for file in (binary, *also) for lib in _shared_libs(file))
+    )
     libc = _libc(libs)
     if libc is None or _runs_below_floor(qemu, libc):
         return None, None
@@ -476,6 +480,41 @@ def _outcome(result: subprocess.CompletedProcess[str] | None) -> str:
         return f"killed by {signal.Signals(-result.returncode).name}"
     first = (result.stderr or "").strip().splitlines()
     return f"exit {result.returncode}" + (f" ({first[0]})" if first else "")
+
+
+SKIPPED = ""
+
+
+def run_on_cpu(
+    cpu: str, binary: Path, args: Sequence[str], also: Sequence[Path] = ()
+) -> str | None:
+    """Run ``binary`` on an emulated ``cpu``.
+
+    Args:
+        cpu: The qemu CPU model.
+        binary: The executable to run.
+        args: Its arguments.
+        also: Modules it loads, whose libraries the userland must serve.
+
+    Returns:
+        What went wrong, None when it ran clean, ``SKIPPED`` when qemu is
+        missing outside CI.
+
+    """
+    qemu = _qemu()
+    if qemu is None:
+        if is_ci():
+            return f"{_QEMU} is not on PATH and qemu-user did not install"
+        warn(f"    SKIP: check on -cpu {cpu}, {_QEMU} is not on PATH")
+        return SKIPPED
+    sysroot, harness = _userland(qemu, binary, *also)
+    if harness:
+        return f"harness invalid, not {binary.name}: {harness}"
+    result = _emulate(qemu, cpu, binary, sysroot, args)
+    if result is not None and result.returncode == 0:
+        return None
+    said = (result.stderr or "").strip().splitlines() if result else []
+    return "\n".join([_outcome(result), *said[-3:]])
 
 
 def _refused(result: subprocess.CompletedProcess[str] | None) -> bool:

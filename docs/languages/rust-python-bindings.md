@@ -38,6 +38,8 @@ build:
     paths: []       # e.g. [grippo-py]. Empty finds them one level down
     publish: false  # true uploads the wheels on a release
     test_pythons: []  # e.g. ["3.14", "3.15", "3.14t"]. Empty tests once, on requires-python
+    x86_64_baseline: false      # true adds a build for older x86-64 CPUs (below)
+    x86_64_baseline_call: ""    # Python the tests run on that build
 ```
 
 Each `test_pythons` entry installs that Python through uv, builds the debug wheel for it with `maturin --interpreter`, and runs the tests on it. A free-threaded entry such as `3.14t` gets its own non-abi3 wheel.
@@ -50,3 +52,20 @@ test = ["hypothesis==6.170.17", "mypy==2.4.1"]
 ```
 
 `publish` is off by default. A PyPI project name is taken by its first upload and can't be given back, and an `oss` repo publishes while it's still private.
+
+## A second build for older x86-64 CPUs
+
+A binding whose cargo config sets a `target-cpu` such as `x86-64-v3` ships a glibc wheel that crashes on older CPUs. With `x86_64_baseline: true`, the module is built a second time with `target-cpu=x86-64` and added to that wheel as `<package>/<module>.base.abi3.so` (or the free-threaded suffix), with `RECORD` rewritten. The wheel roughly doubles. Musl, arm64, macOS and Windows wheels don't change.
+
+Your package picks at import: load the `.base` file under the module's own name (`importlib.machinery.ExtensionFileLoader`) where the CPU needs it. Linux lists the CPU's features in `/sys/devices/system/cpu/modalias`. qemu-user shows the host's list there, so take an environment variable that forces the `.base` file too, and set it in the call before the import.
+
+The second build sets `RUSTFLAGS`, so cargo reads no `rustflags` from its config files for it. It drops any `target-cpu` or `target-feature` your environment's flags carry, and uses its own target directory.
+
+On x86_64 Linux the test stage adds the second build to each debug wheel. It then installs the wheel and runs `x86_64_baseline_call` under `qemu-x86_64 -cpu qemu64`, and fails unless the `.base` module is what loaded. Without qemu that check is skipped outside CI. A binding with no `tests/` directory is checked too, on the Python `requires-python` selects.
+
+```yaml
+build:
+  python_bindings:
+    x86_64_baseline: true
+    x86_64_baseline_call: "import os; os.environ['MYPKG_X86_64_BASELINE'] = '1'; import mypkg; mypkg.version()"
+```
