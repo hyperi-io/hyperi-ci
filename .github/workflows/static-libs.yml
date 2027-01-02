@@ -17,12 +17,14 @@ on:
     branches: [main]
     paths:
       - src/hyperi_ci/config/versions.yaml
+      - src/hyperi_ci/config/patches/**
       - src/hyperi_ci/static_libs.py
       - .github/workflows/static-libs.yml
   pull_request:
     branches: [main]
     paths:
       - src/hyperi_ci/config/versions.yaml
+      - src/hyperi_ci/config/patches/**
       - src/hyperi_ci/static_libs.py
       - .github/workflows/static-libs.yml
   workflow_dispatch:

@@ -30,7 +30,7 @@ import os
 import platform
 import shutil
 import tarfile
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -61,6 +61,7 @@ STATIC_ONLY = ("librdkafka", "libssl", "libcrypto", "libsasl2", "libcurl")
 MANIFEST = "hyperi-static-libs.json"
 # Where scripts/update-versions.py looks for each pin's next release.
 _UPDATER_FIELDS = frozenset({"repo", "tag_prefix"})
+_PATCHES = Path(__file__).parent / "config" / "patches"
 # The R2 key prefix the archives mirror to, under the org bucket.
 R2_PREFIX = "hyperi-ci/static-libs"
 
@@ -202,6 +203,25 @@ def _fetch_source(name: str, pin: dict[str, str], work: Path) -> Path | None:
     return dest / tops.pop()
 
 
+def _patch_source(name: str, pin: dict[str, str], source: Path) -> bool:
+    """Apply ``name``'s pinned patch, returning True when it applied or there is none."""
+    if "patch" not in pin:
+        return True
+    patch = _PATCHES / pin["patch"]
+    if not patch.is_file():
+        error(f"  {name}: no {patch.name} in {_PATCHES}")
+        return False
+    if sha256_file(patch) != pin.get("patch_sha256"):
+        error(f"  {name}: {patch.name} does not match its patch_sha256")
+        return False
+    # No fuzz, so a hunk whose surroundings changed upstream gets read by a person.
+    argv = ["patch", "-p1", "--fuzz=0", "--forward", "--batch", "-i", str(patch)]
+    if run_cmd(argv, check=False, cwd=source).returncode != 0:
+        error(f"  {name}: {patch.name} does not apply to {pin['version']}")
+        return False
+    return True
+
+
 def _build_env(prefix: Path) -> dict[str, str]:
     """Return the environment each step runs in, finding earlier libraries first."""
     env = dict(os.environ)
@@ -274,11 +294,13 @@ def _merge_archives(prefix: Path) -> list[str]:
     return problems
 
 
-def _missing_tools(names: Iterable[str], prefix: Path) -> list[str]:
-    """Return the commands the recipes for ``names`` and the merges run that are not on PATH."""
+def _missing_tools(pins: Mapping[str, Mapping[str, str]], prefix: Path) -> list[str]:
+    """Return the commands that building ``pins`` runs and that are not on PATH."""
     tools = {"ar"}
-    for name in names:
+    for name, pin in pins.items():
         tools.update(step.argv[0] for step in _recipe(name, prefix, 1))
+        if "patch" in pin:
+            tools.add("patch")
     return sorted(t for t in tools if "/" not in t and shutil.which(t) is None)
 
 
@@ -326,7 +348,7 @@ def build(prefix: Path, work: Path, *, jobs: int | None = None) -> int:
     for name, pin in pins.items():
         info(f"static-libs: {name} {pin['version']}")
         source = _fetch_source(name, pin, work)
-        if source is None:
+        if source is None or not _patch_source(name, pin, source):
             return 1
         for step in _recipe(name, prefix, parallel):
             result = run_cmd(
