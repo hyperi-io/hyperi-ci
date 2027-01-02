@@ -465,6 +465,10 @@ tools:
   maturin:
     version: "1.16.0"
     pypi: maturin
+  # Repacks a binding wheel that gains a second build of its module.
+  wheel:
+    version: "0.48.0"
+    pypi: wheel
   checkov:
     version: "3.4.15"
     pypi: checkov

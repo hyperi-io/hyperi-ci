@@ -21,6 +21,7 @@ import os
 import re
 import tempfile
 import tomllib
+import zipfile
 from collections.abc import Generator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -42,7 +43,7 @@ from hyperi_ci.common import (
 from hyperi_ci.config import CIConfig
 from hyperi_ci.crate_shape import maturin_pyproject
 from hyperi_ci.languages.python.parallel import parallel_args
-from hyperi_ci.languages.rust import cpu_floor, licenses
+from hyperi_ci.languages.rust import baseline_wheel, cpu_floor, licenses
 from hyperi_ci.languages.rust._manifest import stamp_path_pins
 from hyperi_ci.memwatch import MemoryWatch, WatchSettings, record_file
 from hyperi_ci.quality.dep_licenses import NOTICES_OUTPUT
@@ -358,6 +359,7 @@ def build_wheels(config: CIConfig, targets: Sequence[str], root: Path) -> int:
     """
     try:
         bindings = find_bindings(config, root)
+        baseline = bool(baseline_wheel.baseline_call(config))
     except ValueError as exc:
         error(str(exc))
         return 1
@@ -379,7 +381,7 @@ def build_wheels(config: CIConfig, targets: Sequence[str], root: Path) -> int:
             return 1
         try:
             with shipping_notices(binding, notices):
-                rc = _build_all(binding, specs, out, root)
+                rc = _build_all(binding, specs, out, root, baseline=baseline)
         except ValueError as exc:
             error(str(exc))
             return 1
@@ -391,17 +393,68 @@ def build_wheels(config: CIConfig, targets: Sequence[str], root: Path) -> int:
 
 
 def _build_all(
-    binding: Binding, specs: Sequence[tuple[str, WheelSpec]], out: Path, root: Path
+    binding: Binding,
+    specs: Sequence[tuple[str, WheelSpec]],
+    out: Path,
+    root: Path,
+    *,
+    baseline: bool,
 ) -> int:
     """Build each wheel of one binding, stopping at the first that fails."""
     for host, spec in specs:
         label = f"{binding.path.name} {spec.target} {spec.compatibility}".strip()
         with group(f"Python wheel: {label}"):
             rc = _build_one(binding, spec, out, root, host=host)
+            if rc == 0 and baseline and spec.target == baseline_wheel.TARGET:
+                rc, _member = _add_baseline(binding, spec, out, root, release=True)
             if rc != 0:
                 error(f"maturin build failed: {label}")
                 return rc
     return 0
+
+
+def _add_baseline(
+    binding: Binding,
+    spec: WheelSpec,
+    out: Path,
+    root: Path,
+    *,
+    release: bool,
+    interpreter: str = "",
+    watch: WatchSettings | None = None,
+) -> tuple[int, str]:
+    """Build the module again for plain x86-64 and add it to the wheel in ``out``.
+
+    Returns:
+        The exit code, and the added member's name when it is 0.
+
+    """
+    info(f"Building {binding.path.name} again for plain x86-64")
+    with tempfile.TemporaryDirectory(prefix="hyperi-ci-baseline-") as plain:
+        argv = build_argv(
+            binding,
+            spec,
+            Path(plain),
+            release=release,
+            interpreter=interpreter,
+        )
+        with (
+            cpu_floor.suspended(),
+            baseline_wheel.plain_x86_64(binding.path / "target"),
+        ):
+            rc = _watched(argv, root, watch)
+        if rc != 0:
+            return rc, ""
+        wheels = sorted(Path(plain).glob("*.whl"))
+        if len(wheels) != 1:
+            error(f"expected one wheel from maturin, found {len(wheels)}")
+            return 1, ""
+        try:
+            target = baseline_wheel.first_build(out, wheels[0])
+            return 0, baseline_wheel.add_module(target, wheels[0])
+        except (OSError, ValueError, KeyError, zipfile.BadZipFile) as exc:
+            error(f"plain x86-64 module not added to {wheels[0].name}: {exc}")
+            return 1, ""
 
 
 def _build_one(
@@ -444,7 +497,7 @@ def test_bindings(
 
     With ``build.python_bindings.test_pythons`` set, the wheel is built and
     tested once per listed Python. Otherwise once, on what ``requires-python``
-    selects.
+    selects. With no ``tests/``, only the plain build is checked, once.
 
     Args:
         config: Merged CI configuration.
@@ -463,7 +516,8 @@ def test_bindings(
         error(str(exc))
         return 1
     for binding in bindings:
-        for python in pythons or [""]:
+        each = pythons if (binding.path / "tests").is_dir() else []
+        for python in each or [""]:
             label = f"{binding.path.name} on {python}" if python else binding.path.name
             with group(f"Python binding tests: {label}"):
                 rc = _test_one(config, binding, root, target, python, watch)
@@ -570,10 +624,15 @@ def _test_one(
     binding's ``test`` dependency group joins pytest in the test env.
     """
     tests = binding.path / "tests"
-    if not tests.is_dir():
-        warn(f"{binding.path.name}: no tests/ directory, nothing to run")
-        return 0
+    tested = tests.is_dir()
     try:
+        call = baseline_wheel.baseline_call(config)
+        if target != baseline_wheel.TARGET:
+            call = ""
+        if not tested:
+            warn(f"{binding.path.name}: no tests/ directory, no tests to run")
+            if not call:
+                return 0
         extras = test_requirements(binding)
     except ValueError as exc:
         error(str(exc))
@@ -606,6 +665,19 @@ def _test_one(
             selector = ["--python", binding.requires_python]
         else:
             selector = []
+        member = ""
+        if call:
+            rc, member = _add_baseline(
+                binding,
+                WheelSpec(target),
+                Path(out),
+                root,
+                release=False,
+                interpreter=interpreter,
+                watch=watch,
+            )
+            if rc != 0:
+                return rc
         pytest_cmd = [
             "uv",
             "run",
@@ -622,9 +694,12 @@ def _test_one(
             "pytest",
         ]
         args = [str(tests)]
-        args.extend(parallel_args(config, args, pytest_cmd, root=binding.path))
-        rc = _watched([*pytest_cmd, *args], root, watch)
-    if rc == 0:
+        if tested:
+            args.extend(parallel_args(config, args, pytest_cmd, root=binding.path))
+            rc = _watched([*pytest_cmd, *args], root, watch)
+        if rc == 0 and member:
+            rc = baseline_wheel.check(wheels[0], member, call, selector)
+    if rc == 0 and tested:
         success(f"Python binding tests passed: {binding.path.name}")
     return rc
 

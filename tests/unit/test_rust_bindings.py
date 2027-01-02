@@ -5,20 +5,25 @@
 # License:   BUSL-1.1 - HYPERI PTY LIMITED
 # Copyright: (c) 2026 HYPERI PTY LIMITED
 
+import base64
+import hashlib
 import os
 import re
 import shutil
 import subprocess
+import sys
 import tomllib
+import zipfile
 from pathlib import Path
 from typing import Any
 
 import pytest
+from scalo.logger import logger
 
 from hyperi_ci.config import CIConfig
 from hyperi_ci.languages.python import parallel
 from hyperi_ci.languages.python import release as py_release
-from hyperi_ci.languages.rust import bindings
+from hyperi_ci.languages.rust import baseline_wheel, bindings, cpu_floor
 from hyperi_ci.memwatch import WatchSettings
 from hyperi_ci.stamp import STAMPED_ENV, StampError
 from hyperi_ci.versions import tool_version
@@ -605,6 +610,314 @@ class TestWheels:
 
         assert rc == 0
         assert not (tmp_path / "dist").exists()
+
+
+_FAKE_UVX = """#!{python}
+# maturin writes a wheel whose module names the flags it was built with, and
+# keeps a copy. Anything else goes to the real uvx.
+import base64, hashlib, os, shutil, sys, zipfile
+from pathlib import Path
+
+args = sys.argv[1:]
+if "maturin" not in args:
+    os.execv({uvx!r}, ["uvx", *args])
+flags = os.environ.get("RUSTFLAGS", "")
+# With none named, maturin tags by the glibc each build links against.
+plat = "manylinux_2_34" if "target-cpu=x86-64" in flags else "manylinux_2_39"
+if "--compatibility" in args:
+    plat = args[args.index("--compatibility") + 1]
+plat += "_x86_64"
+name = f"x-0.1.0-cp311-abi3-{{plat}}.whl"
+files = {{
+    "x/__init__.py": b"",
+    "x/_x.abi3.so": f"flags={{flags}}".encode(),
+    "x-0.1.0.dist-info/METADATA": b"Metadata-Version: 2.4\\nName: x\\nVersion: 0.1.0\\n",
+    "x-0.1.0.dist-info/WHEEL": (
+        f"Wheel-Version: 1.0\\nRoot-Is-Purelib: false\\nTag: cp311-abi3-{{plat}}\\n"
+    ).encode(),
+}}
+record = ""
+for path, data in files.items():
+    digest = base64.urlsafe_b64encode(hashlib.sha256(data).digest()).rstrip(b"=")
+    record += f"{{path}},sha256={{digest.decode()}},{{len(data)}}\\n"
+files["x-0.1.0.dist-info/RECORD"] = (record + "x-0.1.0.dist-info/RECORD,,\\n").encode()
+out = Path(args[args.index("--out") + 1]) / name
+with zipfile.ZipFile(out, "w") as wheel:
+    for path, data in files.items():
+        wheel.writestr(path, data)
+made = Path({made!r})
+made.mkdir(exist_ok=True)
+shutil.copy(out, made / f"{{len(list(made.iterdir()))}}-{{name}}")
+"""
+
+_FAKE_UV = """#!/bin/sh
+echo "$@" >> "$(dirname "$0")/uv.log"
+case "$1 $2" in
+  "venv --no-project")
+    for last; do :; done
+    mkdir -p "$last/bin" && : > "$last/bin/python" ;;
+esac
+"""
+
+
+def _stub(directory: Path, name: str, body: str) -> None:
+    path = directory / name
+    path.write_text(body, encoding="utf-8")
+    path.chmod(0o755)
+
+
+_FAKE_QEMU = """#!{python}
+# Runs the check's Python for real, with the fake package in reach.
+import sys
+from pathlib import Path
+
+args = sys.argv[1:]
+Path({log!r}).write_text(" ".join(args), encoding="utf-8")
+if {rc}:
+    sys.exit({rc})
+sys.path.insert(0, {site!r})
+exec(args[args.index("-c") + 1], {{"__name__": "__main__"}})
+"""
+
+# Importing it "loads" the extension module X_LOADS names, the plain one by default.
+_FAKE_PACKAGE = """import os, sys, types
+
+module = types.ModuleType("x._x")
+module.__file__ = "/site/" + os.environ.get("X_LOADS", "x/_x.base.abi3.so")
+sys.modules["x._x"] = module
+"""
+
+
+def _call(then: str = "", loads: str = "x/_x.base.abi3.so") -> dict[str, Any]:
+    call = f"import os, sys\nos.environ['X_LOADS'] = '{loads}'\nimport x\n{then}"
+    return {"x86_64_baseline_call": call}
+
+
+@pytest.mark.skipif(
+    sys.platform != "linux" or shutil.which("uvx") is None,
+    reason="shell stubs, and uvx runs the pinned wheel",
+)
+class TestBaselineBuild:
+    @pytest.fixture
+    def stubs(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+        bin_dir = tmp_path / "bin"
+        bin_dir.mkdir()
+        fake = _FAKE_UVX.format(
+            python=sys.executable,
+            uvx=shutil.which("uvx"),
+            made=str(tmp_path / "made"),
+        )
+        _stub(bin_dir, "uvx", fake)
+        _stub(bin_dir, "rustup", "#!/bin/sh\n")
+        monkeypatch.setenv("PATH", str(bin_dir), prepend=os.pathsep)
+        monkeypatch.setenv("CARGO_NET_OFFLINE", "true")
+        monkeypatch.delenv("CARGO_ENCODED_RUSTFLAGS", raising=False)
+        monkeypatch.setenv("RUSTFLAGS", "-Cdebuginfo=0")
+        return bin_dir
+
+    @staticmethod
+    def _on(**extra: Any) -> CIConfig:
+        return _config(
+            {"x86_64_baseline": True, "x86_64_baseline_call": "import x", **extra}
+        )
+
+    @pytest.mark.skipif(shutil.which("cargo") is None, reason="needs cargo")
+    @pytest.mark.parametrize("on", [False, True], ids=["off", "on"])
+    def test_only_the_glibc_wheel_gains_the_plain_module(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        stubs: Path,
+        on: bool,
+    ) -> None:
+        root = tmp_path / "repo"
+        _path_crates(root)
+        pyproject = root / "x-py" / "pyproject.toml"
+        pyproject.write_text(MATURIN + '[project]\nname = "x"\n', encoding="utf-8")
+        monkeypatch.chdir(root)
+        config = self._on() if on else _config()
+
+        rc = bindings.build_wheels(config, ["x86_64-unknown-linux-gnu"], root)
+
+        assert rc == 0
+        made = {p.name: p for p in (tmp_path / "made").iterdir()}
+        shipped = {p.name: p for p in (root / "dist" / "wheels").glob("*.whl")}
+        assert len(made) == (3 if on else 2)
+        glibc = "x-0.1.0-cp311-abi3-manylinux_2_28_x86_64.whl"
+        musl = "x-0.1.0-cp311-abi3-musllinux_1_2_x86_64.whl"
+        untouched = {musl: made[f"{len(made) - 1}-{musl}"]}
+        if not on:
+            untouched[glibc] = made[f"0-{glibc}"]
+        for name, built in untouched.items():
+            assert shipped[name].read_bytes() == built.read_bytes()
+        if not on:
+            return
+        with zipfile.ZipFile(shipped[glibc]) as wheel:
+            assert wheel.read("x/_x.abi3.so") == b"flags=-Cdebuginfo=0"
+            plain = wheel.read("x/_x.base.abi3.so")
+            assert plain == b"flags=-Cdebuginfo=0 -C target-cpu=x86-64"
+            digest = base64.urlsafe_b64encode(hashlib.sha256(plain).digest())
+            row = f"x/_x.base.abi3.so,sha256={digest.decode().rstrip('=')},{len(plain)}"
+            assert row in wheel.read("x-0.1.0.dist-info/RECORD").decode()
+        assert os.environ["RUSTFLAGS"] == "-Cdebuginfo=0"
+
+    @pytest.mark.parametrize(
+        ("name", "inherited", "kept"),
+        [
+            (
+                "RUSTFLAGS",
+                "-C target-cpu=x86-64-v3 -Cdebuginfo=0 -Ctarget-feature=+avx2",
+                "-Cdebuginfo=0",
+            ),
+            (
+                "RUSTFLAGS",
+                "-Ctarget-cpu=native  -C target-feature=+avx2 -C debuginfo=0",
+                "-C debuginfo=0",
+            ),
+            (
+                "CARGO_ENCODED_RUSTFLAGS",
+                "-C\x1ftarget-cpu=x86-64-v3\x1f-Ctarget-feature=+avx2\x1f-Clink-arg=a b",
+                "-Clink-arg=a b",
+            ),
+        ],
+        ids=["split-cpu", "joined-cpu", "encoded"],
+    )
+    def test_the_plain_build_drops_the_cpu_flags_it_inherits(
+        self, tmp_path: Path, name: str, inherited: str, kept: str
+    ) -> None:
+        env = {name: inherited}
+        separator = "\x1f" if name.startswith("CARGO") else " "
+
+        with baseline_wheel.plain_x86_64(tmp_path, env):
+            assert env[name] == separator.join([kept, "-C", "target-cpu=x86-64"])
+
+        assert env == {name: inherited}
+
+    @pytest.mark.parametrize(
+        ("setting", "tested", "target", "qemu_rc", "rc", "emulated"),
+        [
+            ({}, True, "x86_64-unknown-linux-gnu", 0, 0, True),
+            ({}, True, "x86_64-unknown-linux-gnu", 1, 1, True),
+            ({}, True, "x86_64-unknown-linux-gnu", None, 0, False),
+            (_call("sys.exit(0)"), True, "x86_64-unknown-linux-gnu", 0, 0, True),
+            (_call("sys.exit(3)"), True, "x86_64-unknown-linux-gnu", 0, 1, True),
+            (
+                _call("sys.exit(0)", loads="x/_x.abi3.so"),
+                True,
+                "x86_64-unknown-linux-gnu",
+                0,
+                1,
+                True,
+            ),
+            (_call("os._exit(0)"), True, "x86_64-unknown-linux-gnu", 0, 1, True),
+            (
+                _call(loads="other/_x.base.abi3.so"),
+                True,
+                "x86_64-unknown-linux-gnu",
+                0,
+                1,
+                True,
+            ),
+            (
+                {"test_pythons": ["3.14"]},
+                False,
+                "x86_64-unknown-linux-gnu",
+                0,
+                0,
+                True,
+            ),
+            (
+                _call(loads="x/_x.abi3.so"),
+                False,
+                "x86_64-unknown-linux-gnu",
+                0,
+                1,
+                True,
+            ),
+            ({}, False, "aarch64-unknown-linux-gnu", 1, 0, False),
+            ({}, True, "aarch64-unknown-linux-gnu", 1, 0, False),
+            ({"x86_64_baseline": False}, True, "x86_64-unknown-linux-gnu", 1, 0, False),
+            (
+                {"x86_64_baseline_call": ""},
+                True,
+                "x86_64-unknown-linux-gnu",
+                0,
+                1,
+                False,
+            ),
+        ],
+        ids=[
+            "runs",
+            "fails",
+            "no-qemu",
+            "exit-0",
+            "exit-nonzero",
+            "exit-0-not-loaded",
+            "_exit-0",
+            "other-package-loaded",
+            "no-tests",
+            "no-tests-not-loaded",
+            "no-tests-other-arch",
+            "other-arch",
+            "off",
+            "no-call",
+        ],
+    )
+    def test_the_binding_tests_run_the_plain_module_under_qemu(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        stubs: Path,
+        setting: dict[str, Any],
+        tested: bool,
+        target: str,
+        qemu_rc: int | None,
+        rc: int,
+        emulated: bool,
+    ) -> None:
+        pyproject = MATURIN + '[project]\nrequires-python = ">=3.12"\n'
+        binding = _binding(tmp_path, "x-py", pyproject)
+        if tested:
+            (binding / "tests").mkdir()
+        log = tmp_path / "qemu.log"
+        site = tmp_path / "site"
+        (site / "x").mkdir(parents=True)
+        (site / "x" / "__init__.py").write_text(_FAKE_PACKAGE, encoding="utf-8")
+        _stub(stubs, "uv", _FAKE_UV)
+        if qemu_rc is None:
+            monkeypatch.setattr(cpu_floor, "_QEMU", "no-such-qemu")
+        else:
+            fake = _FAKE_QEMU.format(
+                python=sys.executable, log=str(log), rc=qemu_rc, site=str(site)
+            )
+            _stub(stubs, "qemu-x86_64", fake)
+        monkeypatch.setattr(cpu_floor, "is_ci", lambda: False)
+        monkeypatch.setattr(parallel, "xdist_version", lambda _cmd: (3, 8))
+        monkeypatch.chdir(tmp_path)
+        said: list[str] = []
+        sink = logger.add(said.append, level="DEBUG", format="{message}")
+
+        try:
+            got = bindings.test_bindings(self._on(**setting), tmp_path, target)
+        finally:
+            logger.remove(sink)
+
+        assert got == rc
+        assert any("checked for -cpu" in line for line in said) is (
+            emulated and rc == 0
+        )
+        uv_log = stubs / "uv.log"
+        uv_ran = uv_log.read_text(encoding="utf-8") if uv_log.is_file() else ""
+        assert ("pytest" in uv_ran) is (
+            tested and setting.get("x86_64_baseline_call") != ""
+        )
+        assert log.is_file() is emulated
+        if emulated:
+            ran = log.read_text(encoding="utf-8")
+            assert ran.startswith("-cpu qemu64 ")
+            assert "import x" in ran
+            assert "_x.base.abi3.so" in ran
+            assert "venv --no-project --python >=3.12 " in uv_ran
 
 
 class TestStamp:
