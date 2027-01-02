@@ -262,12 +262,9 @@ class TestMissingTools:
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ) -> None:
         monkeypatch.setenv("PATH", str(tmp_path))
-        assert sl._missing_tools(versions.static_libs(), tmp_path) == [
-            "ar",
-            "cmake",
-            "make",
-            "patch",
-        ]
+        pins = {"zlib": {"patch": "x.patch"}, "abseil": {}}
+        assert sl._missing_tools(pins, tmp_path) == ["ar", "cmake", "make", "patch"]
+        assert sl._missing_tools({"zlib": {}}, tmp_path) == ["ar", "make"]
 
     def test_a_build_without_its_tools_stops_before_downloading(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
@@ -367,12 +364,53 @@ class TestPatchSource:
         changed = source.replace("two", "TWO") if applied else source
         assert (tree / "src" / "x.c").read_text() == changed
 
+    @pytest.mark.parametrize("fits", [True, False])
+    def test_a_build_compiles_the_patched_source_or_nothing(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, fits: bool
+    ) -> None:
+        (tmp_path / "x.patch").write_bytes(self.DIFF)
+        archive = _tarball({"x-1.0/src/x.c": b"one\ntwo\nthree\n" if fits else b"0\n"})
+        compiled = tmp_path / "compiled.c"
+        pin = {
+            "version": "1.0",
+            "url": "https://example.test/x-{version}.tar.gz",
+            "sha256": hashlib.sha256(archive).hexdigest(),
+            "patch": "x.patch",
+            "patch_sha256": hashlib.sha256(self.DIFF).hexdigest(),
+        }
+
+        def fetch(
+            url: str, dest: Path, **_: object
+        ) -> subprocess.CompletedProcess[str]:
+            dest.write_bytes(archive)
+            return subprocess.CompletedProcess([url], 0, "200", "")
+
+        monkeypatch.setattr(sl, "_PATCHES", tmp_path)
+        monkeypatch.setattr(sl, "curl_fetch", fetch)
+        monkeypatch.setattr(sl, "target_triple", lambda: "x86_64-unknown-linux-gnu")
+        monkeypatch.setattr(sl, "static_libs", lambda: {"x": pin})
+        step = sl._Step(("cp", "src/x.c", str(compiled)))
+        monkeypatch.setattr(sl, "_recipe", lambda *_: [step])
+
+        # The one-file source makes no archives, so a good compile stops after it.
+        assert sl.build(tmp_path / "prefix", tmp_path / "work", jobs=1) == 1
+        assert compiled.exists() is fits
+        if fits:
+            assert compiled.read_text() == "one\nTWO\nthree\n"
+
+    def test_a_patch_that_is_not_there_is_reported(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        monkeypatch.setattr(sl, "_PATCHES", tmp_path)
+        pin = {"version": "1.0", "patch": "gone.patch", "patch_sha256": "0" * 64}
+        assert sl._patch_source("x", pin, tmp_path) is False
+
     def test_every_pinned_patch_ships_and_matches_its_digest(self) -> None:
         pins = versions.static_libs().values()
         pinned = {p["patch"]: p["patch_sha256"] for p in pins if "patch" in p}
         shipped = {
             f.name: hashlib.sha256(f.read_bytes()).hexdigest()
-            for f in sl._PATCHES.iterdir()
+            for f in sl._PATCHES.glob("*")
         }
         assert shipped == pinned
 

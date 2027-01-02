@@ -35,7 +35,7 @@ OpenSSL is built `no-shared` with `--openssldir=/etc/ssl`, so it reads the CA bu
 
 abseil and RE2 are for google-re2's Python binding, which has no cp315 wheel and builds from source with only `-lre2`. Both build with CMake as static `-fPIC` archives at C++17, the noble g++ default, and RE2 finds abseil in the prefix. Every `libabsl_*.a` is then merged into `libre2.a`, so `-I<prefix>/include -L<prefix>/lib` builds an extension that needs neither library at runtime. The separate `libabsl_*.a` archives stay. A Python project that depends on google-re2 gets those flags from `install-native-deps`, through its native-deps entry's `static_libs: true` ([runner-image.md](../runtime/runner-image.md)).
 
-Every `.pc` file names its prefix as `${pcfiledir}/../..`, so the archive works wherever it is unpacked. The build fails before downloading anything if `cmake`, `make` or `ar` is not on PATH, and afterwards if a static archive is missing, the merge lost a member, or `rdkafka.pc` links sasl2 or curl.
+Every `.pc` file names its prefix as `${pcfiledir}/../..`, so the archive works wherever it is unpacked. The build fails before downloading anything if `cmake`, `make`, `ar` or, for a pin with a patch, `patch` is not on PATH, and afterwards if a static archive is missing, the merge lost a member, or `rdkafka.pc` links sasl2 or curl.
 
 ## Pins, release and assets
 

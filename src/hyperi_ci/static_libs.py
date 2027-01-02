@@ -208,6 +208,9 @@ def _patch_source(name: str, pin: dict[str, str], source: Path) -> bool:
     if "patch" not in pin:
         return True
     patch = _PATCHES / pin["patch"]
+    if not patch.is_file():
+        error(f"  {name}: no {patch.name} in {_PATCHES}")
+        return False
     if sha256_file(patch) != pin.get("patch_sha256"):
         error(f"  {name}: {patch.name} does not match its patch_sha256")
         return False
