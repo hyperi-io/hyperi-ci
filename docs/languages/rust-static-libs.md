@@ -29,6 +29,8 @@ The Build job then downloads the `static_libs_release` archive pinned in version
 
 librdkafka is configured with SSL, zstd and zlib, and without GSSAPI (libsasl2) or curl. SCRAM and the callback form of OAUTHBEARER are built in. The OIDC token fetch, which needs curl, is not. Its mklove `configure` runs with `--no-download`, so it fetches nothing the pins do not cover.
 
+A pin may name a `patch` in `src/hyperi_ci/config/patches/`, with its `patch_sha256`. The build applies it with no fuzz and stops if a hunk no longer fits. librdkafka carries one, the `src/` half of [confluentinc/librdkafka#5614](https://github.com/confluentinc/librdkafka/pull/5614): without it a consumer's pause or resume that meets a partition's start can drop either one and report success, and the partition is never read. It goes when a librdkafka release holds the fix.
+
 OpenSSL is built `no-shared` with `--openssldir=/etc/ssl`, so it reads the CA bundle from `/etc/ssl/cert.pem` and `/etc/ssl/certs`, where Debian and Ubuntu images keep `ca-certificates`.
 
 abseil and RE2 are for google-re2's Python binding, which has no cp315 wheel and builds from source with only `-lre2`. Both build with CMake as static `-fPIC` archives at C++17, the noble g++ default, and RE2 finds abseil in the prefix. Every `libabsl_*.a` is then merged into `libre2.a`, so `-I<prefix>/include -L<prefix>/lib` builds an extension that needs neither library at runtime. The separate `libabsl_*.a` archives stay. A Python project that depends on google-re2 gets those flags from `install-native-deps`, through its native-deps entry's `static_libs: true` ([runner-image.md](../runtime/runner-image.md)).

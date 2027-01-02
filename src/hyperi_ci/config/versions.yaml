@@ -562,6 +562,11 @@ static_libs:
     url: https://github.com/confluentinc/librdkafka/archive/refs/tags/v{version}.tar.gz
     commit: c6c9973cf1b25394c58e0cade13a36f386856f77
     sha256: e6b61de61d3282879a88e4ee3d9f634a8b05bf78a9198dfc25c4820c0c9ed231
+    # confluentinc/librdkafka#5614 (its src/ at e32ac7622c85), for #5591: a pause or
+    # resume that meets a partition's start can drop either one without an error.
+    # Goes when a release holds it. A version it no longer applies to fails the build.
+    patch: librdkafka-5614.patch
+    patch_sha256: 73afc8740d905744bf7427a530ad7583a6de2d77deb64079bd5abea45f12e41d
   # Before re2, which finds it under the prefix.
   abseil:
     version: "20260817.0"

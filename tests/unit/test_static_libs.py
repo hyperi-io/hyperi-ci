@@ -266,6 +266,7 @@ class TestMissingTools:
             "ar",
             "cmake",
             "make",
+            "patch",
         ]
 
     def test_a_build_without_its_tools_stops_before_downloading(
@@ -331,6 +332,51 @@ class TestFetchSource:
         assert sl._fetch_source("x", pin, tmp_path) is None
 
 
+class TestPatchSource:
+    """A pin's patch applies to its source in full, or the build stops."""
+
+    DIFF = b"--- a/src/x.c\n+++ b/src/x.c\n@@ -1,3 +1,3 @@\n one\n-two\n+TWO\n three\n"
+
+    @pytest.mark.parametrize(
+        ("source", "digest_matches", "applied"),
+        [
+            pytest.param("one\ntwo\nthree\n", True, True, id="applies"),
+            pytest.param("0\n0\none\ntwo\nthree\n", True, True, id="moved-lines"),
+            pytest.param("one\ntwo\nfour\n", True, False, id="changed-context"),
+            pytest.param("one\nTWO\nthree\n", True, False, id="already-upstream"),
+            pytest.param("one\ntwo\nthree\n", False, False, id="edited-patch"),
+        ],
+    )
+    def test_a_patch_applies_whole_or_fails(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path: Path,
+        source: str,
+        digest_matches: bool,
+        applied: bool,
+    ) -> None:
+        (tmp_path / "x.patch").write_bytes(self.DIFF)
+        monkeypatch.setattr(sl, "_PATCHES", tmp_path)
+        tree = tmp_path / "x-1.0"
+        (tree / "src").mkdir(parents=True)
+        (tree / "src" / "x.c").write_text(source)
+        digest = hashlib.sha256(self.DIFF).hexdigest() if digest_matches else "0" * 64
+        pin = {"version": "1.0", "patch": "x.patch", "patch_sha256": digest}
+
+        assert sl._patch_source("x", pin, tree) is applied
+        changed = source.replace("two", "TWO") if applied else source
+        assert (tree / "src" / "x.c").read_text() == changed
+
+    def test_every_pinned_patch_ships_and_matches_its_digest(self) -> None:
+        pins = versions.static_libs().values()
+        pinned = {p["patch"]: p["patch_sha256"] for p in pins if "patch" in p}
+        shipped = {
+            f.name: hashlib.sha256(f.read_bytes()).hexdigest()
+            for f in sl._PATCHES.iterdir()
+        }
+        assert shipped == pinned
+
+
 class TestReleaseTag:
     def test_the_tag_names_the_versions_and_is_stable(self) -> None:
         tag = sl.release_tag()
@@ -348,6 +394,7 @@ class TestReleaseTag:
             pytest.param("repo", "someone/else", False, id="updater-repo"),
             pytest.param("tag_prefix", "release-", False, id="updater-prefix"),
             pytest.param("sha256", "0" * 64, True, id="source-digest"),
+            pytest.param("patch_sha256", "0" * 64, True, id="patch-digest"),
         ],
     )
     def test_only_build_inputs_move_the_tag(
